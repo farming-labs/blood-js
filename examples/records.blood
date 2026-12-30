@@ -25,3 +25,21 @@ pub fn divide(n: i32, d: i32) -> Result<i32, str> {
     if d == 0 { return .Err("The divisor must be nonzero.") }
     .Ok(n / d)
 }
+
+pub enum Event {
+    Idle
+    Message(str)
+    Sample(u64, f64)
+    Batch { label: str, values: Vec<i16> }
+    Update(Reading)
+}
+
+pub fn echo_event(event: Event) -> Event { event.clone() }
+
+pub fn summarize(event: Event) -> Event {
+    match event {
+        .Update(reading) => .Message(reading.station.clone())
+        .Batch { label, .. } => .Message(label.clone())
+        _ => .Idle
+    }
+}

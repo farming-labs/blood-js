@@ -56,7 +56,41 @@ function copyInput(value: unknown, name: string, kind: Numeric | "str"): Bytes {
 }
 
 type Input = Scalar | Bytes
+// Inactive payloads still occupy their fixed positions in the WebAssembly signature.
+function empty(spec: Shape, args: Input[]) {
+  if (spec.kind === "tagged") {
+    args.push(0)
+    for (const arm of spec.variants) if (arm.payload) empty(arm.payload, args)
+  } else if (spec.kind !== "leaf") {
+    for (const field of spec.fields) empty(field.value, args)
+  } else {
+    if (spec.optional) args.push(0)
+    if (spec.type === "str" || spec.type === "array") args.push(0, 0)
+    else args.push(spec.type === "u64" || spec.type === "i64" ? 0n : 0)
+  }
+}
+
 function input(value: unknown, spec: Shape, name: string, args: Input[]): void {
+  if (spec.kind === "tagged") {
+    if (!value || typeof value !== "object" || Array.isArray(value)) invalid(name, "an object")
+    const data = value as Record<string, unknown>
+    if (!Object.hasOwn(data, "tag")) invalid(name + ".tag", "an own property")
+    const tag = data.tag
+    if (typeof tag !== "string") invalid(name + ".tag", "a string")
+    const index = spec.variants.findIndex((v) => v.name === tag)
+    if (index < 0) invalid(name + ".tag", "a declared enum variant", true)
+    args.push(index)
+    const hasValue = Object.hasOwn(data, "value")
+    for (const [i, arm] of spec.variants.entries()) {
+      if (i !== index) {
+        if (arm.payload) empty(arm.payload, args)
+      } else if (arm.payload) {
+        if (!hasValue) invalid(name + ".value", "an own property")
+        input(data.value, arm.payload, name + ".value", args)
+      } else if (hasValue) invalid(name, "a variant without a value")
+    }
+    return
+  }
   if (spec.kind !== "leaf") {
     if (
       spec.kind === "tuple"
@@ -72,12 +106,8 @@ function input(value: unknown, spec: Shape, name: string, args: Input[]): void {
     return
   }
   if (spec.optional) {
-    args.push(Number(value !== null))
-    if (value === null) {
-      if (spec.type === "str" || spec.type === "array") args.push(0, 0)
-      else args.push(spec.type === "u64" || spec.type === "i64" ? 0n : 0)
-      return
-    }
+    if (value === null) return empty(spec, args)
+    args.push(1)
   }
   if (spec.type === "str" || spec.type === "array")
     args.push(copyInput(value, name, spec.type === "str" ? "str" : spec.element!))
@@ -215,6 +245,24 @@ export async function instantiateModule(
       ret.kind === "leaf" && !ret.optional && ret.type !== "str" && ret.type !== "array"
     const contexts: bigint[] = []
     function reader(spec: Shape): () => unknown {
+      if (spec.kind === "tagged") {
+        const i = contexts.length
+        contexts.push(BigInt(i))
+        const cases = spec.variants.map((v) => ({
+          tag: v.name,
+          read: v.payload ? reader(v.payload) : undefined,
+        }))
+        return () => {
+          const selected = cases[outputs[i] as number]
+          if (!selected)
+            throw Object.assign(new Error("Blood returned an unknown enum variant."), {
+              code: "ERR_BLOOD_RESULT",
+            })
+          return selected.read
+            ? { tag: selected.tag, value: selected.read() }
+            : { tag: selected.tag }
+        }
+      }
       if (spec.kind !== "leaf") {
         const fields = spec.fields.map((f) => [f.name, reader(f.value)] as const)
         return spec.kind === "tuple"

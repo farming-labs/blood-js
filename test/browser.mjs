@@ -92,6 +92,7 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
       ratio: api.divide(84, 2),
       label: api.decorate("海\0", (s, n) => s + n),
       bytes: [...api.transform_bytes(Uint8Array.of(1, 42, 3), (view) => view.subarray(1, 2))],
+      event: api.summarize({ tag: "Update", value: record }),
       record: { ...record, values: Array.from(record.values) },
     }
   })
@@ -104,6 +105,7 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
     ratio: 42,
     label: "海\0" + "12",
     bytes: [42],
+    event: { tag: "Message", value: "ሰላም" },
     record: { station: "ሰላም", unit: "Celsius", note: null, values: [1.25, -7.5] },
   })
 })

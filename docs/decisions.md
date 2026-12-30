@@ -115,3 +115,11 @@
 **Design.** Build the same tasks example on each supported host with Node 24. Assemble the three outputs once and pass the same tarball to each test job. Keep the workflow read-only and expire the intermediate artifacts after one day. No registry or installation hooks are needed.
 
 **Verification.** Fail on a missing target or file. Install offline in an empty directory. With an empty executable search path, check that ESM, CommonJS and the matching raw addon share their exports. Run a synchronous call and an async callback, then verify exception identity, cancellation and recovery.
+
+## D014. Preserve the selected variant and its data.
+
+**Problem.** A string is enough for a unit enum. An enum carrying a reading, an error message or a pair also needs to preserve the payload and its type.
+
+**Design.** Keep strings for enums made entirely of unit variants. For mixed or data-carrying enums, generate a TypeScript discriminated union with a literal `tag`. A single positional field becomes `value`, several fields become a tuple and named fields become a nested object. Unit cases omit `value`. Pass a checked variant index and a fixed set of argument slots across the ABI. Only inspect, copy or decode the selected payload. Keep the same representation on native workers and in WebAssembly.
+
+**Verification.** Round-trip all forms through the raw addon, an async export and a browser. Include nested records, offset views, empty strings, missing or inherited fields, throwing getters, invalid tags and a second valid call. Check TypeScript narrowing and rejection of mismatched payloads. Reject recursive layouts and borrowed fields at the declaration.

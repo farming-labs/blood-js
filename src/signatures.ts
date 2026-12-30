@@ -3,6 +3,7 @@ import {
   isScalar,
   type RecordType,
   type EnumType,
+  type TaggedType,
   type BloodFunction,
   type BloodModule,
   type BloodType,
@@ -185,7 +186,10 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     const outer = tokens,
       position = cursor
     tokens = scan(source.slice(offset, body.end), (i, m) => fail(i + offset, m))
-    for (const t of tokens) t.start += offset
+    for (const t of tokens) {
+      t.start += offset
+      if (t.end !== undefined) t.end += offset
+    }
     cursor = 0
     const value = parse()
     tokens = outer
@@ -194,7 +198,8 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
   }
 
   const visiting = new Set<string>()
-  const cache = new Map<string, RecordType | EnumType>()
+  type NamedType = RecordType | EnumType | TaggedType
+  const cache = new Map<string, NamedType>()
   const classNames = new Set<string>()
   for (let i = 0; i < tokens.length; i++) {
     if (
@@ -205,7 +210,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     )
       classNames.add(tokens[i + 2]!.text)
   }
-  function named(id: string, start: number): RecordType | EnumType {
+  function named(id: string, start: number): NamedType {
     if (classNames.has(id))
       fail(start, `Use '${id}' as a class receiver. Use a separate record for plain data.`)
     const known = cache.get(id)
@@ -213,7 +218,8 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     const def = definitions.get(id)!
     if (visiting.has(id)) fail(start, `Recursive type '${id}'. Use a finite public record.`)
     visiting.add(id)
-    const parsed = inside<RecordType | EnumType>(def.body, () => {
+    const parsed = inside<NamedType>(def.body, () => {
+      const variants: TaggedType["variants"] = []
       const fields: Parameter[] = []
       const names = new Set<string>()
       while (peek() !== undefined) {
@@ -223,7 +229,29 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
           error(`Invalid or duplicate field '${field}' in '${id}'.`)
         names.add(field)
         if (def.kind === "enum") {
-          if (peek() === "(" || peek() === "{") error(`Use fieldless variants in '${id}'.`)
+          const named = peek() === "{"
+          const payload: Parameter[] = []
+          if (named) {
+            const body = tokens[cursor++]!
+            inside(body, () => {
+              while (peek() !== undefined) {
+                const key = name("parameter")
+                if (key === "__proto__" || payload.some((p) => p.name === key))
+                  error(`Invalid or duplicate field '${key}' in '${id}.${field}'.`)
+                expect(":")
+                payload.push({ name: key, type: type("field") })
+                take(",")
+              }
+              if (!payload.length) fail(body.start, `Remove empty braces from '${id}.${field}'.`)
+            })
+          } else if (take("(")) {
+            if (peek() === ")") error(`Remove empty parentheses from '${id}.${field}'.`)
+            do {
+              payload.push({ name: String(payload.length), type: type("field") })
+            } while (take(",") && peek() !== ")")
+            expect(")")
+          }
+          variants.push({ name: field, named, fields: payload })
         } else {
           expect(":")
           fields.push({ name: field, type: type("field") })
@@ -231,6 +259,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         take(",")
       }
       if (!names.size) fail(start, `Use a nonempty type for '${id}'.`)
+      if (variants.some((v) => v.fields.length)) return { kind: "tagged", name: id, variants }
       return def.kind === "enum"
         ? { kind: "enum", name: id, variants: [...names] }
         : { kind: "record", name: id, fields }

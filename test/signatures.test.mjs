@@ -121,7 +121,12 @@ test("invalid records, tuple elements and fallible returns fail during declarati
     ["pub struct Data { pub x: Data }", /Recursive/],
     ["pub struct Data { pub x:i32, pub x:i32 }", /duplicate/i],
     ["pub struct Data { pub x:[i32] }", /borrowed/],
-    ["pub enum Data {Ok(i32)}", /fieldless/],
+    ["pub enum Data {Ok([u8])}", /borrowed/],
+    ["pub enum Data {Ok(Data)}", /Recursive/],
+    ["pub enum Data {Ok { n:i32, n:i32 }}", /duplicate/i],
+    ["pub enum Data {Ok { n:[i32] }}", /borrowed/],
+    ["pub enum Data {Ok()}", /empty parentheses/],
+    ["pub enum Data {Ok {}}", /empty braces/],
   ])
     assert.throws(
       () => parseModule("namespace sample\n" + type + "\npub fn run(data: Data) {}"),

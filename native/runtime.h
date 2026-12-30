@@ -362,6 +362,14 @@ static inline bool bj_get(napi_env env, napi_value value, const char *key, const
     return bj_ok(env, napi_get_property(env, value, prop, out));
 }
 
+static inline bool bj_no_payload(napi_env env, napi_value value, const char *path) {
+    napi_value key;
+    bool own;
+    if (!bj_ok(env, napi_create_string_utf8(env, "value", NAPI_AUTO_LENGTH, &key)) ||
+        !bj_ok(env, napi_has_own_property(env, value, key, &own))) return false;
+    return !own || bj_invalid(env, path, "a variant without a value", false);
+}
+
 static inline napi_value bj_group_result(napi_env env, bool tuple, size_t count, const char *const *keys, napi_value *values) {
     napi_value result;
     if (!bj_ok(env, tuple ? napi_create_array_with_length(env, count, &result) : napi_create_object(env, &result))) return NULL;
@@ -371,6 +379,14 @@ static inline napi_value bj_group_result(napi_env env, bool tuple, size_t count,
         if (!bj_ok(env, napi_define_properties(env, result, 1, &field))) return NULL;
     }
     return result;
+}
+
+static inline napi_value bj_tagged_result(napi_env env, uint32_t index, const char *const *names,
+                                          uint32_t count, const bool *has_value, napi_value value) {
+    napi_value tag = bj_make_enum(env, index, names, count);
+    if (!tag) return NULL;
+    return bj_group_result(env, false, has_value[index] ? 2 : 1,
+                           (const char *[]){"tag", "value"}, (napi_value[]){tag, value});
 }
 
 #endif

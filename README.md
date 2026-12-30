@@ -149,6 +149,7 @@ Use one namespace per standalone file. The binding generator exposes explicit to
 | `Vec<T>`                               | Matching typed array | Owned input or output. Node returns a `Buffer` for `Vec<u8>`    |
 | Public struct                          | Object               | All fields must be public and supplied as own properties        |
 | Fieldless enum                         | String union         | Exact variant names                                             |
+| Enum with data                         | Tagged union         | The chosen variant determines the type of `value`               |
 | Tuple                                  | Tuple                | Array with matching length, order and types                     |
 | `Result<T, str>`                       | `T`                  | An error throws or rejects with `ERR_BLOOD_RESULT`              |
 | `()`                                   | `undefined`          | Return only                                                     |
@@ -162,7 +163,7 @@ A `[f64]` parameter accepts a `Float64Array`, and `Vec<i64>` returns a `BigInt64
 Try [records.blood](examples/records.blood) with the development hook.
 
 ```js
-import { describe, divide } from "./examples/records.blood"
+import { describe, divide, summarize } from "./examples/records.blood"
 
 const reading = {
   station: "Adama",
@@ -172,7 +173,10 @@ const reading = {
 }
 console.log(describe(reading)) // ["Adama", 2n]
 console.log(divide(84, 2)) // 42
+console.log(summarize({ tag: "Update", value: reading })) // { tag: "Message", value: "Adama" }
 ```
+
+If any variant carries data, pass an object with its exact `tag`. For `Message(str)`, pass a string as `value`. For `Sample(u64, f64)`, pass a tuple such as `[1n, 24.5]`. Named fields use an object, as in `{ tag: "Batch", value: { label: "A", values: Int16Array.of(1, 2) } }`. Omit `value` for `{ tag: "Idle" }`. TypeScript narrows `value` when you check `tag`. Recursive declarations and borrowed payloads are unsupported.
 
 Both `Result<T, str>` and a single `fails { Fault }` declaration propagate a JavaScript error. Declare `Fault` as a public struct or enum implementing `Show`. A declared error leaves a WebAssembly instance usable. A trap closes that instance.
 

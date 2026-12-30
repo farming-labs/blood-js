@@ -30,7 +30,36 @@ function wrapper(
     return prefix + label + serial++
   }
 
+  type Variant = Extract<Shape, { kind: "tagged" }>["variants"][number]
+
+  function variant(arm: Variant, field: (value: Shape) => string) {
+    const { name, payload, grouped } = arm
+    if (!payload) return name
+    if (!grouped) return name + "(" + field(payload) + ")"
+    if (payload.kind !== "tuple" && payload.kind !== "record")
+      throw new TypeError("Expected a grouped payload.")
+    if (payload.kind === "tuple")
+      return name + "(" + payload.fields.map((f) => field(f.value)).join(", ") + ")"
+    return (
+      name + " { " + payload.fields.map((f) => f.name + ": " + field(f.value)).join(", ") + " }"
+    )
+  }
+
   function input(value: Shape): string {
+    if (value.kind === "tagged") {
+      const tag = local("tag")
+      params.push(tag + ": u32")
+      const arms = value.variants.map((arm, i) => {
+        const start = prelude.length
+        const construct = namespace + "." + value.name + "." + variant(arm, input)
+        const body = prelude.splice(start)
+        const last = i === value.variants.length - 1
+        if (last) body.unshift(`assert ${tag} == ${i}u32`)
+        body.push(construct)
+        return `${last ? "_" : i} => { ${body.join("; ")} }`
+      })
+      return `match ${tag} { ${arms.join(", ")} }`
+    }
     if (value.kind !== "leaf") {
       const fields = value.fields.map(
         (f) => (value.kind === "tuple" ? "" : f.name + ": ") + input(f.value),
@@ -102,6 +131,20 @@ function wrapper(
   }
 
   function emit(value: Shape, expression: string): string {
+    if (value.kind === "tagged") {
+      const tag = context()
+      imports.set("put_u32", "context: u64, data: u32")
+      const arms = value.variants.map((arm, i) => {
+        const writes = [`BloodJsOutput.put_u32(${tag}, ${i}u32)`]
+        const pattern = variant(arm, (field) => {
+          const item = local("item")
+          writes.push(emit(field, item))
+          return item
+        })
+        return `.${pattern} => { ${writes.join("\n")} }`
+      })
+      return `match ${expression} { ${arms.join(", ")} }`
+    }
     if (value.kind !== "leaf") {
       return value.fields
         .map((field) => emit(field.value, `${expression}.${field.name}`))

@@ -86,17 +86,37 @@ function renderFunction(
     fields.push(`${type} ${id}${async ? "" : " = {0}"};`)
     return prefix + id
   }
+  function property(source: string, key: string, path: string) {
+    const handle = "prop" + handles.length
+    handles.push(handle)
+    checks.push(`bj_get(env, ${source}, "${key}", "${path}.${key}", &${handle})`)
+    return handle
+  }
   function input(value: Shape, source: string, path: string) {
+    if (value.kind === "tagged") {
+      const ref = field("uint32_t")
+      args.push(ref)
+      checks.push(`bj_group(env, ${source}, "${path}", -1)`)
+      const tag = property(source, "tag", path)
+      const names = strings(value.variants.map((v) => v.name))
+      checks.push(
+        `bj_read_enum(env, ${tag}, "${path}.tag", &${ref}, ${names}, ${value.variants.length})`,
+      )
+      for (const [i, arm] of value.variants.entries()) {
+        const start = checks.length
+        if (arm.payload) input(arm.payload, property(source, "value", path), path + ".value")
+        else checks.push(`bj_no_payload(env, ${source}, "${path}")`)
+        const selected = checks.splice(start)
+        checks.push(`(${ref} != ${i} || (${selected.join(" && ")}))`)
+      }
+      return
+    }
     if (value.kind !== "leaf") {
       checks.push(
         `bj_group(env, ${source}, "${path}", ${value.kind === "tuple" ? value.fields.length : -1})`,
       )
       for (const child of value.fields) {
-        const handle = "prop" + handles.length
-        handles.push(handle)
-        const key = path + "." + child.name
-        checks.push(`bj_get(env, ${source}, "${child.name}", "${key}", &${handle})`)
-        input(child.value, handle, key)
+        input(child.value, property(source, child.name, path), path + "." + child.name)
       }
       return
     }
@@ -147,6 +167,15 @@ function renderFunction(
     return ref
   }
   function output(value: Shape, root = false): string {
+    if (value.kind === "tagged") {
+      const tag = slot(false) + ".u32"
+      const names = strings(value.variants.map((v) => v.name))
+      const flags = value.variants.map((v) => v.payload !== null)
+      const selected = value.variants
+        .map((v, i) => (v.payload ? `${tag} == ${i} ? ${output(v.payload)} : ` : ""))
+        .join("")
+      return `bj_tagged_result(env, ${tag}, ${names}, ${flags.length}, (const bool[]){${flags.join(", ")}}, ${selected}NULL)`
+    }
     if (value.kind !== "leaf") {
       const values = value.fields.map((f) => output(f.value))
       const keys = strings(value.fields.map((f) => f.name))

@@ -17,7 +17,7 @@ export type Vector = `Vec<${Numeric}>`
 export type PlainType = ScalarType | "str" | Slice | Vector | "()"
 type OptionType = `Option<${Exclude<PlainType, "()">}>`
 export type AtomicType = PlainType | OptionType
-export type BloodType = AtomicType | RecordType | EnumType | TupleType | CallbackType
+export type BloodType = AtomicType | RecordType | EnumType | TaggedType | TupleType | CallbackType
 
 export interface CallbackType {
   kind: "callback"
@@ -34,6 +34,11 @@ export interface EnumType {
   kind: "enum"
   name: string
   variants: string[]
+}
+export interface TaggedType {
+  kind: "tagged"
+  name: string
+  variants: { name: string; named: boolean; fields: Parameter[] }[]
 }
 export interface TupleType {
   kind: "tuple"
@@ -88,6 +93,11 @@ export type Leaf = {
 }
 export type Shape =
   | Leaf
+  | {
+      kind: "tagged"
+      name: string
+      variants: { name: string; payload: Shape | null; grouped: boolean }[]
+    }
   | { kind: "record" | "tuple"; name?: string; fields: { name: string; value: Shape }[] }
 export interface Binding {
   name: string
@@ -115,6 +125,24 @@ export function shape(type: BloodType): Shape {
           ].join("_"),
         },
       }
+    if (type.kind === "tagged") {
+      return {
+        kind: "tagged",
+        name: type.name,
+        variants: type.variants.map(({ name, named, fields }) => {
+          const grouped = named || fields.length > 1
+          const payload: Shape | null = grouped
+            ? {
+                kind: named ? "record" : "tuple",
+                fields: fields.map((field) => ({ name: field.name, value: shape(field.type) })),
+              }
+            : fields.length
+              ? shape(fields[0]!.type)
+              : null
+          return { name, payload, grouped }
+        }),
+      }
+    }
     if (type.kind === "enum")
       return { kind: "leaf", type: "u32", optional: false, enumeration: type }
     return {

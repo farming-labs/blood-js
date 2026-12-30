@@ -51,6 +51,7 @@ See the [Vite](test/vite.test.mjs), [optional value](test/option.test.mjs), [Web
 ## 7. Expand the bindings
 
 - [x] Map all ten numeric typed arrays, owned vectors, optional strings and vectors, records, tuples and fieldless enums to checked JS values.
+- [x] Expose enums with positional or named data as tagged unions in Node, WebAssembly and TypeScript.
 - [x] Convert `Result<T, str>` and a single declared failure type into recoverable JS errors.
 - [x] Generate classes with private Blood state, constructors, methods, properties and explicit disposal.
 - [x] Preserve JS names, doc comments and async selections across direct imports, builds, Vite and TypeScript.
@@ -77,4 +78,4 @@ See [artifact selection](test/artifacts.test.mjs), [packed installation](test/pa
 
 See the [workflow results](https://github.com/farming-labs/blood-js/actions/workflows/ci.yml) for each host and Node version. The current builder has no Windows, musl or cross-compilation target.
 
-For now, start from a standalone file. Project dependency resolution, arbitrary JS objects, generic function bindings, payload-carrying enum variants, direct stream conversion and awaiting JS Promises from Blood are outside these bindings. CPU work uses the Node worker pool. There is no automatic mapping between Blood's task scheduler and the JS event loop. Registry publication is separate.
+For now, start from a standalone file. Project dependency resolution, arbitrary JS objects, generic function bindings, direct stream conversion and awaiting JS Promises from Blood are outside these bindings. CPU work uses the Node worker pool. There is no automatic mapping between Blood's task scheduler and the JS event loop. Registry publication is separate.

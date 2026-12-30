@@ -152,6 +152,22 @@ function declarations(mod: BloodModule, wasm = false) {
   const types = new Map<string, string>()
   function collect(type: BloodType) {
     if (typeof type === "string" || type.kind === "callback") return
+    if (type.kind === "tagged") {
+      const cases = type.variants.map(({ name, named, fields }) => {
+        const tag = "tag: " + JSON.stringify(name)
+        if (!fields.length) return `{ ${tag}; value?: never }`
+        for (const field of fields) collect(field.type)
+        const values = fields.map((f) => declaration(f.type))
+        const data = named
+          ? "{ " + fields.map((f, i) => f.name + ": " + values[i]).join("; ") + " }"
+          : fields.length === 1
+            ? values[0]
+            : "[" + values.join(", ") + "]"
+        return `{ ${tag}; value: ${data} }`
+      })
+      types.set(type.name, `export type ${type.name} = ${cases.join(" | ")}\n`)
+      return
+    }
     if (type.kind === "enum") {
       types.set(
         type.name,
