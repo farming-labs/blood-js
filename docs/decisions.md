@@ -107,3 +107,11 @@
 **Design.** Reuse the checked view copy and the existing record conversion to produce `Vec<T>` in Blood. Prefer a slice when the function only reads the input. Preserve `null` independently of a zero-length buffer. Keep the exact typed array and range checks.
 
 **Verification.** Test each numeric vector type, optional vectors, offset, shared and detached views, synchronous and async calls and a browser build.
+
+## D013. Exercise one native package on all three hosts.
+
+**Problem.** Selecting a filename under a simulated platform cannot establish that the packed addon links and runs on that host. Three independently packed packages cannot catch a missing file in a combined distribution.
+
+**Design.** Build the same tasks example on each supported host with Node 24. Assemble the three outputs once and pass the same tarball to each test job. Keep the workflow read-only and expire the intermediate artifacts after one day. No registry or installation hooks are needed.
+
+**Verification.** Fail on a missing target or file. Install offline in an empty directory. With an empty executable search path, check that ESM, CommonJS and the matching raw addon share their exports. Run a synchronous call and an async callback, then verify exception identity, cancellation and recovery.

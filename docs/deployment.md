@@ -6,7 +6,7 @@ Use a matching host for each native package. The current build accepts Apple sil
 
 1. Install Node.js with its development headers. Use Node 22.15 or newer on the 22.x line, or Node 23.5 or newer. Use pnpm 10.9 to work on this repository.
 2. Install [Blood 0.0.27](https://github.com/anomalyco/blood/releases/tag/v0.0.27) with its matching standard library. Check `blood --version`. The builder checks `BLOOD_BIN`, then `PATH`, then `~/.blood/bin/blood`.
-3. Install a C toolchain. On macOS use the Command Line Tools. On Ubuntu install Clang and the build-essential packages. Set `CC` to a compiler executable if `cc` is unavailable. Set `NODE_INCLUDE_DIR` to the directory containing `node_api.h` if your headers live outside the Node installation.
+3. Install Clang 16 or newer for Blood. On macOS use the Command Line Tools. On Ubuntu install Clang, LLD and the build-essential packages. Set `BLOOD_CC` to the Clang executable if it is outside `PATH`. The Node adapter uses `cc` unless you set `CC`. Set `NODE_INCLUDE_DIR` to the directory containing `node_api.h` if your headers live outside the Node installation.
 4. Run `pnpm install --frozen-lockfile` and `pnpm build` in this repository.
 
 Native builds use the Blood compiler's generic CPU selection unless you set `BLOOD_CPU`. The generated package uses Node-API 8. The operating system, architecture and system library versions still matter. Build on your deployment image or the oldest compatible target you support. Cross-compilation is outside the current CLI.
@@ -73,6 +73,14 @@ console.log(result.binaries)
 ```
 
 The collector checks source and binary hashes, file headers, exports, generated loaders and matching declarations without loading foreign code. Hashes detect mistakes and do not authenticate a build. Give it a fresh destination when changing the set of targets. The generated manifest lists paths under `bloodJs.binaries`. The loader selects the current platform and CPU, checks for glibc on Linux and throws `ERR_BLOOD_BINARY` if no target matches. Build and test on the actual target to confirm system library compatibility.
+
+To check the distribution, build `examples/tasks.blood` with `--release` on all three hosts. Assemble and pack it once as above. Run the [consumer check](../test/hosts.mjs) from this checkout on each host with the same tarball.
+
+```sh
+node test/hosts.mjs /tmp/tasks-0.0.0.tgz
+```
+
+The check installs offline with scripts disabled, confirms all three binaries are present and runs the addon with an empty `PATH`. The CI workflow passes this tarball between jobs without publishing it.
 
 ## Build for a browser
 

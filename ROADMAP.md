@@ -69,11 +69,12 @@ The [native tests](test/native.test.mjs) cover cancellation and listener cleanup
 
 - [x] Collect separate native builds and generate a single host-selecting package with ESM, CommonJS and TypeScript entry points.
 - [x] Check inputs before replacing output. Exercise missing targets and an offline installation with no compiler.
+- [x] Pack the three native builds together once and run the same tarball on every supported host in CI.
 
-See [artifact selection](test/artifacts.test.mjs) and [packed installation](test/pack.test.mjs). The loader tests simulate foreign targets. Actual execution requires a matching build for each host.
+See [artifact selection](test/artifacts.test.mjs), [packed installation](test/pack.test.mjs) and the [combined package test](test/hosts.mjs). The last check exercises the selected binary on the running host.
 
 ## Remaining coverage
 
-The earlier host run covers the original milestones. Run the expanded tests with real Linux x64 and arm64 builds and test one combined package on each matching host. The current builder has no Windows, musl or cross-compilation target.
+See the [workflow results](https://github.com/farming-labs/blood-js/actions/workflows/ci.yml) for each host and Node version. The current builder has no Windows, musl or cross-compilation target.
 
 For now, start from a standalone file. Project dependency resolution, arbitrary JS objects, generic function bindings, payload-carrying enum variants, direct stream conversion and awaiting JS Promises from Blood are outside these bindings. CPU work uses the Node worker pool. There is no automatic mapping between Blood's task scheduler and the JS event loop. Registry publication is separate.

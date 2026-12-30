@@ -20,7 +20,7 @@ Use the import hook in development. For production, build once and import the ge
 
 ## Try it from source
 
-Use Node 22.15+ on the 22.x line or 23.5+, pnpm, Blood 0.0.27, a C compiler, and Node headers. Start on macOS arm64 or a glibc Linux host on x64 or arm64. The [CI runs](https://github.com/farming-labs/blood-js/actions/workflows/ci.yml) show the exact host checks. No npm release is required.
+Use Node 22.15+ on the 22.x line or 23.5+, pnpm, Blood 0.0.27, Clang 16 or newer and Node headers. Start on macOS arm64 or a glibc Linux host on x64 or arm64. The [CI runs](https://github.com/farming-labs/blood-js/actions/workflows/ci.yml) show the exact host checks. No npm release is required.
 
 ```sh
 git clone https://github.com/farming-labs/blood-js.git
