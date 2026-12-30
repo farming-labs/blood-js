@@ -92,13 +92,17 @@ function metricTable(results, metric) {
 
 export function report({ environment: e, results }) {
   const thread = metricTable(results, "cpu")
+  const workloads =
+    e.profile === "text"
+      ? `Each input has ${e.bytes[0]} UTF-8 bytes. Only the character mix changes.`
+      : `The greetings use ${e.bytes.join(" and ")} bytes of UTF-8. The sums read offset byte views of the indicated lengths. Async calls are awaited one at a time. The Rust asyncAdd uses Tokio and poolAdd uses Node’s worker pool. Blood uses its same worker-pool export in both cases.`
   return `# Native Node addon measurements
 
 ${e.cpu}, ${e.os} ${e.release} ${e.arch}, Node ${e.node}. ${e.blood}, ${e.cc}, ${e.rust}, napi-rs ${e.napi}. Release builds use the default generic CPU targets.
 
 Each entry gives **median / p95 nanoseconds per call** across ${e.rounds * e.batches * 2} batches. The ratio divides the comparison addon's time by the current Blood time, paired by round and direction. A value above 1 favors Blood. A/A shows the larger same-addon spread. See the [method and reproduction steps](README.md).
 
-Each case warmed up for ${e.warmups} batches per addon before ${e.rounds} rounds of ${e.batches} forward and reverse pairs. The greetings use ${e.bytes.join(" and ")} bytes of UTF-8. The sums read offset byte views of the indicated lengths. Async calls are awaited one at a time. The Rust asyncAdd uses Tokio and poolAdd uses Node’s worker pool. Blood uses its same worker-pool export in both cases. No samples were discarded.
+Each case warmed up for ${e.warmups} batches per addon before ${e.rounds} rounds of ${e.batches} forward and reverse pairs. ${workloads} No samples were discarded.
 
 ## Wall time
 

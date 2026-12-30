@@ -4,9 +4,11 @@
 
 ## Measurements
 
-Two independent runs used the same three compiled addons on an Apple M1. Both ran on a shared machine. The [first run](loaded-host.md) coincided with heavy host activity. The [repeat](results.md) ran without other builds or guest tests from this project. No measurements were combined.
+The [first run](first.md) and [repeat](results.md) used the same three release binaries on a shared Apple M1. Both runs found Blood faster on the 32-byte sum and the Promise compared with Tokio. Both favored Rust on the 1 MiB sum. With both implementations using the Node worker pool, the difference stayed inside the same-addon noise in both runs.
 
-In the repeat, Blood finished the double multiplication and 32-byte sum faster than napi-rs by the repeatability rule below. The long greeting was slower. The other six wall-time comparisons were too unstable to attribute. The calling-thread CPU results are separate. They favor Blood on addition, multiplication, short text and the 32-byte sum. Both runs favor Rust on long text. The earlier adapter and the current one ran the same Blood source.
+The first run had five wall-time wins for Blood, one for Rust and three inconclusive cases. The repeat had two for each and five inconclusive cases. The long greeting used less calling-thread CPU with Blood in both runs. Its wall-time comparison was too noisy to call. The [text controls](text.md) compare six equally sized inputs. Rust was faster with one accented character. Blood was faster with Latin-1, mixed scripts and supplementary characters.
+
+The [earlier loaded run](loaded-host.md) and [earlier repeat](before-text.md) predate the UTF-16 result conversion. Rust was faster on the long greeting in both. Keep these runs separate. Each report measures one machine and set of binaries, and includes every batch.
 
 ## Reproduce
 
@@ -33,12 +35,14 @@ node "$previous/dist/cli.js" build bench/bindings.blood --release -o .blood-js/b
 pnpm bench --baseline .blood-js/before/benchmark.*.node
 ```
 
-Keep the three-way comparison in one run. Remove the temporary builder and the generated baseline when finished.
+Keep the three-way comparison in one run. To reproduce the separate text comparison, use the same commands with `92ad949` in place of `68d9f58`, a fresh output directory and `pnpm bench --text --baseline .blood-js/before/benchmark.*.node`. Remove the temporary builder and the generated baseline when finished.
+
+The text check writes `text.json` and `text.md` alongside the standard results. It fixes the input at 3,328 UTF-8 bytes and measures 100 calls per batch. Cases cover ASCII, one accent followed by ASCII, repeated Latin-1, the original mixed greeting, 1,024 ASCII bytes followed by CJK text, and repeated supplementary characters. The baseline for this check already includes direct slice reads and short input buffers. The standard nine workloads still use the earlier baseline.
 
 ## What is measured
 
 - `add` passes two signed 32-bit integers and returns a number. Inputs stay within range. `scale` multiplies two finite doubles. Blood retains its usual input checks.
-- `greet` interpolates a mixed UTF-8 string with an embedded NUL. The long case repeats the same text 256 times. Blood can read up to 123 bytes of a plain synchronous string argument into local storage. Longer inputs pay for a bounded read and the exact-size conversion.
+- `greet` interpolates a mixed UTF-8 string with an embedded NUL. The long case repeats the same text 256 times. Blood can read up to 123 bytes of a plain synchronous string argument into local storage. Longer inputs pay for a bounded read and the exact-size conversion. For results from 256 through 65,536 bytes, the adapter checks for ASCII and otherwise converts valid UTF-8 into temporary UTF-16 storage before calling Node. Larger results use Node’s UTF-8 decoder.
 - `sum` receives a `Uint8Array` with a nonzero byte offset. Both addons borrow the selected slice, accumulate in a 64-bit integer and return a JS `bigint`. Lengths are in bytes. The prior Blood adapter copies the view before summing. The large case includes the actual loop and memory bandwidth.
 - `asyncAdd` compares Blood's Node worker pool against a Rust async function on Tokio. `poolAdd` runs the identical Blood function again against a Rust `AsyncTask` on Node's worker pool. One outstanding call measures time to settle, including scheduling. It says nothing about saturated throughput.
 

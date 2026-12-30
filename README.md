@@ -346,6 +346,6 @@ The programmatic equivalent is `buildWasm({ entry, outDir, release: true })`. Ca
 
 ## Compare the native addons
 
-Run `pnpm bench` with a Rust toolchain to build the same calls with Blood and napi-rs. The [benchmark guide](bench/README.md) includes both runs, the slower cases and the same-addon noise check. The reference crate is only for development.
+Run `pnpm bench` with a Rust toolchain to build the same calls with Blood and napi-rs. The [benchmark guide](bench/README.md) includes repeated runs, six text inputs of equal byte length, slower cases and the same-addon noise check. The reference crate is only for development.
 
 See the [roadmap](ROADMAP.md), [design decisions](docs/decisions.md) and [deployment guide](docs/deployment.md). Licensed under [MIT](LICENSE).

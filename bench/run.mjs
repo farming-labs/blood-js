@@ -9,7 +9,9 @@ import { build } from "blood-js"
 import { report, summarize } from "./stats.mjs"
 import { digest } from "../dist/artifacts.js"
 
-const { values } = parseArgs({ options: { baseline: { type: "string" } } })
+const { values } = parseArgs({
+  options: { baseline: { type: "string" }, text: { type: "boolean" } },
+})
 const root = import.meta.dirname
 const out = join(root, "../.blood-js/bench")
 const rust = join(root, "reference")
@@ -58,7 +60,22 @@ const warmups = 8,
   rounds = 31,
   batches = 31
 const text = "ሰላም\0海"
-const greetings = [text, text.repeat(256)]
+const profiles = values.text
+  ? [
+      ["ascii", "x".repeat(3328), 100],
+      ["one-accent", "é" + "x".repeat(3326), 100],
+      ["latin1", "é".repeat(1664), 100],
+      ["mixed", text.repeat(256), 100],
+      ["ascii-prefix", "x".repeat(1024) + "海".repeat(768), 100],
+      ["supplementary", "𝄞".repeat(832), 100],
+    ]
+  : [text, text.repeat(256)].map((input, i) => [
+      "greet-" + Buffer.byteLength(input),
+      input,
+      [3000, 100][i],
+    ])
+const greetings = profiles.map(([, input]) => input)
+if (values.text) for (const input of greetings) assert.equal(Buffer.byteLength(input), 3328)
 const sets = [32, 4096, 1048576].map((n) => {
   const bytes = Uint8Array.from({ length: n + 4 }, (_, i) => i % 251).subarray(1, n + 1)
   return { bytes, expected: BigInt(bytes.reduce((a, b) => a + b, 0)) }
@@ -102,9 +119,9 @@ const cases = [
     },
     (n) => (1.25 * n * (n - 1)) / 2,
   ],
-  ...greetings.map((input, i) => [
-    "greet-" + Buffer.byteLength(input),
-    [3000, 100][i],
+  ...profiles.map(([name, input, count]) => [
+    name,
+    count,
     "greet",
     (f, n) => {
       let total = 0
@@ -155,9 +172,11 @@ const environment = {
   batches,
   repeats: 2,
   bytes: greetings.map((input) => Buffer.byteLength(input)),
+  ...(values.text && { profile: "text" }),
 }
 const results = {}
 for (const [name, count, method, run, expected] of cases) {
+  if (values.text && method !== "greet") continue
   const answer = expected(count)
   const sync = method !== "asyncAdd"
   const samples = Object.fromEntries(keys.map((key) => [key, []]))
@@ -192,6 +211,7 @@ for (const [name, count, method, run, expected] of cases) {
 }
 const data = { environment, results }
 const summary = report(data)
-writeFileSync(join(out, "results.json"), JSON.stringify(data, null, 2) + "\n")
-writeFileSync(join(out, "results.md"), summary)
+const filename = values.text ? "text" : "results"
+writeFileSync(join(out, filename + ".json"), JSON.stringify(data, null, 2) + "\n")
+writeFileSync(join(out, filename + ".md"), summary)
 console.log(summary)
