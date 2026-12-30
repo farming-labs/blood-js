@@ -171,3 +171,11 @@
 **Design.** Send UTF-8 JSON to Blood's standard decoder for `std.json.Value`, `Vec<str>` and `Vec<bool>`. Encode replies with the same standard library. Run JS serialization on the calling thread before queueing. Check values during serialization so getters are read only once. Disable direct slice reads for calls that can invoke a getter or `toJSON`. Preserve numeric vectors as typed arrays. TypeScript uses recursive JSON, string arrays and boolean arrays. Use an opaque value to retain JS identity.
 
 **Verification.** Test native and browser calls with nested keys, Unicode, empty and missing arrays, invalid element types, cycles, non-finite values, trap recovery, detached sibling views and mutation after queueing. Compile a strict TypeScript consumer. Retain negative coverage for unsupported vector element types.
+
+## D021. Declare the encoding or path at the type boundary.
+
+**Problem.** UTF-8 replaces unpaired UTF-16 surrogates. A raw byte vector cannot tell the generator whether JS expects bytes, Latin-1 text or a file path.
+
+**Design.** Recognize only explicitly marked public wrappers. Latin-1 and UTF-16 map JS strings to owned integer vectors. Reject characters outside the Latin-1 range. Keep UTF-16 code units intact. A path carries UTF-8 text, accepts a string, local file URL or UTF-8 byte view as a top-level parameter, and returns a string. It confers no filesystem capability. Disable borrowing when converting a path can call JavaScript. Ordinary structs and numeric vectors retain their behavior.
+
+**Verification.** Test each wrapper with native and browser builds and inspect the generated declarations. Exercise empty values, NUL inside text, unpaired surrogates, non-Latin input, high bytes, URL escaping, invalid protocols, malformed UTF-8, offset views, async ownership, invalid declarations and ordinary unmarked records.

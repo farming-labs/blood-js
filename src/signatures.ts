@@ -194,7 +194,13 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     return id
   }
 
-  let opaque = false
+  const wrappers = {
+    opaque: ["JSValue", "pub slot: u64"],
+    latin1: ["Latin1String", "pub bytes: Vec<u8>"],
+    utf16: ["UTF16String", "pub units: Vec<u16>"],
+    path: ["FilePath", "pub text: str"],
+  } as const
+  const marked = new Set<string>()
   const definitions = new Map<string, { kind: "record" | "enum"; body: Token }>()
   for (let i = 0; i < tokens.length; i++) {
     if (tokens[i]?.text !== "pub") continue
@@ -202,18 +208,22 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     const id = tokens[i + 2]?.text
     const body = tokens[i + 3]
     if ((kind === "struct" || kind === "enum") && id && body?.text === "{") {
-      if (
-        /(?:^|\n)[ \t]*\/\/\/[ \t]*@js[ \t]+opaque[ \t]*\r?\n[ \t]*$/.test(
+      const marker =
+        /(?:^|\n)[ \t]*\/\/\/[ \t]*@js[ \t]+(opaque|latin1|utf16|path)[ \t]*\r?\n[ \t]*$/.exec(
           source.slice(0, tokens[i]!.start),
-        )
-      ) {
+        )?.[1]
+      if (marker) {
+        const [wrapper, field] = wrappers[marker as keyof typeof wrappers]
         if (
-          id !== "JSValue" ||
+          id !== wrapper ||
           kind !== "struct" ||
-          !/^\s*pub\s+slot\s*:\s*u64\s*,?\s*$/.test(source.slice(body.start + 1, body.end))
+          source
+            .slice(body.start + 1, body.end)
+            .replace(/\s/g, "")
+            .replace(/,$/, "") !== field.replace(/\s/g, "")
         )
-          fail(body.start, "Use `pub struct JSValue { pub slot: u64 }` with `@js opaque`.")
-        opaque = true
+          fail(body.start, `Use \`pub struct ${wrapper} { ${field} }\` with \`@js ${marker}\`.`)
+        marked.add(id)
       }
       if (definitions.has(id)) fail(body.start, `Duplicate type '${id}'.`)
       definitions.set(id, { kind: kind === "enum" ? "enum" : "record", body })
@@ -318,7 +328,14 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     cursor++
     if (position !== "field" && word && substitutions.has(word)) return substitutions.get(word)!
     if (isScalar(word) || word === "str") return word
-    if (word === "JSValue" && opaque) return word
+    if (word && marked.has(word)) {
+      if (word === "FilePath" && position === "field")
+        fail(
+          start,
+          "Use FilePath as a function parameter or return type. Use str for a nested path.",
+        )
+      return word as BloodType
+    }
     if (word && definitions.has(word)) return named(word, start)
     switch (word) {
       case "std":
@@ -335,7 +352,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         if (
           typeof inner !== "string" ||
           inner === "()" ||
-          inner === "JSValue" ||
+          marked.has(inner) ||
           inner === "std.json.Value" ||
           inner.startsWith("Option")
         )
@@ -475,6 +492,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     let id = owner
     let member: Member | undefined
     if (take(".")) {
+      if (marked.has(owner)) fail(start, "Keep binding wrappers separate from exported classes.")
       if (definitions.get(owner)?.kind !== "record" || !classNames.has(owner))
         error(`Declare a public struct and a ${owner}.new constructor before exporting a method.`)
       const prop = take("new") ? "new" : name("function")

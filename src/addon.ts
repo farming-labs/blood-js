@@ -90,7 +90,8 @@ function renderFunction(
     !async &&
     !fn.member &&
     fn.params.every(
-      ({ value }) => value.kind === "leaf" && !value.callback && !value.opaque && !value.json,
+      ({ value }) =>
+        value.kind === "leaf" && !value.callback && !value.opaque && !value.json && !value.encoding,
     )
   const borrowed: string[] = []
   const prefix = async ? "call->" : ""
@@ -186,6 +187,11 @@ function renderFunction(
       const [c, js, kind] = numeric[element]
       read = `bj_${borrow ? "borrow" : "read"}_array(${params}, ${kind}, sizeof(${c}), "a ${js}")`
     }
+    if (value.encoding)
+      read =
+        value.encoding === "path"
+          ? `bj_read_path(${params})`
+          : `bj_read_units(${params}, ${value.encoding === "utf16"})`
     if (enumeration)
       read = `bj_read_enum(${params}, ${strings(enumeration.variants)}, ${enumeration.variants.length})`
     if (value.optional) {
@@ -239,6 +245,8 @@ function renderFunction(
       const [c, , kind] = numeric[element]
       result = `bj_make_array(env, ${item}, ${kind}, sizeof(${c}))`
     }
+    if (value.encoding && value.encoding !== "path")
+      result = `bj_make_units(env, ${item}, ${value.encoding === "utf16"})`
     if (enumeration)
       result = `bj_make_enum(env, ${item}, ${strings(enumeration.variants)}, ${enumeration.variants.length})`
     return value.optional ? `${ref}.missing ? bj_make_null(env) : ${result}` : result
@@ -372,6 +380,7 @@ export function renderAddon(mod: BloodModule, asyncNames: ReadonlySet<string>): 
   return `#include "bridge.h"
 #include "runtime.h"
 #include "json.h"
+#include "text.h"
 ${owners.length ? '#include "class.h"' : ""}
 ${owners.map((owner) => `static const bj_class bj_type_${owner} = { .drop = bj_drop_${owner} };`).join("\n")}
 ${asyncNames.size ? '#include "async.h"' : ""}

@@ -122,6 +122,9 @@ function wrapper(
       const variants = enumeration.variants.map((variant, i) => `${i} => ${name}.${variant}`)
       expression = `match ${arg} { ${variants.join(", ")}, _ => { assert false; ${name}.${enumeration.variants[0]} } }`
     }
+    if (value.encoding === "path") return `${namespace}.FilePath { text: ${expression} }`
+    if (value.encoding === "utf16") return `${namespace}.UTF16String { units: ${expression} }`
+    if (value.encoding === "latin1") return `${namespace}.Latin1String { bytes: ${expression} }`
     if (value.optional) {
       const option = local("optional")
       const inner = value.json ?? (type === "array" ? `Vec<${element}>` : type)
@@ -162,7 +165,13 @@ function wrapper(
     if (value.type === "()") return expression
     const ctx = context()
     const v = value.optional ? local("some") : expression
-    const data = value.json ? `std.json.encode(${v})` : enumIndex(value, v)
+    const data = value.encoding
+      ? v +
+        "." +
+        (value.encoding === "utf16" ? "units" : value.encoding === "latin1" ? "bytes" : "text")
+      : value.json
+        ? `std.json.encode(${v})`
+        : enumIndex(value, v)
     const variable = value.type === "str" || value.type === "array"
     const op = variable ? "write_" + (value.element ?? "u8") : "put_" + value.type
     const t = variable ? `[${value.element ?? "u8"}]` : value.type

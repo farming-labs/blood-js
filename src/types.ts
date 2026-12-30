@@ -21,6 +21,9 @@ export type BloodType =
   | AtomicType
   | "JSValue"
   | "std.json.Value"
+  | "Latin1String"
+  | "UTF16String"
+  | "FilePath"
   | RecordType
   | EnumType
   | TaggedType
@@ -100,6 +103,7 @@ export type Leaf = {
   owned?: boolean
   optional: boolean
   opaque?: boolean
+  encoding?: "latin1" | "utf16" | "path"
   json?: "std.json.Value" | "Vec<str>" | "Vec<bool>"
   enumeration?: EnumType
   callback?: CallbackType & { symbol: string }
@@ -167,6 +171,16 @@ export function shape(type: BloodType): Shape {
     }
   }
   if (type === "JSValue") return { kind: "leaf", type: "u64", optional: false, opaque: true }
+  if (type === "FilePath") return { kind: "leaf", type: "str", optional: false, encoding: "path" }
+  if (type === "Latin1String" || type === "UTF16String")
+    return {
+      kind: "leaf",
+      type: "array",
+      owned: true,
+      element: type === "Latin1String" ? "u8" : "u16",
+      encoding: type === "Latin1String" ? "latin1" : "utf16",
+      optional: false,
+    }
   const optional = type.startsWith("Option<")
   const plain = optional ? type.slice(7, -1) : type
   if (plain === "std.json.Value" || plain === "Vec<str>" || plain === "Vec<bool>")

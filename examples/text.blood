@@ -1,0 +1,15 @@
+namespace text
+
+/// @js latin1
+pub struct Latin1String { pub bytes: Vec<u8> }
+
+/// @js utf16
+pub struct UTF16String { pub units: Vec<u16> }
+
+/// @js path
+pub struct FilePath { pub text: str }
+
+pub fn latin(value: Latin1String) -> Latin1String { value.clone() }
+pub fn wide(value: UTF16String) -> UTF16String { value.clone() }
+pub fn units(value: UTF16String) -> Vec<u16> { value.units.clone() }
+pub fn file(value: FilePath) -> FilePath { value.clone() }

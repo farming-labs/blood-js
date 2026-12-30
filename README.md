@@ -221,6 +221,25 @@ console.log(answer) // 42
 
 This Node-only export accepts an immediate value or a Promise. It runs Blood on a dedicated native thread so a callback can use Node's worker pool for I/O. Each outstanding call uses a thread. Limit concurrent calls and pass an `AbortSignal` as the last argument for work that might never settle. Aborting detaches a pending reply and suppresses later callbacks. Cancel any underlying JavaScript I/O separately. A rejected callback rejects the outer Promise with the same reason. A callback that returns the enclosing call directly rejects with `ERR_BLOOD_CALLBACK_CYCLE`. An indirect cycle can still hang, so make sure the callback can finish independently.
 
+### Pass strings and file paths
+
+Ordinary `str` uses UTF-8. The [text example](examples/text.blood) declares three wrappers for calls that need different conversions.
+
+| Declaration                        | JS input                                          | What Blood receives |
+| ---------------------------------- | ------------------------------------------------- | ------------------- |
+| `/// @js latin1` on `Latin1String` | A string with code units up to 255                | `bytes: Vec<u8>`    |
+| `/// @js utf16` on `UTF16String`   | A string, including unpaired surrogates           | `units: Vec<u16>`   |
+| `/// @js path` on `FilePath`       | A string, UTF-8 `Uint8Array` or local `file:` URL | `text: str`         |
+
+Each wrapper returns a JS string. The generator checks the public field and wrapper name. Use `FilePath` as a direct parameter or return type. Paths reject embedded NULs in the input. Converting a path grants no filesystem access.
+
+```js
+import { file, units } from "./examples/text.blood"
+
+console.log(file(new URL("file:///a%20b"))) // /a b
+console.log([...units("海")]) // [28023]
+```
+
 ### Read JSON and ordinary arrays
 
 [json.blood](examples/json.blood) uses Blood's `std.json.Value` to inspect a nested JS value, `Vec<str>` for a string array and `Vec<bool>` for a boolean array. Numeric vectors keep their typed arrays.

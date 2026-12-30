@@ -111,6 +111,18 @@ function encodeJson(value: unknown, kind: NonNullable<Leaf["json"]>, name: strin
   })
 }
 
+function pathText(value: unknown, name: string) {
+  if (value instanceof URL) {
+    if (value.protocol !== "file:" || value.hostname || /%2f/i.test(value.pathname))
+      invalid(name, "a local file URL")
+    value = decodeURIComponent(value.pathname)
+  } else if (value instanceof Uint8Array) {
+    value = decoder.decode(copyInput(value, name, "u8").data)
+  }
+  if (typeof value !== "string" || value.includes("\0")) invalid(name, "a path without NUL bytes")
+  return value
+}
+
 function input(value: unknown, spec: Shape, name: string, args: Input[], refs: Handles): void {
   if (spec.kind === "tagged") {
     if (!value || typeof value !== "object" || Array.isArray(value)) invalid(name, "an object")
@@ -154,6 +166,19 @@ function input(value: unknown, spec: Shape, name: string, args: Input[], refs: H
     if (value === null) return empty(spec, args)
     args.push(1)
   }
+  if (spec.encoding === "path") value = pathText(value, name)
+  else if (spec.encoding) {
+    if (typeof value !== "string") invalid(name, "a string")
+    const units =
+      spec.encoding === "utf16" ? new Uint16Array(value.length) : new Uint8Array(value.length)
+    for (let i = 0; i < value.length; i++) {
+      const n = value.charCodeAt(i)
+      if (spec.encoding === "latin1" && n > 255) invalid(name, "a Latin-1 string", true)
+      units[i] = n
+    }
+    args.push({ data: new Uint8Array(units.buffer), length: units.length })
+    return
+  }
   if (spec.json) value = encodeJson(value, spec.json, name)
   if (spec.type === "str" || spec.type === "array")
     args.push(copyInput(value, name, spec.type === "str" ? "str" : spec.element!))
@@ -194,6 +219,13 @@ function result(value: unknown, spec: Leaf) {
   if (spec.type === "str") {
     const text = decoder.decode(value as Uint8Array<ArrayBuffer>)
     return spec.json ? JSON.parse(text) : text
+  }
+  if (spec.encoding) {
+    const units = value as Uint16Array | Uint8Array
+    let text = ""
+    for (let i = 0; i < units.length; i += 4096)
+      text += String.fromCharCode(...units.subarray(i, i + 4096))
+    return text
   }
   if (spec.type === "bool") return Boolean(value)
   if (spec.type === "u64") return BigInt.asUintN(64, value as bigint)

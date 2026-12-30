@@ -121,6 +121,7 @@ function declaration(type: BloodType): string {
   }
   const value = shape(type)
   if (value.kind !== "leaf") throw new TypeError("Expected a simple value.")
+  if (value.encoding) return "string"
   const t = value.type
   const js = value.json
     ? value.json === "std.json.Value"
@@ -149,7 +150,10 @@ function documentation(fn: BloodFunction, indent = "") {
 }
 
 function signature(fn: BloodFunction, async = false) {
-  const args = fn.params.map((p) => `${p.name}: ${declaration(p.type)}`)
+  const args = fn.params.map(
+    (p) =>
+      `${p.name}: ${p.type === "FilePath" ? "string | globalThis.Uint8Array | globalThis.URL" : declaration(p.type)}`,
+  )
   if (async) args.push("$signal?: globalThis.AbortSignal")
   return "(" + args.join(", ") + ")"
 }
