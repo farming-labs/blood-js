@@ -18,11 +18,18 @@ static napi_type_tag bj_tag(const bj_class *type) {
     return (napi_type_tag){ .lower = (uint64_t)(uintptr_t)type, .upper = 0x426c6f6f644a7301ULL };
 }
 
+static bool bj_retire(bj_instance *instance) {
+    if (!instance->handle) return true;
+    if (!instance->type->drop(instance->handle)) return false;
+    instance->handle = 0;
+    return true;
+}
+
 static void bj_finalize(napi_env env, void *data, void *hint) {
     (void)env;
     (void)hint;
     bj_instance *instance = data;
-    if (instance->handle) instance->type->drop(instance->handle);
+    bj_retire(instance);
     free(instance);
 }
 
@@ -84,11 +91,10 @@ static napi_value bj_close(napi_env env, napi_callback_info info) {
     if (!bj_args(env, info, 0, argv)) return NULL;
     bj_instance *instance = bj_receiver(env, info, true);
     if (!instance) return NULL;
-    if (instance->handle && !instance->type->drop(instance->handle)) {
+    if (!bj_retire(instance)) {
         napi_throw_error(env, "ERR_BLOOD_DISPOSE", "Blood could not release the instance.");
         return NULL;
     }
-    instance->handle = 0;
     return bj_make_void(env);
 }
 

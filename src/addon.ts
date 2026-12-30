@@ -164,6 +164,7 @@ function renderFunction(
   const callback = `static napi_value bj_callback_${index}(napi_env env, napi_callback_info info)`
 
   if (!async) {
+    const retire = method ? "bj_retire(instance);" : ""
     return `${callback} {
     ${argv}
     ${fields.join("\n    ")}
@@ -175,11 +176,13 @@ function renderFunction(
           borrowed.length
             ? `if (${borrowed.join(" || ")}) {
             // The callback's exception already belongs to this environment.
+            ${retire}
             value = NULL;
         } else `
             : ""
         }if (blood_last_trap_code() != 0) {
             napi_throw_error(env, "ERR_BLOOD_TRAP", blood_last_trap_msg());
+            ${retire}
         } else {
             value = ${convert};
         }

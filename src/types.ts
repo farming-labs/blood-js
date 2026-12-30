@@ -66,7 +66,6 @@ export interface BloodFunction {
   result: BloodType
   error?: "result" | "fails"
   member?: Member
-  fault?: string
 }
 
 export interface BloodModule {
@@ -92,7 +91,6 @@ export interface Binding {
   result: Shape
   error?: "result" | "fails"
   member?: Member
-  fault?: string
 }
 
 export function shape(type: BloodType): Shape {

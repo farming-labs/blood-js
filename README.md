@@ -202,6 +202,8 @@ Use `node --import blood-js/register` for this source import. The raw addon, pac
 
 Use `dispose()` or a `using` declaration where supported. Repeated disposal is safe. A later method call throws `ERR_BLOOD_DISPOSED`. Garbage collection is a backup for unreferenced instances.
 
+A native method that traps or lets a JavaScript exception escape closes that instance. Catch the original error and construct a new instance. A declared `Result` or `fails` error leaves the instance usable. A WebAssembly trap closes the entire WebAssembly instance.
+
 ## Vite server imports
 
 Install Vite 8.4.6 or a compatible 8.x release. Use the plugin in a Node SSR project.

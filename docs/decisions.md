@@ -67,3 +67,11 @@
 **Tradeoff.** A round trip occupies a worker. Use coarse callbacks and return values synchronously. Promise-returning functions need a different Blood type and scheduling model.
 
 **Acceptance.** Check ordered replies and progress, nested sync calls, scalar validation, thrown objects and primitives, cancellation, multiple callbacks, concurrent jobs, worker exit, forced termination with a pending request, and reuse after failure. A direct callback in a synchronous binding still runs inline.
+
+## D008. Retire a class instance after a native trap.
+
+**Problem.** A trap can cross a method while its state is checked out. Blood then refuses to borrow or drop that handle. This also happens when a JS callback throws inside a method.
+
+**Design.** Box an optional instance. A method checks out the value and restores it on normal return, including a declared error. On an escaping trap, preserve the pending exception, return an empty value to the taken slot and retire the slot. Future calls fail with `ERR_BLOOD_DISPOSED`. Never guess the contents of interrupted mutable state. WebAssembly already closes the whole instance on a trap.
+
+**Verification.** Trigger an assertion inside a mutation and throw from a callback. Check the first error, later method calls, disposal, unrelated instances and continued access after declared errors.

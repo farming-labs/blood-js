@@ -114,15 +114,6 @@ function wrapper(
     return `match ${expr} { ${arms.join(", ")} }`
   }
 
-  function resultType(value: Shape): string {
-    if (value.kind === "record") return namespace + "." + value.name
-    if (value.kind === "tuple")
-      return "(" + value.fields.map((f) => resultType(f.value)).join(", ") + ")"
-    if (value.kind !== "leaf") throw new TypeError("Invalid result.")
-    if (value.enumeration) return namespace + "." + value.enumeration.name
-    const inner = value.type === "array" ? `Vec<${value.element}>` : value.type
-    return value.optional ? `Option<${inner}>` : inner
-  }
   const member = fn.member
   const receiver = local("receiver")
   const handle = local("handle")
@@ -132,12 +123,7 @@ function wrapper(
   let call = `${fn.error === "fails" ? "try " : ""}${namespace}.${fn.name}(${args.join(", ")})`
   if (member?.kind === "new") {
     prelude.push(`let ${receiver} = ${call}`)
-    call = `std.hot.box_new(move ${receiver})`
-  } else if (member?.kind === "method") {
-    const op = member.mutable ? "with_box_mut" : "with_box"
-    const t = resultType(fn.result)
-    const ret = fn.error ? `Result<${t}, ${fn.fault ? namespace + "." + fn.fault : "str"}>` : t
-    call = `std.hot.${op}<${namespace}.${member.owner}, ${ret}>(${handle}, { ${receiver} => ${call} })`
+    call = `std.hot.box_new<Option<${namespace}.${member.owner}>>(.Some(move ${receiver}))`
   }
   const scalar = direct(fn.result) ? fn.result.type : undefined
   const unit = fn.result.kind === "leaf" && fn.result.type === "()"
@@ -168,6 +154,13 @@ ${emit(fn.result, result)}
   }
   if (fn.params.some((p) => p.value.kind === "leaf" && p.value.callback))
     body = `provide { BloodJsInput } {\n${body}\n}`
+  if (member?.kind === "method") {
+    const state = `Option<${namespace}.${member.owner}>`
+    body = `if std.hot.box_take<${state}>(${handle}) is .Some(${receiver}) {
+    defer std.hot.box_put<${state}>(${handle}, .Some(move ${receiver}))
+    ${body}
+} else { assert false; ${scalar ? zero(scalar) : "()"} }`
+  }
   return [
     `@export("bj_fn_${index}")`,
     `pub fn blood_js_call_${index}(${params.join(", ")})${scalar ? " -> " + scalar : ""} {`,
@@ -190,7 +183,13 @@ export function renderBridge(mod: BloodModule, wasm = false): { manifest: string
   for (const owner of classes(mod)) {
     symbols.push("bj_drop_" + owner)
     wrappers.push(
-      `@export("bj_drop_${owner}")\npub fn drop_${owner}(handle: u64) -> bool { std.hot.try_box_drop<${mod.namespace}.${owner}>(handle) }`,
+      `@export("bj_drop_${owner}")\npub fn drop_${owner}(handle: u64) -> bool {
+    if std.hot.try_box_drop<Option<${mod.namespace}.${owner}>>(handle) { return true }
+    if std.hot.try_box_put<Option<${mod.namespace}.${owner}>>(handle, .None) is .None {
+        return std.hot.try_box_drop<Option<${mod.namespace}.${owner}>>(handle)
+    }
+    false
+}`,
     )
   }
   if (imports.size) {

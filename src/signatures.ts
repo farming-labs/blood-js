@@ -343,7 +343,6 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         error(`Return ${owner} directly from its constructor.`)
       result = "u64"
     } else result = returns ? type("return") : "()"
-    let fault: string | undefined
     let failure: BloodFunction["error"]
     if (resultType) {
       expect(",")
@@ -356,7 +355,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       if (member?.kind === "new") error("Use a constructor without fails.")
       if (failure || row?.text !== "{") error("Use one declared fails type or a Result, not both.")
       expect("{")
-      fault = inside(row!, () => {
+      const fault = inside(row!, () => {
         const id = peek()
         cursor++
         return peek() === undefined ? id : undefined
@@ -374,7 +373,6 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       params,
       result,
       ...(failure && { error: failure }),
-      ...(fault && { fault }),
       ...(member && { member }),
     })
   }

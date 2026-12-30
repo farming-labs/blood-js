@@ -26,6 +26,7 @@ pub fn Greeting.text(g:Greeting)->str { g.name.clone() }
 pub fn Counter.positive(c:Counter) -> Result<i32,str> {
     if c.total<0 { .Err("negative") } else { .Ok(c.total) }
 }
+pub fn Counter.test(mut c:Counter, ok:bool) -> i32 { c.total += 1; assert ok; c.total }
 pub fn Counter.inspect(c:Counter, f:i32 -> i32) -> i32 { f(c.total) }
 pub fn other(x:i32) -> i32 { x+1 }
 `,
@@ -164,4 +165,28 @@ test("worker shutdown and GC release instance state without closing other instan
   `,
     output.binary,
   ])
+})
+
+test("trapped native methods retire their slot and preserve the original exception", () => {
+  const good = new native.Counter(40)
+  const stop = new Error("stop inside a method")
+  for (const run of ["assert", "callback"]) {
+    const c = new native.Counter(10)
+    assert.equal(c.test(true), 11)
+    if (run === "assert")
+      assert.throws(() => c.test(false), { code: "ERR_BLOOD_TRAP", message: /assertion_failed/ })
+    else
+      assert.throws(
+        () =>
+          c.inspect(() => {
+            throw stop
+          }),
+        (e) => e === stop,
+      )
+    assert.throws(() => c.value(), { code: "ERR_BLOOD_DISPOSED" })
+    c.dispose()
+    c.dispose()
+  }
+  assert.equal(good.add(2), 42)
+  good.dispose()
 })
