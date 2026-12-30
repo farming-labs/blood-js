@@ -94,21 +94,46 @@ This uses Node's existing pool. It does not depend on a second event loop or tra
 
 ## Functions and values
 
-Use one namespace per standalone file. The binding generator exposes explicit top-level `pub fn` declarations. Keep helpers private. Wrap generic functions, methods and functions with `needs` or `fails` in concrete free functions before exporting them. The build runs offline and does not load your project's dependencies or package manifest.
+Use one namespace per standalone file. The binding generator exposes explicit top-level `pub fn` declarations. Keep helpers private. Wrap generic functions, methods and functions with `needs` in concrete free functions before exporting them. The build runs offline and does not load your project's dependencies or package manifest.
 
-| Blood        | JavaScript                    | Boundary                                                    |
-| ------------ | ----------------------------- | ----------------------------------------------------------- |
-| `i32`, `u32` | `number`                      | Whole numbers in range                                      |
-| `f32`, `f64` | `number`                      | Finite inputs, rounded to the selected precision            |
-| `i64`, `u64` | `bigint`                      | Exact 64-bit range                                          |
-| `bool`       | `boolean`                     | No coercion                                                 |
-| `Option<T>`  | `T \| null`                   | Any numeric or boolean scalar above. Pass `null` explicitly |
-| `str`        | `string`                      | UTF-8, including embedded NULs                              |
-| `[u8]`       | `Uint8Array` or Node `Buffer` | Copied input. Shared or detached views are rejected         |
-| `Vec<u8>`    | `Uint8Array`                  | Owned result. Node returns a `Buffer`                       |
-| `()`         | `undefined`                   | Return only                                                 |
+| Blood                                  | JavaScript           | Boundary                                                        |
+| -------------------------------------- | -------------------- | --------------------------------------------------------------- |
+| `i8`, `u8`, `i16`, `u16`, `i32`, `u32` | `number`             | Whole numbers in range                                          |
+| `f32`, `f64`                           | `number`             | Finite inputs, rounded to the selected precision                |
+| `i64`, `u64`                           | `bigint`             | Exact 64-bit range                                              |
+| `bool`                                 | `boolean`            | No coercion                                                     |
+| `Option<T>`                            | `T \| null`          | A scalar, `str` or owned numeric vector. Pass `null` explicitly |
+| `str`                                  | `string`             | UTF-8, including embedded NULs                                  |
+| `[T]`                                  | Matching typed array | Copied numeric input. Shared or detached views are rejected     |
+| `Vec<T>`                               | Matching typed array | Owned output. Node returns a `Buffer` for `Vec<u8>`             |
+| Public struct                          | Object               | All fields must be public and supplied as own properties        |
+| Fieldless enum                         | String union         | Exact variant names                                             |
+| Tuple                                  | Tuple                | Array with matching length, order and types                     |
+| `Result<T, str>`                       | `T`                  | An error throws or rejects with `ERR_BLOOD_RESULT`              |
+| `()`                                   | `undefined`          | Return only                                                     |
 
 Wrong arity or type throws a `TypeError`. Out-of-range values throw a `RangeError`. Native traps surface as `ERR_BLOOD_TRAP`. Async functions reject the Promise for these failures. The next call can still succeed.
+
+### Records and declared errors
+
+A `[f64]` parameter accepts a `Float64Array`, and `Vec<i64>` returns a `BigInt64Array`. A `[u8]` parameter also accepts a Node `Buffer`. Only the selected view is copied, including for fields nested in records. Typed arrays preserve their binary contents. Floating-point scalar arguments require finite values.
+
+Try [records.blood](examples/records.blood) with the development hook.
+
+```js
+import { describe, divide } from "./examples/records.blood"
+
+const reading = {
+  station: "Adama",
+  unit: "Celsius",
+  values: Float64Array.of(24.5, 23.1),
+  note: null,
+}
+console.log(describe(reading)) // ["Adama", 2n]
+console.log(divide(84, 2)) // 42
+```
+
+Both `Result<T, str>` and a single `fails { Fault }` declaration propagate a JavaScript error. Declare `Fault` as a public struct or enum implementing `Show`. A declared error leaves a WebAssembly instance usable. A trap closes that instance.
 
 ## Vite server imports
 

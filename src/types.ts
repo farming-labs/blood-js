@@ -1,19 +1,45 @@
-const scalars = ["i32", "u32", "i64", "u64", "f64", "f32", "bool"] as const
-export type ScalarType = (typeof scalars)[number]
-export type PlainType = ScalarType | "str" | "[u8]" | "()" | "Vec<u8>"
-type OptionType = `Option<${ScalarType}>`
-export type BloodType = PlainType | OptionType
+export const numeric = {
+  i8: ["int8_t", "Int8Array", "napi_int8_array"],
+  u8: ["uint8_t", "Uint8Array", "napi_uint8_array"],
+  i16: ["int16_t", "Int16Array", "napi_int16_array"],
+  u16: ["uint16_t", "Uint16Array", "napi_uint16_array"],
+  i32: ["int32_t", "Int32Array", "napi_int32_array"],
+  u32: ["uint32_t", "Uint32Array", "napi_uint32_array"],
+  i64: ["int64_t", "BigInt64Array", "napi_bigint64_array"],
+  u64: ["uint64_t", "BigUint64Array", "napi_biguint64_array"],
+  f32: ["float", "Float32Array", "napi_float32_array"],
+  f64: ["double", "Float64Array", "napi_float64_array"],
+} as const
+export type Numeric = keyof typeof numeric
+export type ScalarType = Numeric | "bool"
+export type Slice = `[${Numeric}]`
+export type Vector = `Vec<${Numeric}>`
+export type PlainType = ScalarType | "str" | Slice | Vector | "()"
+type OptionType = `Option<${Exclude<PlainType, "()">}>`
+export type AtomicType = PlainType | OptionType
+export type BloodType = AtomicType | RecordType | EnumType | TupleType
+
+export interface RecordType {
+  kind: "record"
+  name: string
+  fields: Parameter[]
+}
+export interface EnumType {
+  kind: "enum"
+  name: string
+  variants: string[]
+}
+export interface TupleType {
+  kind: "tuple"
+  fields: Parameter[]
+}
+
+export function isNumeric(type: unknown): type is Numeric {
+  return typeof type === "string" && Object.hasOwn(numeric, type)
+}
 
 export function isScalar(type: unknown): type is ScalarType {
-  return scalars.some((scalar) => scalar === type)
-}
-
-export function isOption(type: BloodType): type is OptionType {
-  return type.startsWith("Option<")
-}
-
-export function baseType(type: BloodType): PlainType {
-  return isOption(type) ? (type.slice(7, -1) as ScalarType) : type
+  return type === "bool" || isNumeric(type)
 }
 
 export interface Parameter {
@@ -25,9 +51,62 @@ export interface BloodFunction {
   name: string
   params: Parameter[]
   result: BloodType
+  error?: "result" | "fails"
 }
 
 export interface BloodModule {
   namespace: string
   functions: BloodFunction[]
+}
+
+export type Leaf = {
+  kind: "leaf"
+  type: ScalarType | "str" | "array" | "()"
+  element?: Numeric
+  owned?: boolean
+  optional: boolean
+  enumeration?: EnumType
+}
+export type Shape =
+  | Leaf
+  | { kind: "record" | "tuple"; name?: string; fields: { name: string; value: Shape }[] }
+export interface Binding {
+  name: string
+  params: { name: string; value: Shape }[]
+  result: Shape
+  error?: "result" | "fails"
+}
+
+export function shape(type: BloodType): Shape {
+  if (typeof type === "object") {
+    if (type.kind === "enum")
+      return { kind: "leaf", type: "u32", optional: false, enumeration: type }
+    return {
+      kind: type.kind,
+      ...(type.kind === "record" && { name: type.name }),
+      fields: type.fields.map((field) => ({ name: field.name, value: shape(field.type) })),
+    }
+  }
+  const optional = type.startsWith("Option<")
+  const plain = optional ? type.slice(7, -1) : type
+  if (plain === "()" || plain === "str" || isScalar(plain))
+    return { kind: "leaf", type: plain, optional }
+  const element = plain.slice(plain.startsWith("[") ? 1 : 4, -1) as Numeric
+  return { kind: "leaf", type: "array", element, optional, owned: plain.startsWith("Vec") }
+}
+
+export function binding(fn: BloodFunction): Binding {
+  return {
+    ...fn,
+    params: fn.params.map(({ name, type }) => ({ name, value: shape(type) })),
+    result: shape(fn.result),
+  }
+}
+
+export function direct(value: Shape): value is Leaf & { type: ScalarType } {
+  return value.kind === "leaf" && !value.optional && isScalar(value.type)
+}
+
+export function scalarCType(type: ScalarType) {
+  return type === "bool" ? "bool" : numeric[type][0]
 }

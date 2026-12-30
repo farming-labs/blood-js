@@ -1,14 +1,5 @@
-import type { PlainType } from "./types.js"
+import type { Binding, Leaf, Numeric, Shape } from "./types.js"
 
-interface Value {
-  type: PlainType
-  optional: boolean
-}
-interface Binding {
-  name: string
-  params: (Value & { name: string })[]
-  result: Value
-}
 type Scalar = number | bigint
 interface Runtime {
   memory: WebAssembly.Memory
@@ -18,6 +9,19 @@ interface Runtime {
   [key: `bj_fn_${number}`]: (...args: Scalar[]) => Scalar | void
 }
 
+const views = {
+  i8: Int8Array,
+  u8: Uint8Array,
+  i16: Int16Array,
+  u16: Uint16Array,
+  i32: Int32Array,
+  u32: Uint32Array,
+  i64: BigInt64Array,
+  u64: BigUint64Array,
+  f32: Float32Array,
+  f64: Float64Array,
+} satisfies Record<Numeric, unknown>
+
 function error(code: string, cause?: unknown): Error {
   const message =
     code === "ERR_BLOOD_TRAP"
@@ -26,36 +30,92 @@ function error(code: string, cause?: unknown): Error {
   return Object.assign(new Error(message, { cause }), { code })
 }
 
-function check(value: unknown, param: Binding["params"][number]): Scalar | Uint8Array | null {
-  const { type, optional, name } = param
-  if (optional && value === null) return null
-  const message = `Pass a valid ${type}${optional ? " or null" : ""} for argument \`${name}\`.`
-  function invalid(): never {
-    throw Object.assign(new TypeError(message), { code: "ERR_INVALID_ARG_TYPE" })
+function invalid(path: string, expected: string, range = false): never {
+  const message = `Pass ${expected} for argument \`${path}\`.`
+  if (range) throw Object.assign(new RangeError(message), { code: "ERR_OUT_OF_RANGE" })
+  throw Object.assign(new TypeError(message), { code: "ERR_INVALID_ARG_TYPE" })
+}
+
+type Input = Scalar | { data: Uint8Array; length: number }
+function input(value: unknown, spec: Shape, name: string, args: Input[]): void {
+  if (spec.kind !== "leaf") {
+    if (
+      spec.kind === "tuple"
+        ? !Array.isArray(value) || value.length !== spec.fields.length
+        : !value || typeof value !== "object" || Array.isArray(value)
+    )
+      invalid(name, spec.kind === "tuple" ? "a tuple of the declared length" : "an object")
+    for (const field of spec.fields) {
+      const path = name + "." + field.name
+      if (!Object.hasOwn(value as object, field.name)) invalid(path, "an own property")
+      input((value as Record<string, unknown>)[field.name], field.value, path, args)
+    }
+    return
   }
-  function range(): never {
-    throw Object.assign(new RangeError(message), { code: "ERR_OUT_OF_RANGE" })
-  }
-  if (type === "bool") return typeof value === "boolean" ? Number(value) : invalid()
-  if (type === "str") return typeof value === "string" ? new TextEncoder().encode(value) : invalid()
-  if (type === "[u8]") {
-    if (!(value instanceof Uint8Array) || !(value.buffer instanceof ArrayBuffer)) return invalid()
-    try {
-      return new Uint8Array(value)
-    } catch {
-      return invalid()
+  if (spec.optional) {
+    args.push(Number(value !== null))
+    if (value === null) {
+      if (spec.type === "str" || spec.type === "array") args.push(0, 0)
+      else args.push(spec.type === "u64" || spec.type === "i64" ? 0n : 0)
+      return
     }
   }
-  if (type === "u64" || type === "i64") {
-    if (typeof value !== "bigint") return invalid()
-    const cast = type === "u64" ? BigInt.asUintN : BigInt.asIntN
-    return cast(64, value) === value ? value : range()
+  if (spec.type === "str") {
+    if (typeof value !== "string") invalid(name, "a string")
+    const data = new TextEncoder().encode(value)
+    args.push({ data, length: data.length })
+  } else if (spec.type === "array") {
+    const ctor = views[spec.element!]
+    if (!(value instanceof ctor) || !(value.buffer instanceof ArrayBuffer))
+      invalid(name, "an unshared " + ctor.name)
+    try {
+      const data = new Uint8Array(value.buffer, value.byteOffset, value.byteLength).slice()
+      args.push({ data, length: value.length })
+    } catch {
+      invalid(name, "an attached " + ctor.name)
+    }
+  } else args.push(scalar(value, spec, name))
+}
+
+function scalar(value: unknown, spec: Leaf, name: string): Scalar {
+  const { type, enumeration } = spec
+  const expected = "a valid " + type
+  if (enumeration) {
+    if (typeof value !== "string") invalid(name, "a string")
+    const index = enumeration.variants.indexOf(value)
+    return index < 0 ? invalid(name, "a declared enum variant", true) : index
   }
-  if (typeof value !== "number") return invalid()
-  if (!Number.isFinite(value)) return range()
-  if (type === "f32" && Math.abs(value) > 3.4028234663852886e38) return range()
-  if (type === "i32" && (value | 0) !== value) return range()
-  if (type === "u32" && value >>> 0 !== value) return range()
+  if (type === "bool")
+    return typeof value === "boolean" ? Number(value) : invalid(name, "a boolean")
+  if (type === "u64" || type === "i64") {
+    if (typeof value !== "bigint") invalid(name, "a bigint")
+    const cast = type === "u64" ? BigInt.asUintN : BigInt.asIntN
+    return cast(64, value) === value ? value : invalid(name, expected, true)
+  }
+  if (typeof value !== "number") invalid(name, "a number")
+  if (!Number.isFinite(value)) invalid(name, expected, true)
+  if (type === "f32" && Math.abs(value) > 3.4028234663852886e38) invalid(name, expected, true)
+  if (type[0] === "i" || type[0] === "u") {
+    const limit = 2 ** (Number(type.slice(1)) - (type[0] === "i" ? 1 : 0))
+    if (!Number.isInteger(value) || value < (type[0] === "i" ? -limit : 0) || value >= limit)
+      invalid(name, expected, true)
+  }
+  return value
+}
+
+const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
+
+function result(value: unknown, spec: Leaf) {
+  if (value === null || spec.type === "()") return value
+  if (spec.enumeration) return spec.enumeration.variants[value as number]
+  if (spec.type === "str") return decoder.decode(value as Uint8Array<ArrayBuffer>)
+  if (spec.type === "bool") return Boolean(value)
+  if (spec.type === "u64") return BigInt.asUintN(64, value as bigint)
+  if (/^([iu])(8|16|32)$/.test(spec.type)) {
+    const shift = 32 - Number(spec.type.slice(1))
+    const n = (value as number) << shift
+    return spec.type[0] === "i" ? n >> shift : n >>> shift
+  }
   return value
 }
 
@@ -65,76 +125,93 @@ export async function instantiateModule(
   functions: Binding[],
 ) {
   let runtime: Runtime | undefined
-  let output: Uint8Array | undefined
-  let missing = false
-  const { instance } = await WebAssembly.instantiate(bytes, {
-    env: {
-      bj_write(_context: bigint, pointer: number, length: number) {
-        output = new Uint8Array(runtime!.memory.buffer, pointer >>> 0, length >>> 0).slice()
-      },
-      bj_none() {
-        missing = true
-      },
+  let outputs: unknown[] = []
+  let failure: string | undefined
+  const env: WebAssembly.ModuleImports = {
+    bj_none(ctx: bigint) {
+      outputs[Number(ctx)] = null
     },
-  })
+    bj_put_bool(ctx: bigint, n: number) {
+      outputs[Number(ctx)] = Boolean(n)
+    },
+    bj_failure(_ctx: bigint, ptr: number, len: number) {
+      failure = decoder.decode(new Uint8Array(runtime!.memory.buffer, ptr >>> 0, len >>> 0))
+    },
+  }
+  for (const [type, ctor] of Object.entries(views)) {
+    env["bj_put_" + type] = (ctx: bigint, n: Scalar) => {
+      outputs[Number(ctx)] = n
+    }
+    env["bj_write_" + type] = (ctx: bigint, ptr: number, len: number) => {
+      outputs[Number(ctx)] = new ctor(runtime!.memory.buffer, ptr >>> 0, len >>> 0).slice()
+    }
+  }
+  const { instance } = await WebAssembly.instantiate(bytes, { env })
   runtime = instance.exports as unknown as Runtime
   runtime.__wasm_call_ctors?.()
 
-  function wrap({ name, params, result }: Binding, index: number) {
+  function wrap({ name, params, result: ret, error: fallible }: Binding, index: number) {
     const symbol = `bj_fn_${index}` as const
-    if (typeof runtime?.[symbol] !== "function") {
+    if (typeof runtime?.[symbol] !== "function")
       throw new TypeError(`Missing WebAssembly export for ${name}. Load the matching .wasm file.`)
+    const direct =
+      ret.kind === "leaf" && !ret.optional && ret.type !== "str" && ret.type !== "array"
+    const contexts: bigint[] = []
+    function reader(spec: Shape): () => unknown {
+      if (spec.kind !== "leaf") {
+        const fields = spec.fields.map((f) => [f.name, reader(f.value)] as const)
+        return spec.kind === "tuple"
+          ? () => fields.map(([, read]) => read())
+          : () => Object.fromEntries(fields.map(([k, read]) => [k, read()]))
+      }
+      const i = contexts.length
+      if (!direct) contexts.push(BigInt(i))
+      return () => result(outputs[i], spec)
     }
+    const read = reader(ret)
+    if (fallible) contexts.push(0n)
     return (...values: unknown[]) => {
       if (!runtime) throw error("ERR_BLOOD_CLOSED")
-      if (values.length !== params.length) {
+      if (values.length !== params.length)
         throw Object.assign(
           new TypeError(`Expected ${params.length} arguments, received ${values.length}.`),
           { code: "ERR_INVALID_ARG_COUNT" },
         )
-      }
-      const checked = params.map((param, i) => check(values[i], param))
+      const checked: Input[] = []
+      params.forEach((p, i) => input(values[i], p.value, p.name, checked))
       const inputs: Scalar[] = []
       const allocations: [number, number][] = []
-      missing = false
+      failure = undefined
       try {
-        for (const [i, value] of checked.entries()) {
-          const param = params[i]!
-          if (param.optional) inputs.push(Number(value !== null))
-          if (value instanceof Uint8Array) {
-            const n = value.byteLength
-            const p = n ? runtime.blood_alloc(n, 16) >>> 0 : 0
-            if (n && !p) throw new RangeError("Failed to allocate WebAssembly input.")
-            if (p) {
-              allocations.push([p, n])
-              new Uint8Array(runtime.memory.buffer, p, n).set(value)
-            }
-            inputs.push(p, n)
-          } else {
-            inputs.push(value ?? (param.type === "u64" || param.type === "i64" ? 0n : 0))
+        for (const value of checked) {
+          if (typeof value !== "object") {
+            inputs.push(value)
+            continue
           }
+          const n = value.data.byteLength
+          const p = n ? runtime.blood_alloc(n, 16) >>> 0 : 0
+          if (n && !p) throw new RangeError("Failed to allocate WebAssembly input.")
+          if (p) {
+            allocations.push([p, n])
+            new Uint8Array(runtime.memory.buffer, p, n).set(value.data)
+          }
+          inputs.push(p, value.length)
         }
-        const sink = result.type === "str" || result.type === "Vec<u8>"
-        if (sink || result.optional) inputs.push(0n)
-        const raw = runtime[symbol]!(...inputs)
+        const raw = runtime[symbol]!(...inputs, ...contexts)
+        if (direct) outputs[0] = raw
         for (const [p, n] of allocations) runtime.blood_free(p, n)
-        if (missing) return null
-        if (sink) {
-          if (!output) throw new Error("Blood did not return the expected bytes.")
-          return result.type === "str"
-            ? new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(output)
-            : output
-        }
-        if (result.type === "bool") return Boolean(raw)
-        if (result.type === "u32") return (raw as number) >>> 0
-        if (result.type === "u64") return BigInt.asUintN(64, raw as bigint)
-        return raw
       } catch (cause) {
         // Even calling blood_free after a trap can re-enter a poisoned instance.
         runtime = undefined
+        outputs = []
         throw error("ERR_BLOOD_TRAP", cause)
+      }
+      try {
+        if (failure !== undefined)
+          throw Object.assign(new Error(failure), { code: "ERR_BLOOD_RESULT" })
+        return read()
       } finally {
-        output = undefined
+        outputs = []
       }
     }
   }

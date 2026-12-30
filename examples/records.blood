@@ -1,0 +1,27 @@
+namespace records
+
+pub enum Unit { Celsius, Fahrenheit }
+
+pub struct Reading {
+    pub station: str
+    pub unit: Unit
+    pub values: Vec<f64>
+    pub note: Option<str>
+}
+
+pub fn describe(reading: Reading) -> (str, u64) {
+    (reading.station.clone(), reading.values.len())
+}
+
+pub fn echo(reading: Reading) -> Reading {
+    reading.clone()
+}
+
+pub fn next_unit(unit: Unit) -> Unit {
+    match unit { .Celsius => .Fahrenheit, .Fahrenheit => .Celsius }
+}
+
+pub fn divide(n: i32, d: i32) -> Result<i32, str> {
+    if d == 0 { return .Err("The divisor must be nonzero.") }
+    .Ok(n / d)
+}

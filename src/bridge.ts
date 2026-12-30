@@ -1,76 +1,152 @@
-import { baseType, isOption, type BloodFunction, type BloodModule } from "./types.js"
+import {
+  binding,
+  direct,
+  type Binding,
+  type BloodModule,
+  type Shape,
+  type ScalarType,
+} from "./types.js"
 
-function wrapper(fn: BloodFunction, index: number, namespace: string): string {
-  // Blood resolves locals before namespace-qualified names.
-  const prefix = namespace.startsWith("bj_") ? "js_" : "bj_"
-  const context = prefix + "context"
-  const output = fn.result === "str" || fn.result === "Vec<u8>"
-  const params: string[] = []
-  const args: string[] = []
-  const inputs: string[] = []
-  for (const [i, { type }] of fn.params.entries()) {
-    const arg = `${prefix}arg${i}`
-    if (isOption(type)) {
-      const present = `${prefix}present${i}`
-      const option = `${prefix}option${i}`
-      params.push(`${present}: bool`, `${arg}: ${baseType(type)}`)
-      inputs.push(`    let ${option}: ${type} = if ${present} { .Some(${arg}) } else { .None }`)
-      args.push(option)
-    } else if (type === "str") {
-      const text = `${prefix}text${i}`
-      params.push(`${arg}: [u8]`)
-      inputs.push(`    let ${text} = std.bytes.to_str(${arg}) catch { _ => { assert false; "" } }`)
-      args.push(text)
-    } else {
-      params.push(`${arg}: ${type}`)
-      args.push(arg)
-    }
-  }
-  if (output || isOption(fn.result)) params.push(`${context}: u64`)
-  const scalar = baseType(fn.result)
-  const result = output || fn.result === "()" ? "" : ` -> ${scalar}`
-  const lines = [
-    `@export("bj_fn_${index}")`,
-    `pub fn blood_js_call_${index}(${params.join(", ")})${result} {`,
-    ...inputs,
-  ]
-  const call = `${namespace}.${fn.name}(${args.join(", ")})`
-  if (output) {
-    lines.push(
-      `    let value = ${call}`,
-      "    provide { BloodJsOutput } {",
-      `        BloodJsOutput.write(${context}, value)`,
-      "    }",
-    )
-  } else if (isOption(fn.result)) {
-    lines.push(
-      `    if ${call} is .Some(value) { return value }`,
-      `    provide { BloodJsOutput } { BloodJsOutput.none(${context}) }`,
-      `    ${scalar === "bool" ? "false" : "0" + scalar}`,
-    )
-  } else {
-    lines.push("    " + call)
-  }
-  lines.push("}")
-  return lines.join("\n")
+type Imports = Map<string, string>
+
+function zero(type: ScalarType) {
+  return type === "bool" ? "false" : "0" + type
 }
 
-// Copy variable-length results into the caller's buffer while Blood still owns them.
+function wrapper(fn: Binding, index: number, namespace: string, imports: Imports): string {
+  // Blood resolves locals before namespace-qualified names.
+  const prefix = namespace.startsWith("bj_") ? "js_" : "bj_"
+  const params: string[] = []
+  const prelude: string[] = []
+  let serial = 0
+  function local(label: string) {
+    return prefix + label + serial++
+  }
+
+  function input(value: Shape): string {
+    if (value.kind !== "leaf") {
+      const fields = value.fields.map(
+        (f) => (value.kind === "tuple" ? "" : f.name + ": ") + input(f.value),
+      )
+      return value.kind === "tuple"
+        ? `(${fields.join(", ")})`
+        : `${namespace}.${value.name} { ${fields.join(", ")} }`
+    }
+    const present = local("present")
+    if (value.optional) params.push(present + ": bool")
+    const arg = local("arg")
+    const { type, element, enumeration } = value
+    const wireType = type === "str" ? "[u8]" : type === "array" ? `[${element}]` : type
+    params.push(`${arg}: ${wireType}`)
+    let expression = arg
+    if (type === "str") {
+      expression = local("text")
+      prelude.push(
+        `let ${expression} = std.bytes.to_str(${arg}) catch { _ => { assert false; "" } }`,
+      )
+    } else if (type === "array" && value.owned) {
+      expression = `${arg}.to_vec()`
+    } else if (enumeration) {
+      const name = namespace + "." + enumeration.name
+      const variants = enumeration.variants.map((variant, i) => `${i} => ${name}.${variant}`)
+      expression = `match ${arg} { ${variants.join(", ")}, _ => { assert false; ${name}.${enumeration.variants[0]} } }`
+    }
+    if (value.optional) {
+      const option = local("optional")
+      const inner = type === "array" ? `Vec<${element}>` : type
+      prelude.push(
+        `let ${option}: Option<${inner}> = if ${present} { .Some(${expression}) } else { .None }`,
+      )
+      expression = option
+    }
+    return expression
+  }
+
+  function context() {
+    const id = local("output")
+    params.push(id + ": u64")
+    return id
+  }
+
+  function emit(value: Shape, expression: string): string {
+    if (value.kind !== "leaf") {
+      return value.fields
+        .map((field) => emit(field.value, `${expression}.${field.name}`))
+        .join("\n")
+    }
+    if (value.type === "()") return expression
+    const ctx = context()
+    const v = value.optional ? local("some") : expression
+    const data = enumIndex(value, v)
+    const variable = value.type === "str" || value.type === "array"
+    const op = variable ? "write_" + (value.element ?? "u8") : "put_" + value.type
+    const t = variable ? `[${value.element ?? "u8"}]` : value.type
+    imports.set(op, `context: u64, data: ${t}`)
+    const write = `BloodJsOutput.${op}(${ctx}, ${data})`
+    if (!value.optional) return write
+    imports.set("none", "context: u64")
+    return `if ${expression} is .Some(${v}) { ${write} } else { BloodJsOutput.none(${ctx}) }`
+  }
+
+  function enumIndex(value: Shape, expr: string) {
+    if (value.kind !== "leaf" || !value.enumeration) return expr
+    const arms = value.enumeration.variants.map((variant, i) => `.${variant} => ${i}u32`)
+    return `match ${expr} { ${arms.join(", ")} }`
+  }
+
+  const args = fn.params.map(({ value }) => input(value))
+  const call = `${namespace}.${fn.name}(${args.join(", ")})`
+  const scalar = direct(fn.result) ? fn.result.type : undefined
+  const unit = fn.result.kind === "leaf" && fn.result.type === "()"
+  const result = local("result")
+  const success = scalar
+    ? enumIndex(fn.result, result)
+    : unit
+      ? "()"
+      : `provide { BloodJsOutput } {
+${emit(fn.result, result)}
+}`
+  let body: string
+  if (fn.error) {
+    const ctx = context()
+    imports.set("failure", "context: u64, data: [u8]")
+    const message = fn.error === "fails" ? '"$problem"' : "problem"
+    body = `match ${fn.error === "fails" ? "try " : ""}${call} {
+    .Ok(${unit ? "_" : result}) => { ${success} },
+    .Err(problem) => {
+        provide { BloodJsOutput } { BloodJsOutput.failure(${ctx}, ${message}) }
+        ${scalar ? zero(scalar) : "()"}
+    }
+}`
+  } else if (unit || (scalar && fn.result.kind === "leaf" && !fn.result.enumeration)) {
+    body = call
+  } else {
+    body = `let ${result} = ${call}\n${success}`
+  }
+  return [
+    `@export("bj_fn_${index}")`,
+    `pub fn blood_js_call_${index}(${params.join(", ")})${scalar ? " -> " + scalar : ""} {`,
+    ...[...prelude, body]
+      .join("\n")
+      .split("\n")
+      .map((line) => "    " + line),
+    "}",
+  ].join("\n")
+}
+
 export function renderBridge(mod: BloodModule, wasm = false): { manifest: string; bridge: string } {
-  const sections = [`namespace ${mod.namespace}.blood_js_bridge`]
+  const imports: Imports = new Map()
+  const wrappers = mod.functions.map((fn, i) => wrapper(binding(fn), i, mod.namespace, imports))
   const symbols = mod.functions.map((_, i) => `bj_fn_${i}`)
-  const imports: string[] = []
-  if (mod.functions.some(({ result }) => result === "str" || result === "Vec<u8>")) {
-    symbols.push("bj_write")
-    imports.push('    fn write(context: u64, data: [u8]) = "bj_write"')
+  const sections = [`namespace ${mod.namespace}.blood_js_bridge`]
+  if (imports.size) {
+    const methods = Array.from(imports, ([name, params]) => {
+      symbols.push("bj_" + name)
+      return `    fn ${name}(${params}) = "bj_${name}"`
+    })
+    sections.push(`priv extern service BloodJsOutput {\n${methods.join("\n")}\n}`)
   }
-  if (mod.functions.some(({ result }) => isOption(result))) {
-    symbols.push("bj_none")
-    imports.push('    fn none(context: u64) = "bj_none"')
-  }
-  if (imports.length) sections.push(`priv extern service BloodJsOutput {\n${imports.join("\n")}\n}`)
-  const link = wasm && imports.length ? 'common: Link { ld_flags: ["--allow-undefined"] }, ' : ""
-  sections.push(...mod.functions.map((fn, i) => wrapper(fn, i, mod.namespace)))
+  const link = wasm && imports.size ? 'common: Link { ld_flags: ["--allow-undefined"] }, ' : ""
   return {
     manifest: `Package {
     name: "${mod.namespace}"
@@ -78,6 +154,6 @@ export function renderBridge(mod: BloodModule, wasm = false): { manifest: string
     ffi: Ffi { ${link}symbols: ${JSON.stringify(symbols)} }
 }
 `,
-    bridge: sections.join("\n\n") + "\n",
+    bridge: [...sections, ...wrappers].join("\n\n") + "\n",
   }
 }

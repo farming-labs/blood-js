@@ -79,7 +79,7 @@ test("normalizes scalar options in parameters and results", () => {
 })
 
 test("reports the location of a bad export after a valid signature", () => {
-  const source = "namespace demo\npub fn good() {}\npub fn bad(n: Option<str>) {}"
+  const source = "namespace demo\npub fn good() {}\npub fn bad(n: Option<Option<str>>) {}"
   assert.throws(() => parseModule(source, "math.blood"), /math\.blood:3:15:.*Option/)
 })
 
@@ -97,7 +97,7 @@ test("rejects unsupported or ambiguous entry points", () => {
     ["pub fn f() -> [u8] { [] }", /\[u8\]/],
     ["pub fn f(n: ()) {}", /\(\)/],
     ["pub fn f(n: Option<Option<i32>>) {}", /Option/],
-    ["pub fn f() -> Option<Vec<u8>> {}", /Option/],
+    ["pub fn f() -> Option<Option<Vec<u8>>> {}", /Option/],
     ["pub fn f() -> Option<[u8]> {}", /Option/],
     ["pub fn f(mut x: i32) {}", /mut/],
     ["pub fn f(move x: str) {}", /move/],
@@ -113,4 +113,24 @@ test("rejects unsupported or ambiguous entry points", () => {
   }
   assert.throws(() => parseModule("pub fn f() {}"), /namespace/)
   assert.throws(() => parseModule("\n// empty"), /entry\.blood:1:1:/)
+})
+
+test("invalid records, tuple elements and fallible returns fail during declaration generation", () => {
+  for (const [type, message] of [
+    ["pub struct Data { priv x: i32 }", /pub/],
+    ["pub struct Data { pub x: Data }", /Recursive/],
+    ["pub struct Data { pub x:i32, pub x:i32 }", /duplicate/i],
+    ["pub struct Data { pub x:[i32] }", /borrowed/],
+    ["pub enum Data {Ok(i32)}", /fieldless/],
+  ])
+    assert.throws(
+      () => parseModule("namespace sample\n" + type + "\npub fn run(data: Data) {}"),
+      message,
+    )
+  for (const result of ["Result<i32,i32>", "(i32)", "Vec<bool>", "[u32]"]) {
+    assert.throws(
+      () => parseModule("namespace demo\npub fn run() -> " + result + " {}"),
+      SyntaxError,
+    )
+  }
 })

@@ -1,69 +1,104 @@
 import {
-  baseType,
-  isOption,
-  type BloodFunction,
+  binding,
+  direct,
+  numeric,
+  scalarCType,
+  type Shape,
+  type Binding,
   type BloodModule,
-  type PlainType,
 } from "./types.js"
 
-const types = {
-  i32: "int32_t",
-  u32: "uint32_t",
-  i64: "int64_t",
-  u64: "uint64_t",
-  f32: "float",
-  f64: "double",
-  bool: "bool",
-  str: "bj_bytes",
-  "[u8]": "bj_bytes",
-  "Vec<u8>": "bj_bytes",
-  "()": "void",
-} satisfies Record<PlainType, string>
-
-function converter(type: PlainType): string {
-  if (type === "[u8]" || type === "Vec<u8>") return "bytes"
-  return type === "()" ? "void" : type
+function strings(values: string[]) {
+  return `(const char*[]){${values.map((x) => JSON.stringify(x)).join(", ")}}`
 }
 
-function renderFunction(fn: BloodFunction, index: number, async: boolean): string {
+function renderFunction(fn: Binding, index: number, async: boolean): string {
   const prefix = async ? "call->" : ""
   const fields: string[] = []
+  const handles: string[] = []
   const checks = [`bj_args(env, info, ${fn.params.length}, argv)`]
   const args: string[] = []
   const cleanup: string[] = []
-
-  function field(type: PlainType, name: string): string {
-    fields.push(`${types[type]} ${name}${async ? "" : " = {0}"};`)
-    const ref = prefix + name
-    if (types[type] === "bj_bytes") cleanup.push(`free(${ref}.data);`)
+  function field(type: string) {
+    const id = "v" + fields.length
+    fields.push(`${type} ${id}${async ? "" : " = {0}"};`)
+    return prefix + id
+  }
+  function input(value: Shape, source: string, path: string) {
+    if (value.kind !== "leaf") {
+      checks.push(
+        `bj_group(env, ${source}, "${path}", ${value.kind === "tuple" ? value.fields.length : -1})`,
+      )
+      for (const child of value.fields) {
+        const handle = "prop" + handles.length
+        handles.push(handle)
+        const key = path + "." + child.name
+        checks.push(`bj_get(env, ${source}, "${child.name}", "${key}", &${handle})`)
+        input(child.value, handle, key)
+      }
+      return
+    }
+    const { type, element, enumeration } = value
+    if (type === "()") throw new TypeError("A unit parameter has no runtime value.")
+    const bytes = type === "str" || type === "array"
+    const ref = field(bytes ? "bj_bytes" : scalarCType(type))
+    const params = `env, ${source}, "${path}", &${ref}`
+    let read = `bj_read_${type}(${params})`
+    if (element) {
+      const [c, js, kind] = numeric[element]
+      read = `bj_read_array(${params}, ${kind}, sizeof(${c}), "a ${js}")`
+    }
+    if (enumeration)
+      read = `bj_read_enum(${params}, ${strings(enumeration.variants)}, ${enumeration.variants.length})`
+    if (value.optional) {
+      const present = field("bool")
+      checks.push(`bj_present(env, ${source}, &${present})`)
+      read = `(!${present} || ${read})`
+      args.push(present)
+    }
+    checks.push(read)
+    if (bytes) {
+      cleanup.push(`free(${ref}.data);`)
+      args.push(ref + ".data", ref + ".len")
+    } else args.push(ref)
+  }
+  for (const [i, param] of fn.params.entries()) input(param.value, `argv[${i}]`, param.name)
+  let assignment = ""
+  function slot(bytes: boolean) {
+    const ref = field("bj_slot")
+    args.push(`(uint64_t)(uintptr_t)&${ref}`)
+    if (bytes) cleanup.push(`free(${ref}.bytes.data);`)
     return ref
   }
-
-  for (const [i, param] of fn.params.entries()) {
-    const type = baseType(param.type)
-    const ref = field(type, `arg${i}`)
-    const read = `bj_read_${converter(type)}(env, argv[${i}], "${param.name}", &${ref})`
-    if (isOption(param.type)) {
-      const present = field("bool", `present${i}`)
-      checks.push(`bj_present(env, argv[${i}], &${present})`, `(!${present} || ${read})`)
-      args.push(present)
-    } else {
-      checks.push(read)
+  function output(value: Shape, root = false): string {
+    if (value.kind !== "leaf") {
+      const values = value.fields.map((f) => output(f.value))
+      const keys = strings(value.fields.map((f) => f.name))
+      return `bj_group_result(env, ${value.kind === "tuple"}, ${values.length}, ${keys}, (napi_value[]){${values.join(", ")}})`
     }
-    if (types[type] === "bj_bytes") args.push(`${ref}.data`, `${ref}.len`)
-    else args.push(ref)
+    const { type, element, enumeration } = value
+    if (type === "()") return "bj_make_void(env)"
+    const bytes = type === "str" || type === "array"
+    const simple = root && direct(value)
+    const ref = simple ? field(scalarCType(value.type)) : slot(bytes)
+    if (simple) assignment = ref + " = "
+    const item = simple ? ref : ref + "." + (bytes ? "bytes" : type === "bool" ? "flag" : type)
+    let result = `bj_make_${type}(env, ${item})`
+    if (element) {
+      const [c, , kind] = numeric[element]
+      result = `bj_make_array(env, ${item}, ${kind}, sizeof(${c}))`
+    }
+    if (enumeration)
+      result = `bj_make_enum(env, ${item}, ${strings(enumeration.variants)}, ${enumeration.variants.length})`
+    return value.optional ? `${ref}.missing ? bj_make_null(env) : ${result}` : result
   }
-
-  const resultType = baseType(fn.result)
-  const result = resultType === "()" ? undefined : field(resultType, "out")
-  const usesSink = types[resultType] === "bj_bytes"
-  const none = isOption(fn.result) ? field("bool", "none") : undefined
-  if (usesSink) args.push(`(uint64_t)(uintptr_t)&${result}`)
-  if (none) args.push(`(uint64_t)(uintptr_t)&${none}`)
-  const invoke = `${result && !usesSink ? result + " = " : ""}bj_fn_${index}(${args.join(", ")});`
-  const make = `bj_make_${converter(resultType)}(env${result ? ", " + result : ""})`
-  const convert = none ? `${none} ? bj_make_null(env) : ${make}` : make
-  const argv = `napi_value argv[${fn.params.length + 1}];`
+  let convert = output(fn.result, true)
+  if (fn.error) {
+    const error = slot(true)
+    convert = `${error}.missing ? bj_throw_result(env, ${error}.bytes) : ${convert}`
+  }
+  const invoke = `${assignment}bj_fn_${index}(${args.join(", ")});`
+  const argv = `napi_value argv[${fn.params.length + 1}]${handles.length ? ", " + handles.join(", ") : ""};`
   const read = checks.join(" &&\n        ")
   const id = `bj_call_${index}`
   const callback = `static napi_value bj_callback_${index}(napi_env env, napi_callback_info info)`
@@ -111,7 +146,7 @@ static void ${id}_run(void *data) {
 }
 
 static napi_value ${id}_value(napi_env env, void *data) {
-    ${result ? call : "(void)data;"}
+    ${fn.error || fn.result.kind !== "leaf" || fn.result.type !== "()" ? call : "(void)data;"}
     return ${convert};
 }
 
@@ -124,7 +159,9 @@ ${callback} {
 }
 
 export function renderAddon(mod: BloodModule, asyncNames: ReadonlySet<string>): string {
-  const callbacks = mod.functions.map((fn, i) => renderFunction(fn, i, asyncNames.has(fn.name)))
+  const callbacks = mod.functions.map((fn, i) =>
+    renderFunction(binding(fn), i, asyncNames.has(fn.name)),
+  )
   const descriptors = mod.functions.map(
     ({ name }, i) =>
       `{ .utf8name = "${name}", .method = bj_callback_${i}, .attributes = napi_default_jsproperty },`,

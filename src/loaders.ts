@@ -1,20 +1,6 @@
 import { readFileSync } from "node:fs"
 import { isBuiltin } from "node:module"
-import { baseType, isOption, type BloodModule, type BloodType, type PlainType } from "./types.js"
-
-const types = {
-  i32: "number",
-  u32: "number",
-  f32: "number",
-  f64: "number",
-  i64: "bigint",
-  u64: "bigint",
-  bool: "boolean",
-  str: "string",
-  "[u8]": "Uint8Array",
-  "Vec<u8>": "Uint8Array",
-  "()": "void",
-} satisfies Record<PlainType, string>
+import { binding, numeric, shape, type BloodModule, type BloodType } from "./types.js"
 
 export function packageName(namespace: string): string {
   const name = namespace.toLowerCase()
@@ -83,7 +69,53 @@ try {
 }
 
 function declaration(type: BloodType): string {
-  return types[baseType(type)] + (isOption(type) ? " | null" : "")
+  if (typeof type === "object") {
+    if (type.kind === "tuple")
+      return "[" + type.fields.map((f) => declaration(f.type)).join(", ") + "]"
+    return type.name
+  }
+  const value = shape(type)
+  if (value.kind !== "leaf") throw new TypeError("Expected a simple value.")
+  const t = value.type
+  const js =
+    t === "array"
+      ? numeric[value.element!][1]
+      : t === "str"
+        ? "string"
+        : t === "bool"
+          ? "boolean"
+          : t === "()"
+            ? "void"
+            : t === "i64" || t === "u64"
+              ? "bigint"
+              : "number"
+  return js + (value.optional ? " | null" : "")
+}
+
+function declarations(mod: BloodModule) {
+  const types = new Map<string, string>()
+  function collect(type: BloodType) {
+    if (typeof type === "string") return
+    if (type.kind === "enum") {
+      types.set(
+        type.name,
+        `export type ${type.name} = ${type.variants.map((v) => JSON.stringify(v)).join(" | ")}\n`,
+      )
+      return
+    }
+    for (const field of type.fields) collect(field.type)
+    if (type.kind === "record") {
+      types.set(
+        type.name,
+        `export interface ${type.name} {\n${type.fields.map((f) => `  ${f.name}: ${declaration(f.type)}\n`).join("")}}\n`,
+      )
+    }
+  }
+  for (const fn of mod.functions) {
+    fn.params.forEach((p) => collect(p.type))
+    collect(fn.result)
+  }
+  return [...types.values()].join("")
 }
 
 export function renderDeclarations(
@@ -91,14 +123,17 @@ export function renderDeclarations(
   asyncNames: ReadonlySet<string>,
   prefix: string,
 ) {
-  return mod.functions
-    .map(({ name, params, result }) => {
-      const args = params.map((p) => `${p.name}: ${declaration(p.type)}`).join(", ")
-      const ret = declaration(result)
-      const out = asyncNames.has(name) ? `Promise<${ret}>` : ret
-      return `${prefix}${name}(${args}): ${out}\n`
-    })
-    .join("")
+  return (
+    (prefix.startsWith("export") ? declarations(mod) : "") +
+    mod.functions
+      .map(({ name, params, result }) => {
+        const args = params.map((p) => `${p.name}: ${declaration(p.type)}`).join(", ")
+        const ret = declaration(result)
+        const out = asyncNames.has(name) ? `Promise<${ret}>` : ret
+        return `${prefix}${name}(${args}): ${out}\n`
+      })
+      .join("")
+  )
 }
 
 export function renderEsm(names: readonly string[], loader = "./index.cjs") {
@@ -118,12 +153,7 @@ export function renderWasmLoaders(mod: BloodModule, binary: string): Record<stri
     files: ["index.js", "index.d.ts", "runtime.js", binary],
     bloodJs: { binary },
   }
-  const describe = (type: BloodType) => ({ type: baseType(type), optional: isOption(type) })
-  const functions = mod.functions.map((fn) => ({
-    name: fn.name,
-    params: fn.params.map(({ name, type }) => ({ name, ...describe(type) })),
-    result: describe(fn.result),
-  }))
+  const functions = mod.functions.map(binding)
   return {
     "package.json": JSON.stringify(manifest, null, 2) + "\n",
     "index.js": `import { instantiateModule } from "./runtime.js"
@@ -133,7 +163,7 @@ export function instantiate(bytes) {
 }
 `,
     "runtime.js": readFileSync(new URL("./browser.js", import.meta.url), "utf8"),
-    "index.d.ts": `export interface Bindings {
+    "index.d.ts": `${declarations(mod)}export interface Bindings {
 ${renderDeclarations(mod, new Set(), "  ")}}
 export declare const url: URL
 export declare function instantiate(bytes: ArrayBuffer | Uint8Array<ArrayBuffer>): Promise<Bindings>

@@ -31,3 +31,13 @@
 **Design.** Represent Blood `Option<T>` for scalars as `T | null` in TypeScript. Require an explicit argument even for `null`. Pass a presence flag and a scalar to the generated wrapper. On return, signal absence to the caller through a per-call callback. This keeps the compiler's private enum layout inside Blood.
 
 **Verification.** Check None, false, zero, each scalar type, incorrect values, and async calls. Reject unsupported nested types at the declaration.
+
+## D004. Carry structured values across the native boundary.
+
+**Problem.** Public functions currently accept a small set of values. Passing numeric buffers, records, callbacks and recoverable errors requires hand-written adapters. JavaScript callers need predictable behavior even when the addon is loaded directly.
+
+**Scope.** Extend the checked declaration model, generated Blood wrappers, native adapter and browser bindings together. Keep simple scalar calls direct. Copy typed views by element kind, offset and length before entering Blood. Flatten records and tuples into typed leaves and reconstruct them in Blood. Fieldless enums use checked variant names. Keep field names and public function names exact. Preserve the distinction between a missing optional value and an empty value.
+
+**Errors and lifetime.** A returned error belongs to one invocation. Throw it in JavaScript or reject the selected Promise. A recoverable error must leave the next call usable. Keep borrowed JavaScript callbacks on the calling thread and prevent escape beyond the invocation. State held by a class belongs to its instance. No process-wide mutable binding state.
+
+**Acceptance.** A single source must drive runtime validation, declarations and generated wrappers. Test actual raw addons, packed consumers, worker calls, browser bindings and TypeScript. Exercise empty, offset, detached, shared and mutated buffers, invalid fields, thrown callbacks, recovery after errors and independent instances. Unsupported combinations must fail before replacing an existing build.

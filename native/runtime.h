@@ -12,7 +12,7 @@
 #include <node_api.h>
 
 typedef struct {
-    uint8_t *data;
+    void *data;
     size_t len;
     bool failed;
 } bj_bytes;
@@ -25,14 +25,6 @@ static inline bool bj_ok(napi_env env, napi_status status) {
         napi_throw_error(env, "ERR_BLOOD_NAPI", "Node-API could not complete the native call.");
     }
     return false;
-}
-
-static inline napi_value bj_error(napi_env env, const char *code, const char *message) {
-    napi_value id, text, error;
-    if (!bj_ok(env, napi_create_string_utf8(env, code, NAPI_AUTO_LENGTH, &id)) ||
-        !bj_ok(env, napi_create_string_utf8(env, message, NAPI_AUTO_LENGTH, &text)) ||
-        !bj_ok(env, napi_create_error(env, id, text, &error))) return NULL;
-    return error;
 }
 
 static inline bool bj_args(napi_env env, napi_callback_info info, size_t expected, napi_value *argv) {
@@ -82,6 +74,22 @@ static inline bool bj_read_f32(napi_env env, napi_value value, const char *name,
     *out = (float)x;
     return true;
 }
+
+#define BJ_NARROW(tag, type, lo, hi)                                             \
+    static inline bool bj_read_##tag(napi_env env, napi_value value,             \
+                                      const char *name, type *out) {              \
+        double x;                                                                \
+        if (!bj_read_f64(env, value, name, &x)) return false;                     \
+        if (x < (lo) || x > (hi) || x != (type)x)                               \
+            return bj_invalid(env, name, "an integer in the " #tag " range", true); \
+        *out = (type)x;                                                          \
+        return true;                                                             \
+    }
+BJ_NARROW(i8, int8_t, INT8_MIN, INT8_MAX)
+BJ_NARROW(u8, uint8_t, 0, UINT8_MAX)
+BJ_NARROW(i16, int16_t, INT16_MIN, INT16_MAX)
+BJ_NARROW(u16, uint16_t, 0, UINT16_MAX)
+#undef BJ_NARROW
 
 // Node's integer getters silently truncate fractions and wrap out-of-range values.
 static inline bool bj_read_i32(napi_env env, napi_value value, const char *name, int32_t *out) {
@@ -143,10 +151,11 @@ static inline bool bj_read_str(napi_env env, napi_value value, const char *name,
 }
 
 // A queued worker must never retain a pointer into a JavaScript view.
-static inline bool bj_read_bytes(napi_env env, napi_value value, const char *name, bj_bytes *out) {
+static inline bool bj_read_array(napi_env env, napi_value value, const char *name, bj_bytes *out,
+                                 napi_typedarray_type expected, size_t width, const char *description) {
     bool typed;
     if (!bj_ok(env, napi_is_typedarray(env, value, &typed))) return false;
-    if (!typed) return bj_invalid(env, name, "a Uint8Array or Buffer", false);
+    if (!typed) return bj_invalid(env, name, description, false);
 
     napi_typedarray_type kind;
     size_t len;
@@ -155,40 +164,113 @@ static inline bool bj_read_bytes(napi_env env, napi_value value, const char *nam
     if (!bj_ok(env, napi_get_typedarray_info(env, value, &kind, &len, &data, &buffer, NULL))) {
         return false;
     }
-    if (kind != napi_uint8_array) return bj_invalid(env, name, "a Uint8Array or Buffer", false);
+    if (kind != expected) return bj_invalid(env, name, description, false);
 
     bool ordinary, detached;
     if (!bj_ok(env, napi_is_arraybuffer(env, buffer, &ordinary))) return false;
-    if (!ordinary) return bj_invalid(env, name, "an unshared Uint8Array or Buffer", false);
+    if (!ordinary) return bj_invalid(env, name, "an unshared typed array", false);
     if (!bj_ok(env, napi_is_detached_arraybuffer(env, buffer, &detached))) return false;
     if (detached || (len && !data)) {
-        return bj_invalid(env, name, "an attached Uint8Array or Buffer", false);
+        return bj_invalid(env, name, "an attached typed array", false);
     }
 
-    uint8_t *copy = malloc(len ? len : 1);
+    if (len > SIZE_MAX / width) return bj_oom(env);
+    void *copy = malloc(len ? len * width : 1);
     if (!copy) return bj_oom(env);
-    if (len) memcpy(copy, data, len);
+    if (len) memcpy(copy, data, len * width);
     *out = (bj_bytes){ .data = copy, .len = len };
     return true;
 }
 
-// A call-local flag preserves every scalar value, including zero and false.
+typedef struct {
+    bool missing;
+    union {
+        bj_bytes bytes;
+        int8_t i8;
+        uint8_t u8;
+        int16_t i16;
+        uint16_t u16;
+        int32_t i32;
+        uint32_t u32;
+        int64_t i64;
+        uint64_t u64;
+        float f32;
+        double f64;
+        bool flag;
+    };
+} bj_slot;
+
 void bj_none(uint64_t ctx) {
-    *(bool *)(uintptr_t)ctx = true;
+    ((bj_slot *)(uintptr_t)ctx)->missing = true;
 }
 
-// Called by Blood before its result storage expires, possibly on a worker thread.
-void bj_write(uint64_t ctx, const uint8_t *data, size_t len) {
-    bj_bytes *out = (bj_bytes *)(uintptr_t)ctx;
-    if (out->failed) return;
-    uint8_t *copy = len && data ? malloc(len) : NULL;
-    if (len && !copy) {
-        out->failed = true;
+// Copy while Blood owns the slice. The worker must never call Node-API.
+static void bj_copy(uint64_t ctx, const void *data, size_t len, size_t width) {
+    bj_slot *out = (bj_slot *)(uintptr_t)ctx;
+    if (len > SIZE_MAX / width || (len && !data)) {
+        out->bytes.failed = true;
         return;
     }
-    if (len) memcpy(copy, data, len);
-    free(out->data);
-    *out = (bj_bytes){ .data = copy, .len = len };
+    void *copy = len ? malloc(len * width) : NULL;
+    if (len && !copy) {
+        out->bytes.failed = true;
+        return;
+    }
+    if (len) memcpy(copy, data, len * width);
+    free(out->bytes.data);
+    out->bytes = (bj_bytes){ .data = copy, .len = len };
+}
+
+static inline bool bj_read_enum(napi_env env, napi_value value, const char *name,
+                                uint32_t *out, const char *const *choices, uint32_t count) {
+    bj_bytes text = {0};
+    if (!bj_read_str(env, value, name, &text)) return false;
+    for (uint32_t i = 0; i < count; ++i) {
+        if (text.len == strlen(choices[i]) && memcmp(text.data, choices[i], text.len) == 0) {
+            free(text.data);
+            *out = i;
+            return true;
+        }
+    }
+    free(text.data);
+    return bj_invalid(env, name, "a declared enum variant", true);
+}
+
+static inline napi_value bj_make_enum(napi_env env, uint32_t index, const char *const *choices, uint32_t count) {
+    if (index >= count) {
+        napi_throw_error(env, "ERR_BLOOD_RESULT", "Blood returned an unknown enum variant.");
+        return NULL;
+    }
+    napi_value result;
+    return bj_ok(env, napi_create_string_utf8(env, choices[index], NAPI_AUTO_LENGTH, &result)) ? result : NULL;
+}
+
+#define BJ_STORE(tag, type)                                                        \
+    void bj_put_##tag(uint64_t ctx, type value) {                                  \
+        ((bj_slot *)(uintptr_t)ctx)->tag = value;                                  \
+    }                                                                               \
+    void bj_write_##tag(uint64_t ctx, const type *data, size_t len) {               \
+        bj_copy(ctx, data, len, sizeof(type));                                       \
+    }
+BJ_STORE(i8, int8_t)
+BJ_STORE(u8, uint8_t)
+BJ_STORE(i16, int16_t)
+BJ_STORE(u16, uint16_t)
+BJ_STORE(i32, int32_t)
+BJ_STORE(u32, uint32_t)
+BJ_STORE(i64, int64_t)
+BJ_STORE(u64, uint64_t)
+BJ_STORE(f32, float)
+BJ_STORE(f64, double)
+#undef BJ_STORE
+
+void bj_put_bool(uint64_t ctx, bool value) {
+    ((bj_slot *)(uintptr_t)ctx)->flag = value;
+}
+
+void bj_failure(uint64_t ctx, const uint8_t *message, size_t len) {
+    bj_copy(ctx, message, len, 1);
+    ((bj_slot *)(uintptr_t)ctx)->missing = true;
 }
 
 #define BJ_SCALAR(type, ctype, create)                                      \
@@ -198,6 +280,10 @@ void bj_write(uint64_t ctx, const uint8_t *data, size_t len) {
         return result;                                                      \
     }
 
+BJ_SCALAR(i8, int8_t, napi_create_int32)
+BJ_SCALAR(u8, uint8_t, napi_create_uint32)
+BJ_SCALAR(i16, int16_t, napi_create_int32)
+BJ_SCALAR(u16, uint16_t, napi_create_uint32)
 BJ_SCALAR(i32, int32_t, napi_create_int32)
 BJ_SCALAR(u32, uint32_t, napi_create_uint32)
 BJ_SCALAR(i64, int64_t, napi_create_bigint_int64)
@@ -230,14 +316,60 @@ static inline napi_value bj_make_str(napi_env env, bj_bytes x) {
     return result;
 }
 
-static inline napi_value bj_make_bytes(napi_env env, bj_bytes x) {
+static inline napi_value bj_make_array(napi_env env, bj_bytes x, napi_typedarray_type kind, size_t width) {
     if (x.failed) {
         bj_oom(env);
         return NULL;
     }
     napi_value result;
-    const void *data = x.len ? (const void *)x.data : "";
-    if (!bj_ok(env, napi_create_buffer_copy(env, x.len, data, NULL, &result))) return NULL;
+    if (kind == napi_uint8_array) {
+        if (!bj_ok(env, napi_create_buffer_copy(env, x.len, x.len ? x.data : "", NULL, &result))) return NULL;
+    } else {
+        napi_value buffer;
+        void *data;
+        if (!bj_ok(env, napi_create_arraybuffer(env, x.len * width, &data, &buffer))) return NULL;
+        if (x.len) memcpy(data, x.data, x.len * width);
+        if (!bj_ok(env, napi_create_typedarray(env, kind, x.len, buffer, 0, &result))) return NULL;
+    }
+    return result;
+}
+
+static inline napi_value bj_throw_result(napi_env env, bj_bytes x) {
+    napi_value code, message = bj_make_str(env, x), error;
+    if (!message || !bj_ok(env, napi_create_string_utf8(env, "ERR_BLOOD_RESULT", NAPI_AUTO_LENGTH, &code)) ||
+        !bj_ok(env, napi_create_error(env, code, message, &error))) return NULL;
+    napi_throw(env, error);
+    return NULL;
+}
+
+static inline bool bj_group(napi_env env, napi_value value, const char *name, int arity) {
+    napi_valuetype type;
+    bool array;
+    if (!bj_ok(env, napi_typeof(env, value, &type)) || !bj_ok(env, napi_is_array(env, value, &array))) return false;
+    if (arity < 0) return (type == napi_object && !array) || bj_invalid(env, name, "an object", false);
+    uint32_t len;
+    if (!array) return bj_invalid(env, name, "an array", false);
+    if (!bj_ok(env, napi_get_array_length(env, value, &len))) return false;
+    return len == (uint32_t)arity || bj_invalid(env, name, "a tuple of the declared length", false);
+}
+
+static inline bool bj_get(napi_env env, napi_value value, const char *key, const char *path, napi_value *out) {
+    napi_value prop;
+    bool own;
+    if (!bj_ok(env, napi_create_string_utf8(env, key, NAPI_AUTO_LENGTH, &prop)) ||
+        !bj_ok(env, napi_has_own_property(env, value, prop, &own))) return false;
+    if (!own) return bj_invalid(env, path, "an own property", false);
+    return bj_ok(env, napi_get_property(env, value, prop, out));
+}
+
+static inline napi_value bj_group_result(napi_env env, bool tuple, size_t count, const char *const *keys, napi_value *values) {
+    napi_value result;
+    if (!bj_ok(env, tuple ? napi_create_array_with_length(env, count, &result) : napi_create_object(env, &result))) return NULL;
+    for (size_t i = 0; i < count; ++i) {
+        if (!values[i]) return NULL;
+        napi_property_descriptor field = { .utf8name = keys[i], .value = values[i], .attributes = napi_default_jsproperty };
+        if (!bj_ok(env, napi_define_properties(env, result, 1, &field))) return NULL;
+    }
     return result;
 }
 

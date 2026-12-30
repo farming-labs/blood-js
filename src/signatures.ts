@@ -1,12 +1,15 @@
 import {
+  isNumeric,
   isScalar,
+  type RecordType,
+  type EnumType,
   type BloodFunction,
   type BloodModule,
   type BloodType,
   type Parameter,
 } from "./types.js"
 
-type Token = { text: string; start: number }
+type Token = { text: string; start: number; end?: number }
 type Fail = (start: number, message: string) => never
 
 const reserved = new Set(
@@ -56,7 +59,10 @@ function scan(source: string, fail: Fail): Token[] {
       if (/^\s/.test(text) || text.startsWith("//")) continue
       if (text === "/*") fail(start, "Use // for Blood comments.")
       if (text === "}") {
-        if (braces.pop() !== undefined) continue
+        if (braces.pop() !== undefined) {
+          if (!braces.length && interpolation === undefined) tokens.at(-1)!.end = start
+          continue
+        }
         if (interpolation !== undefined) return
         fail(start, "Unexpected } at the top level.")
       }
@@ -87,7 +93,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     const column = start - prefix.lastIndexOf("\n")
     throw new SyntaxError(`${filename}:${line}:${column}: ${message}`)
   }
-  const tokens = scan(source, fail)
+  let tokens = scan(source, fail)
   const functions: BloodFunction[] = []
   let namespace = ""
   let cursor = 0
@@ -119,43 +125,113 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     return id
   }
 
-  function type(position: "parameter" | "return"): BloodType {
+  const definitions = new Map<string, { kind: "record" | "enum"; body: Token }>()
+  for (let i = 0; i < tokens.length; i++) {
+    if (tokens[i]?.text !== "pub") continue
+    const kind = tokens[i + 1]?.text
+    const id = tokens[i + 2]?.text
+    const body = tokens[i + 3]
+    if ((kind === "struct" || kind === "enum") && id && body?.text === "{") {
+      if (definitions.has(id)) fail(body.start, `Duplicate type '${id}'.`)
+      definitions.set(id, { kind: kind === "enum" ? "enum" : "record", body })
+    }
+  }
+
+  function inside<T>(body: Token, parse: () => T): T {
+    const offset = body.start + 1
+    const outer = tokens,
+      position = cursor
+    tokens = scan(source.slice(offset, body.end), (i, m) => fail(i + offset, m))
+    for (const t of tokens) t.start += offset
+    cursor = 0
+    const value = parse()
+    tokens = outer
+    cursor = position
+    return value
+  }
+
+  const visiting = new Set<string>()
+  const cache = new Map<string, RecordType | EnumType>()
+  function named(id: string, start: number): RecordType | EnumType {
+    const known = cache.get(id)
+    if (known) return known
+    const def = definitions.get(id)!
+    if (visiting.has(id)) fail(start, `Recursive type '${id}'. Use a finite public record.`)
+    visiting.add(id)
+    const parsed = inside<RecordType | EnumType>(def.body, () => {
+      const fields: Parameter[] = []
+      const names = new Set<string>()
+      while (peek() !== undefined) {
+        if (def.kind === "record" && !take("pub")) error(`Expose every field of '${id}' with pub.`)
+        const field = name("parameter")
+        if (field === "__proto__" || names.has(field))
+          error(`Invalid or duplicate field '${field}' in '${id}'.`)
+        names.add(field)
+        if (def.kind === "enum") {
+          if (peek() === "(" || peek() === "{") error(`Use fieldless variants in '${id}'.`)
+        } else {
+          expect(":")
+          fields.push({ name: field, type: type("field") })
+        }
+        take(",")
+      }
+      if (!names.size) fail(start, `Use a nonempty type for '${id}'.`)
+      return def.kind === "enum"
+        ? { kind: "enum", name: id, variants: [...names] }
+        : { kind: "record", name: id, fields }
+    })
+    visiting.delete(id)
+    cache.set(id, parsed)
+    return parsed
+  }
+
+  function type(position: "parameter" | "return" | "field"): BloodType {
     const start = tokens[cursor]?.start ?? source.length
     const word = peek()
     cursor++
-    if (isScalar(word)) return word
+    if (isScalar(word) || word === "str") return word
+    if (word && definitions.has(word)) return named(word, start)
     switch (word) {
-      case "str":
-        return word
       case "Option": {
         expect("<")
-        const inner = peek()
-        if (!isScalar(inner)) {
-          return fail(start, "Use Option<T> with a supported integer, float or bool.")
-        }
-        cursor++
+        if (peek() === "Option" || peek() === "[")
+          fail(start, "Use Option<T> with an owned scalar, string or vector.")
+        const inner = type(position)
+        if (typeof inner !== "string" || inner === "()" || inner.startsWith("Option"))
+          fail(start, "Use Option<T> with an owned scalar, string or vector.")
         expect(">")
-        return `Option<${inner}>`
+        return `Option<${inner}>` as BloodType
       }
       case "[":
-        expect("u8")
-        expect("]")
-        if (position === "return") fail(start, "Return Vec<u8> instead of a borrowed [u8].")
-        return "[u8]"
-      case "Vec":
-        expect("<")
-        expect("u8")
-        expect(">")
-        if (position === "parameter") fail(start, "Accept [u8] instead of Vec<u8> as input.")
-        return "Vec<u8>"
-      case "(":
+      case "Vec": {
+        if (word === "Vec") expect("<")
+        const element = peek()
+        if (!isNumeric(element)) return fail(start, "Use a numeric element type in a slice or Vec.")
+        cursor++
+        expect(word === "[" ? "]" : ">")
+        if (word === "[" && position !== "parameter")
+          fail(start, `Return Vec<${element}> instead of a borrowed [${element}].`)
+        if (word === "Vec" && position === "parameter")
+          fail(start, `Accept [${element}] instead of Vec<${element}> as input.`)
+        return word === "[" ? `[${element}]` : `Vec<${element}>`
+      }
+      case "(": {
+        if (take(")")) {
+          if (position !== "return") fail(start, "Remove the unit () parameter.")
+          return "()"
+        }
+        const fields: Parameter[] = []
+        do {
+          fields.push({ name: String(fields.length), type: type(position) })
+        } while (take(",") && peek() !== ")")
         expect(")")
-        if (position === "parameter") fail(start, "Remove the unit () parameter.")
-        return "()"
+        if (fields.length < 2) fail(start, "A tuple needs at least two fields.")
+        return { kind: "tuple", fields }
+      }
       default:
         return fail(
           start,
-          `Unsupported ${position} type '${word ?? ""}'. Expose a plain function using scalars, strings or bytes.`,
+          `Unsupported ${position} type '${word ?? ""}'. Expose a supported value or a public record.`,
         )
     }
   }
@@ -195,12 +271,35 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         break
       }
     }
-    const result = take("->") ? type("return") : "()"
+    const returns = take("->")
+    const resultType = returns && take("Result")
+    if (resultType) expect("<")
+    const result = returns ? type("return") : "()"
+    let failure: BloodFunction["error"]
+    if (resultType) {
+      expect(",")
+      expect("str")
+      expect(">")
+      failure = "result"
+    }
+    if (take("fails")) {
+      const row = tokens[cursor]
+      if (failure || row?.text !== "{") error("Use one declared fails type or a Result, not both.")
+      expect("{")
+      const fault = inside(row!, () => {
+        const id = peek()
+        cursor++
+        return peek() === undefined ? id : undefined
+      })
+      if (!fault || !definitions.has(fault))
+        fail(row!.start, "Declare a single public error type with Show for fails.")
+      failure = "fails"
+    }
     if (!take("{"))
       error(
         `Expected a body for '${id}'. Remove '${peek() ?? ""}' or wrap it in a plain public function.`,
       )
-    functions.push({ name: id, params, result })
+    functions.push({ name: id, params, result, ...(failure && { error: failure }) })
   }
   if (!functions.length) fail(0, "Add at least one 'pub fn' to the entry file.")
   return { namespace, functions }
