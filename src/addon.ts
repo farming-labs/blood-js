@@ -85,6 +85,11 @@ function renderFunction(
   async: boolean,
   bridges: Map<string, string>,
 ): string {
+  // A later getter or callback can detach an earlier argument before Blood reads it.
+  const canBorrow =
+    !async &&
+    !fn.member &&
+    fn.params.every(({ value }) => value.kind === "leaf" && !value.callback && !value.opaque)
   const borrowed: string[] = []
   const prefix = async ? "call->" : ""
   const fields: string[] = []
@@ -164,9 +169,10 @@ function renderFunction(
     let read = value.opaque
       ? `bj_retain(env, ${table()}, ${source}, &${ref})`
       : `bj_read_${type}(${params})`
+    const borrow = canBorrow && element && !value.owned
     if (element) {
       const [c, js, kind] = numeric[element]
-      read = `bj_read_array(${params}, ${kind}, sizeof(${c}), "a ${js}")`
+      read = `bj_${borrow ? "borrow" : "read"}_array(${params}, ${kind}, sizeof(${c}), "a ${js}")`
     }
     if (enumeration)
       read = `bj_read_enum(${params}, ${strings(enumeration.variants)}, ${enumeration.variants.length})`
@@ -178,7 +184,7 @@ function renderFunction(
     }
     checks.push(read)
     if (bytes) {
-      cleanup.push(`free(${ref}.data);`)
+      if (!borrow) cleanup.push(`free(${ref}.data);`)
       args.push(ref + ".data", ref + ".len")
     } else args.push(ref)
   }

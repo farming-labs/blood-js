@@ -190,8 +190,8 @@ static inline bool bj_read_str(napi_env env, napi_value value, const char *name,
     return true;
 }
 
-// A queued worker must never retain a pointer into a JavaScript view.
-static inline bool bj_read_array(napi_env env, napi_value value, const char *name, bj_bytes *out,
+// The caller must keep the view rooted and must not re-enter JavaScript while using it.
+static inline bool bj_borrow_array(napi_env env, napi_value value, const char *name, bj_bytes *out,
                                  napi_typedarray_type expected, size_t width, const char *description) {
     bool typed;
     if (!bj_ok(env, napi_is_typedarray(env, value, &typed))) return false;
@@ -215,10 +215,18 @@ static inline bool bj_read_array(napi_env env, napi_value value, const char *nam
     }
 
     if (len > SIZE_MAX / width) return bj_oom(env);
-    void *copy = malloc(len ? len * width : 1);
+    *out = (bj_bytes){ .data = data, .len = len };
+    return true;
+}
+
+static inline bool bj_read_array(napi_env env, napi_value value, const char *name, bj_bytes *out,
+                                 napi_typedarray_type expected, size_t width, const char *description) {
+    bj_bytes view;
+    if (!bj_borrow_array(env, value, name, &view, expected, width, description)) return false;
+    void *copy = malloc(view.len ? view.len * width : 1);
     if (!copy) return bj_oom(env);
-    if (len) memcpy(copy, data, len * width);
-    *out = (bj_bytes){ .data = copy, .len = len };
+    if (view.len) memcpy(copy, view.data, view.len * width);
+    *out = (bj_bytes){ .data = copy, .len = view.len };
     return true;
 }
 

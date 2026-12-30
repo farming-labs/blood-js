@@ -145,7 +145,7 @@ Use one namespace per standalone file. The binding generator exposes explicit to
 | `bool`                                 | `boolean`            | No coercion                                                     |
 | `Option<T>`                            | `T \| null`          | A scalar, `str` or owned numeric vector. Pass `null` explicitly |
 | `str`                                  | `string`             | UTF-8, including embedded NULs                                  |
-| `[T]`                                  | Matching typed array | Copied numeric input. Shared or detached views are rejected     |
+| `[T]`                                  | Matching typed array | Read-only numeric input. Shared or detached views are rejected  |
 | `Vec<T>`                               | Matching typed array | Owned input or output. Node returns a `Buffer` for `Vec<u8>`    |
 | Public struct                          | Object               | All fields must be public and supplied as own properties        |
 | Fieldless enum                         | String union         | Exact variant names                                             |
@@ -158,7 +158,7 @@ Wrong arity or type throws a `TypeError`. Out-of-range values throw a `RangeErro
 
 ### Records and declared errors
 
-A `[f64]` parameter accepts a `Float64Array`, and `Vec<i64>` returns a `BigInt64Array`. A `[u8]` parameter also accepts a Node `Buffer`. Only the selected view is copied, including for fields nested in records. Prefer `[T]` for read-only inputs. A `Vec<T>` parameter makes an additional owned copy in Blood. Pass `null` for a missing `Option<Vec<T>>` or a zero-length typed array for an empty vector. Typed arrays preserve their binary contents. Floating-point scalar arguments require finite values.
+A `[f64]` parameter accepts a `Float64Array`, and `Vec<i64>` returns a `BigInt64Array`. A `[u8]` parameter also accepts a Node `Buffer`. A synchronous native free function with plain inputs reads a `[T]` view directly. The adapter copies the selected range for async work, callbacks, methods, object arguments and WebAssembly. Use `Vec<T>` for an owned copy in Blood. Pass `null` for a missing `Option<Vec<T>>` or a zero-length typed array for an empty vector. Typed arrays preserve their binary contents. Floating-point scalar arguments require finite values.
 
 Try [records.blood](examples/records.blood) with the development hook.
 

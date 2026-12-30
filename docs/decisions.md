@@ -147,3 +147,11 @@
 **Design.** Let a Blood binding use a call-scoped `JSValue` to pass a JS value through Blood and into a callback. Give Blood an opaque integer slot, never an address. Keep the actual values on the JS thread. Validate slot ownership on every lookup and release the entire table on every exit. TypeScript describes an unknown JS value as `unknown`. Use a concrete type when Blood needs to inspect the contents itself.
 
 **Verification.** Check identity, distinct invocations, invalid slots, JS-produced values, nested values, traps, cancellation, raw exports, typed consumers and a browser build. Async callbacks must see the original JS object, while ordinary checked records and typed arrays keep their existing copy semantics.
+
+## D018. Borrow plain synchronous slice arguments.
+
+**Problem.** The native adapter allocates and copies every typed array. A synchronous read-only Blood slice needs access only until the function returns.
+
+**Scope.** Borrow an attached, unshared typed view only for a synchronous free function with plain inputs. Keep the arguments rooted. Keep copying for workers, callbacks, JS values, methods, owned vectors and structured arguments whose getters could detach the backing store. Keep output allocation independent. The WebAssembly adapter must still copy into its own memory.
+
+**Acceptance.** Inspect generated calls and run a release addon. Check offsets, zero length, invalid types, detachment and shared storage. Detaching the source from a callback or a later getter must leave the snapshot intact. Compare against the same release fixture before this change and against a Rust addon with a borrowed slice.
