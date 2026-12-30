@@ -98,6 +98,35 @@ function scan(source: string, fail: Fail): Token[] {
   return tokens
 }
 
+function annotation(source: string, start: number, fail: Fail) {
+  const docs: string[] = []
+  let alias: string | undefined
+  let async = false
+  let end = source.lastIndexOf("\n", start - 1)
+  if (source.slice(end + 1, start).trim()) return { docs, alias, async }
+  while (end >= 0) {
+    const begin = source.lastIndexOf("\n", end - 1) + 1
+    const match = /^\s*\/\/\/(?!\/)\s?(.*)$/.exec(source.slice(begin, end).trimEnd())
+    if (!match) break
+    const line = match[1]!
+    if (/^@js(?:\s|$)/.test(line)) {
+      for (const word of line.slice(3).trim().split(/\s+/)) {
+        if (word === "async" && !async) async = true
+        else if (word.startsWith("name=") && !alias && isExportName(word.slice(5)))
+          alias = word.slice(5)
+        else
+          fail(
+            begin,
+            "Use `/// @js async name=publicName` with a valid JS name. Specify each setting at most once.",
+          )
+      }
+    } else docs.unshift(line)
+    if (!begin) break
+    end = begin - 1
+  }
+  return { docs, alias, async }
+}
+
 export function parseModule(source: string, filename = "entry.blood"): BloodModule {
   const fail: Fail = (start, message) => {
     const prefix = source.slice(0, start)
@@ -273,6 +302,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       continue
     }
     if (!namespace) error("Declare a namespace before the first public function.")
+    const { docs, alias, async } = annotation(source, tokens[cursor]!.start, fail)
     cursor += 2
     const start = tokens[cursor]?.start ?? source.length
     const owner = name("function")
@@ -282,14 +312,19 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       if (definitions.get(owner)?.kind !== "record" || !classNames.has(owner))
         error(`Declare a public struct and a ${owner}.new constructor before exporting a method.`)
       const prop = take("new") ? "new" : name("function")
-      if (["prototype", "constructor", "dispose", "length", "caller"].includes(prop))
-        error(`Rename the reserved class member '${prop}'.`)
-      member = { owner, name: prop, kind: prop === "new" ? "new" : "static" }
+      if (async)
+        fail(start, "Remove `@js async` from class members. Use a free function for worker calls.")
+      if (prop === "new" && alias) fail(start, "Remove the alias from this constructor.")
+      const key = alias ?? prop
+      if (["prototype", "constructor", "dispose", "caller"].includes(key))
+        error(`Rename the reserved class member '${key}'.`)
+      member = { owner, name: key, kind: prop === "new" ? "new" : "static" }
       id += "." + prop
-    } else if (classNames.has(owner))
-      fail(start, `Rename '${owner}'. A class already uses this export.`)
-    if (functions.some((fn) => fn.name === id))
-      fail(start, `Duplicate export '${id}'. Rename one function.`)
+    } else if (classNames.has(alias ?? owner))
+      fail(start, `Rename '${alias ?? owner}'. A class already uses this export.`)
+    const publicName = member ? owner + "." + member.name : (alias ?? id)
+    if (functions.some((fn) => fn.name === publicName || (fn.bloodName ?? fn.name) === id))
+      fail(start, `Duplicate export '${publicName}'. Rename one function.`)
     if (peek() === "<") error("Wrap the generic function in a concrete public function.")
     expect("(")
     const params: Parameter[] = []
@@ -303,8 +338,8 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         if (peek() !== ")") expect(",")
       } else cursor = save
     }
-    if (member?.kind === "static" && member.name === "name")
-      error("Rename the reserved static member 'name'.")
+    if (member?.kind === "static" && ["name", "length"].includes(member.name))
+      error(`Rename the reserved static member '${member.name}'.`)
     while (!take(")")) {
       if (peek() === "move" || peek() === "mut")
         error(`Remove the ${peek()} modifier from the parameter.`)
@@ -369,7 +404,10 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         `Expected a body for '${id}'. Remove '${peek() ?? ""}' or wrap it in a plain public function.`,
       )
     functions.push({
-      name: id,
+      name: publicName,
+      ...(publicName !== id && { bloodName: id }),
+      ...(docs.length && { docs }),
+      ...(async && { async }),
       params,
       result,
       ...(failure && { error: failure }),

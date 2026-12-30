@@ -132,6 +132,12 @@ function declaration(type: BloodType): string {
   return js + (value.optional ? " | null" : "")
 }
 
+function documentation(fn: BloodFunction, indent = "") {
+  if (!fn.docs?.length) return ""
+  const lines = fn.docs.map((line) => indent + " * " + line.replaceAll("*/", "*\\/"))
+  return indent + "/**\n" + lines.join("\n") + "\n" + indent + " */\n"
+}
+
 function signature(fn: BloodFunction, async = false) {
   const args = fn.params.map((p) => `${p.name}: ${declaration(p.type)}`)
   if (async) args.push("$signal?: globalThis.AbortSignal")
@@ -170,10 +176,14 @@ function declarations(mod: BloodModule, wasm = false) {
     const methods = members(mod, owner).flatMap((fn) => {
       const member = fn.member!
       if (member.kind === "method")
-        return [`  ${member.name}${signature(fn)}: ${declaration(fn.result)}`]
+        return [
+          `${documentation(fn, "  ")}  ${member.name}${signature(fn)}: ${declaration(fn.result)}`,
+        ]
       if (wasm) return []
-      if (member.kind === "new") return [`  constructor${signature(fn)}`]
-      return [`  static ${member.name}${signature(fn)}: ${declaration(fn.result)}`]
+      if (member.kind === "new") return [`${documentation(fn, "  ")}  constructor${signature(fn)}`]
+      return [
+        `${documentation(fn, "  ")}  static ${member.name}${signature(fn)}: ${declaration(fn.result)}`,
+      ]
     })
     methods.push("  dispose(): void", "  [Symbol.dispose](): void")
     types.set(
@@ -198,8 +208,8 @@ export function renderDeclarations(
       if (member.kind === "method") return []
       return [
         member.kind === "new"
-          ? `    new ${signature(fn)}: ${owner}`
-          : `    ${member.name}${signature(fn)}: ${declaration(fn.result)}`,
+          ? `${documentation(fn, "    ")}    new ${signature(fn)}: ${owner}`
+          : `${documentation(fn, "    ")}    ${member.name}${signature(fn)}: ${declaration(fn.result)}`,
       ]
     })
     return `  readonly ${owner}: {\n${statics.join("\n")}\n  }\n`
@@ -211,7 +221,7 @@ export function renderDeclarations(
       .map((fn) => {
         const ret = declaration(fn.result)
         const out = asyncNames.has(fn.name) ? `Promise<${ret}>` : ret
-        return `${prefix}${fn.name}${signature(fn, asyncNames.has(fn.name))}: ${out}\n`
+        return `${documentation(fn, prefix.startsWith("export") ? "" : "  ")}${prefix}${fn.name}${signature(fn, asyncNames.has(fn.name))}: ${out}\n`
       })
       .join("")
   )

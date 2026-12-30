@@ -40,9 +40,29 @@ Enable `allowArbitraryExtensions` in your TypeScript configuration and generate 
 node dist/cli.js types examples/math.blood
 ```
 
-This writes `examples/math.d.blood.ts`. Use `--watch` to regenerate it on save. The command leaves hand-written declarations alone. Remove the generated file to undo it. The Node import hook exposes synchronous functions. For Vite, match the plugin's async options with `--async name`.
+This writes `examples/math.d.blood.ts`. Use `--watch` to regenerate it on save. The command leaves hand-written declarations alone. Remove the generated file to undo it. The Node import hook reads `@js` settings in the source. Match any additional Vite async selections with `--async name`.
 
 `generateTypes({ entry, async })` returns the declaration text without writing it. It checks public signatures. Only a full build checks the function bodies. The compiled package always includes its own declarations.
+
+### Name a JS export and select a worker
+
+Add a documentation comment directly above a public function. The [tasks example](examples/tasks.blood) keeps the Blood name and exports a JavaScript function called `applyTwice`.
+
+```blood
+/// Apply a JavaScript transformation twice on the calling JS thread.
+/// @js async name=applyTwice
+pub fn apply_twice(input: i32, transform: i32 -> i32) -> i32 {
+    transform(transform(input))
+}
+```
+
+```js
+import { applyTwice } from "./examples/tasks.blood"
+
+console.log(await applyTwice(40, (n) => n + 1)) // 42
+```
+
+Both settings are optional. `name=` also works on instance and static methods. The other documentation lines appear in the generated types. Use the JS name in `--async` and the build API. `@js async` applies to Node free functions and prevents building that source for WebAssembly.
 
 ### Build a native package
 
@@ -98,7 +118,7 @@ console.log(result.binary, result.exports)
 
 ## Which calls run asynchronously?
 
-By default the caller waits for Blood to finish. Select CPU-intensive exports with `--async name` once per function. These functions return Promises. The addon validates arguments and copies input buffers before queueing work on [Node's worker pool](https://nodejs.org/api/n-api.html#simple-asynchronous-operations). The worker calls Blood and records the result or trap. Node resolves or rejects the Promise on the JavaScript thread.
+By default the caller waits for Blood to finish. Select CPU-intensive exports with `--async name` once per function. These functions and exports marked `@js async` return Promises. The addon validates arguments and copies input buffers before queueing work on [Node's worker pool](https://nodejs.org/api/n-api.html#simple-asynchronous-operations). The worker calls Blood and records the result or trap. Node resolves or rejects the Promise on the JavaScript thread.
 
 This uses Node's existing pool. It does not depend on a second event loop or translate Blood tasks into JavaScript Promises. Pool capacity is shared with other Node work. Keep I/O in JavaScript and measure the cost of copying large buffers.
 
@@ -215,7 +235,7 @@ import { blood } from "blood-js/vite"
 export default defineConfig({ plugins: [blood()] })
 ```
 
-Server modules can import `./math.blood`. Production builds optimize by default. The optional `blood({ async: ["sum"] })` requires each imported module to export `sum`. Keep the full server output tree when deploying, including files beside dynamic chunks. Client and web worker builds reject native imports.
+Server modules can import `./math.blood`. Production builds optimize by default. Use `/// @js async` on individual functions when modules have different exports. The optional `blood({ async: ["sum"] })` requires each imported module to export `sum`. Keep the full server output tree when deploying, including files beside dynamic chunks. Client and web worker builds reject native imports.
 
 ## Browser WebAssembly
 

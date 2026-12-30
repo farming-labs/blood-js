@@ -62,6 +62,9 @@ export interface Member {
 
 export interface BloodFunction {
   name: string
+  bloodName?: string
+  docs?: string[]
+  async?: boolean
   params: Parameter[]
   result: BloodType
   error?: "result" | "fails"
@@ -87,6 +90,7 @@ export type Shape =
   | { kind: "record" | "tuple"; name?: string; fields: { name: string; value: Shape }[] }
 export interface Binding {
   name: string
+  bloodName?: string
   params: { name: string; value: Shape }[]
   result: Shape
   error?: "result" | "fails"
@@ -128,7 +132,10 @@ export function shape(type: BloodType): Shape {
 
 export function binding(fn: BloodFunction): Binding {
   return {
-    ...fn,
+    name: fn.name,
+    ...(fn.member && { member: fn.member }),
+    ...(fn.error && { error: fn.error }),
+    ...(fn.bloodName && { bloodName: fn.bloodName }),
     params: fn.params.map(({ name, type }) => ({ name, value: shape(type) })),
     result: shape(fn.result),
   }

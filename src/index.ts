@@ -90,6 +90,7 @@ function readEntry(options: TypeOptions) {
   const mod = parseModule(source, entry)
   const names = exportedNames(mod)
   const asyncNames = new Set(options.async)
+  for (const fn of mod.functions) if (fn.async) asyncNames.add(fn.name)
   for (const name of asyncNames) {
     if (mod.functions.some((fn) => fn.member && (fn.member.owner === name || fn.name === name)))
       throw new BuildError(
@@ -182,10 +183,10 @@ function compile(options: BuildOptions, wasm: boolean): WasmBuildResult {
   if (options.release !== undefined && typeof options.release !== "boolean") {
     throw new BuildError("ERR_BLOOD_OPTION", "Pass true or false for release.")
   }
-  if (wasm && options.async?.length) {
+  if (wasm && asyncNames.size) {
     throw new BuildError(
       "ERR_BLOOD_ASYNC",
-      "Remove --async. Node's worker pool is unavailable in WebAssembly.",
+      "Remove --async and @js async. Node's worker pool is unavailable in WebAssembly.",
     )
   }
   const binary = wasm ? `${mod.namespace}.wasm` : `${mod.namespace}.${platformTag()}.node`

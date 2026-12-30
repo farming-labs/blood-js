@@ -1,0 +1,11 @@
+namespace tasks
+
+/// Apply a JavaScript transformation twice on the calling JS thread.
+/// @js async name=applyTwice
+pub fn apply_twice(input: i32, transform: i32 -> i32) -> i32 {
+    transform(transform(input))
+}
+
+/// Add a fixed amount locally.
+/// @js name=addOne
+pub fn add_one(value: i32) -> i32 { value + 1 }

@@ -145,3 +145,40 @@ test("Vite refuses native imports in browser and web worker builds", async (t) =
     )
   }
 })
+
+test("different source files select their own async exports in Vite", async (t) => {
+  const config = project(t)
+  const { root } = config
+  writeFileSync(
+    join(root, "jobs.blood"),
+    "namespace jobs\n/// @js async name=runJob\npub fn run_job(n:i32)->i32 { n+1 }",
+  )
+  writeFileSync(
+    join(root, "entry.mjs"),
+    'export {add} from "./math.blood"\nexport {runJob} from "./jobs.blood"',
+  )
+  await build({
+    ...config,
+    plugins: [blood()],
+    build: {
+      ssr: "entry.mjs",
+      rolldownOptions: { output: { format: "es", entryFileNames: "app.mjs" } },
+    },
+  })
+  execFileSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `
+    import {runJob,add} from "./dist/app.mjs"
+    import assert from "node:assert/strict"
+    assert.equal(add(20,22),42)
+    const task=runJob(41)
+    assert.ok(task instanceof Promise)
+    assert.equal(await task,42)
+  `,
+    ],
+    { cwd: root, env: { HOME: root, PATH: "" } },
+  )
+})

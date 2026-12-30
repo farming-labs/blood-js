@@ -75,3 +75,11 @@
 **Design.** Box an optional instance. A method checks out the value and restores it on normal return, including a declared error. On an escaping trap, preserve the pending exception, return an empty value to the taken slot and retire the slot. Future calls fail with `ERR_BLOOD_DISPOSED`. Never guess the contents of interrupted mutable state. WebAssembly already closes the whole instance on a trap.
 
 **Verification.** Trigger an assertion inside a mutation and throw from a callback. Check the first error, later method calls, disposal, unrelated instances and continued access after declared errors.
+
+## D009. Keep an export's JS settings in the Blood source.
+
+**Problem.** A direct import always runs synchronously, and one Vite async list cannot describe several modules with distinct functions. Renaming a JS binding requires changing the Blood API.
+
+**Design.** Read an optional `/// @js async name=publicName` directive on a public function. Both settings are optional. Use standard documentation comments so the file remains valid standalone Blood. Keep the original name for Blood calls. Copy the remaining documentation into TypeScript. Add explicit CLI or API async names to the selected set. Require JS names in those lists.
+
+**Acceptance.** Test direct imports, a raw addon, a mixed Vite project, TypeScript and WebAssembly. Reject invalid directives, duplicate JS names, async methods and async WebAssembly builds. Keep ordinary functions synchronous and named exactly as written.
