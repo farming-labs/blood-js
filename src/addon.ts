@@ -17,21 +17,34 @@ function strings(values: string[]) {
 function callbackBridge({ symbol, params, result }: NonNullable<Leaf["callback"]>) {
   const args = params.map((t, i) => `${scalarCType(t)} a${i}`)
   const ret = result === "()" ? "void" : scalarCType(result)
-  const values = params.map((t, i) => `bj_make_${t}(env, a${i})`)
+  const values = params.map((t, i) => `bj_make_${t}(env, frame->a${i})`)
   const invoke = `bj_invoke(cb, ${params.length}, ${params.length ? "argv" : "NULL"}, &out)`
-  return `${ret} bj_${symbol}(${["uint64_t ctx", ...args].join(", ")}) {
-    bj_callback *cb = (bj_callback *)(uintptr_t)ctx;
+  return `typedef struct {
+    bj_request request;
+    ${args.map((a) => a + ";").join("\n    ")}
+    ${result === "()" ? "" : ret + " result;"}
+} frame_${symbol};
+
+static bool deliver_${symbol}(bj_request *request) {
+    ${values.length || result !== "()" ? `frame_${symbol} *frame = (frame_${symbol} *)request;` : ""}
+    bj_callback *cb = request->callback;
     napi_env env = cb->env;
     napi_handle_scope scope;
-    ${result === "()" ? "" : ret + " value = 0;"}
-    cb->failed = true;
-    if (bj_ok(env, napi_open_handle_scope(env, &scope))) {
-        napi_value out;
-        ${values.length ? `napi_value argv[] = { ${values.join(", ")} };` : ""}
-        bool ok = ${invoke}${result === "()" ? "" : ` && bj_read_${result}(env, out, "callback result", &value)`};
-        cb->failed = !bj_ok(env, napi_close_handle_scope(env, scope)) || !ok;
-    }
-    ${result === "()" ? "" : "return value;"}
+    if (!bj_ok(env, napi_open_handle_scope(env, &scope))) return false;
+    napi_value out;
+    ${values.length ? `napi_value argv[] = { ${values.join(", ")} };` : ""}
+    bool ok = ${invoke}${result === "()" ? "" : ` && bj_read_${result}(env, out, "callback result", &frame->result)`};
+    return bj_ok(env, napi_close_handle_scope(env, scope)) && ok;
+}
+
+${ret} bj_${symbol}(${["uint64_t ctx", ...args].join(", ")}) {
+    bj_callback *cb = (bj_callback *)(uintptr_t)ctx;
+    frame_${symbol} frame = {
+        .request = { .callback = cb, .invoke = deliver_${symbol} },
+        ${args.map((_, i) => `.a${i} = a${i},`).join("\n        ")}
+    };
+    cb->failed = !(cb->send ? cb->send(&frame.request) : frame.request.invoke(&frame.request));
+    ${result === "()" ? "" : "return frame.result;"}
 }`
 }
 
@@ -76,7 +89,11 @@ function renderFunction(
       const ref = field("bj_callback")
       borrowed.push(ref + ".failed")
       bridges.set(value.callback.symbol, callbackBridge(value.callback))
-      checks.push(`bj_read_callback(env, ${source}, "${path}", &${ref})`)
+      checks.push(
+        async
+          ? `bj_worker_callback(env, ${source}, "${path}", &${ref}, &call->task.channel)`
+          : `bj_read_callback(env, ${source}, "${path}", &${ref})`,
+      )
       args.push(`(uint64_t)(uintptr_t)&${ref}`)
       return
     }

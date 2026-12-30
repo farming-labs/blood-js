@@ -64,9 +64,10 @@ for (const target of ["native", "web"]) {
   })
 }
 
-test("callback typings reflect the Blood domain and reject unsafe worker calls", () => {
+test("callback types describe the JS domain and synchronous replies in both execution modes", () => {
   assert.match(generateTypes({ entry }), /transform: \(arg0: number\) => number/)
-  assert.throws(() => build({ entry, outDir: join(dir, "wrong"), async: ["twice"] }), {
-    code: "ERR_BLOOD_ASYNC",
-  })
+  assert.match(
+    generateTypes({ entry, async: ["twice"] }),
+    /twice\(x: number, transform: \(arg0: number\) => number, \$signal\?: globalThis.AbortSignal\): Promise<number>/,
+  )
 })

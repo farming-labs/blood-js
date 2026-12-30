@@ -166,7 +166,21 @@ import { twice } from "./examples/callbacks.blood"
 console.log(twice(40, (n) => n + 1)) // 42
 ```
 
-Callback arguments are scalars. Return a scalar or `()`. The addon validates the return value and propagates the original JavaScript exception if the callback throws. The native module stays usable. A thrown callback closes its WebAssembly instance. Use a separate instance for nested WebAssembly calls. A borrowed callback must finish on the calling thread, so the builder rejects `--async` on that export.
+Callback arguments are scalars. Return a scalar or `()`. The addon validates the return value and propagates the original JavaScript exception if the callback throws. The native module stays usable. A thrown callback closes its WebAssembly instance. Use a separate instance for nested WebAssembly calls. Return the answer synchronously. Blood cannot await a JavaScript Promise.
+
+You can select a callback-taking function with `--async`. The Blood call runs in Node's pool. Each callback runs on the JS thread that started the call, in order. The worker waits for each reply. Choose coarse-grained callbacks to avoid a round trip for every element.
+
+```sh
+node dist/cli.js build examples/callbacks.blood --async twice -o .blood-js/callbacks
+```
+
+```js
+import { twice } from "./.blood-js/callbacks/index.js"
+
+console.log(await twice(40, (n) => n + 1)) // 42
+```
+
+Throwing rejects the current Promise with the original exception. Aborting suppresses later callbacks.
 
 ### Keep state in Blood
 

@@ -96,15 +96,6 @@ function readEntry(options: TypeOptions) {
         "ERR_BLOOD_ASYNC",
         `Use a free function for async work. Class '${name}' stays on its owner thread.`,
       )
-    if (
-      mod.functions
-        .find((fn) => fn.name === name)
-        ?.params.some((p) => typeof p.type === "object" && p.type.kind === "callback")
-    )
-      throw new BuildError(
-        "ERR_BLOOD_ASYNC",
-        `Remove \`--async ${name}\`. JavaScript callbacks run on the calling thread.`,
-      )
     if (!names.includes(name))
       throw new BuildError(
         "ERR_BLOOD_ASYNC",

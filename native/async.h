@@ -2,7 +2,7 @@
 #define BLOOD_JS_ASYNC_H
 
 #include "runtime.h"
-#include "abort.h"
+#include "dispatch.h"
 #include <string.h>
 
 // Each generated call stores this as its first member, followed by owned arguments and output.
@@ -15,6 +15,7 @@ typedef struct {
     char *trap;
     bool trapped;
     bj_cancel *cancel;
+    bj_channel *channel;
 } bj_task;
 
 static void bj_reject(napi_env env, napi_deferred deferred) {
@@ -42,6 +43,7 @@ static void bj_execute(napi_env env, void *data) {
 
 static void bj_dispose(napi_env env, bj_task *task) {
     if (env && task->work) bj_ok(env, napi_delete_async_work(env, task->work));
+    bj_close_channel(env, task->channel);
     if (task->release) task->release(task);
     free(task->trap);
     free(task);
@@ -61,6 +63,8 @@ static void bj_complete(napi_env env, napi_status status, void *data) {
             napi_throw_error(env, "ERR_BLOOD_CANCELLED", "Node cancelled the Blood call.");
         } else if (status != napi_ok) {
             bj_ok(env, status);
+        } else if (task->channel && task->channel->exception) {
+            bj_restore_exception(env, task->channel);
         } else if (task->trapped) {
             napi_throw_error(env, "ERR_BLOOD_TRAP", task->trap ? task->trap : "Blood trapped.");
         } else {
@@ -98,9 +102,12 @@ static napi_value bj_schedule(napi_env env, napi_callback_info info, const char 
         bj_reject(env, deferred);
         bj_unwatch(env, task->cancel);
         bj_dispose(env, task);
-    } else if (task->cancel) {
-        task->cancel->deferred = deferred;
-        task->cancel->work = task->work;
+    } else {
+        if (task->channel) task->channel->cancel = task->cancel;
+        if (task->cancel) {
+            task->cancel->deferred = deferred;
+            task->cancel->work = task->work;
+        }
     }
     return promise;
 }

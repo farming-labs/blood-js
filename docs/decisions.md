@@ -57,3 +57,13 @@
 **Scope.** Add `blood-js artifacts <dir>...` and `collectArtifacts({ inputs, outDir })`. Use the output of ordinary native builds. Record hashes of the source and binary and the export names in the build manifest. Require identical source, exports and declarations, distinct targets and matching binary headers. Regenerate the loaders without executing inputs. A hash catches accidental mix-ups. Accept builds only from trusted machines.
 
 **Acceptance.** Pack the combined package, install it offline, exercise both JS entry points, check selection without a compiler and reject missing targets. Reject incompatible, malformed or renamed inputs before replacing a working package. Test actual host execution separately from simulated target selection. Collection never publishes.
+
+## D007. Call JavaScript from a worker.
+
+**Problem.** Offloading a callback-taking function must keep JS execution on the caller's event loop. A Blood callback can require the answer before it continues.
+
+**Design.** Pass scalar arguments and results through a Node-API thread-safe function. A worker waits for one synchronous JS reply at a time. The caller's event loop never waits on a worker. The request stays on the waiting thread's stack. The JS handler captures the first exception and unblocks Blood with a failed call. Cancellation suppresses pending callbacks. Teardown wakes a waiting worker before the channel or its synchronization primitives can be reclaimed.
+
+**Tradeoff.** A round trip occupies a worker. Use coarse callbacks and return values synchronously. Promise-returning functions need a different Blood type and scheduling model.
+
+**Acceptance.** Check ordered replies and progress, nested sync calls, scalar validation, thrown objects and primitives, cancellation, multiple callbacks, concurrent jobs, worker exit, forced termination with a pending request, and reuse after failure. A direct callback in a synchronous binding still runs inline.

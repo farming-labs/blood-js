@@ -3,12 +3,23 @@
 
 #include "runtime.h"
 
-// The callback is borrowed only for the duration of the synchronous export.
-typedef struct {
+typedef struct bj_callback bj_callback;
+
+typedef struct bj_request {
+    bj_callback *callback;
+    bool (*invoke)(struct bj_request *);
+    bool ok;
+} bj_request;
+
+struct bj_callback {
     napi_env env;
     napi_value function;
     bool failed;
-} bj_callback;
+    bool (*send)(bj_request *);
+    struct bj_channel *channel;
+    napi_ref reference;
+    bj_callback *next;
+};
 
 static inline bool bj_read_callback(napi_env env, napi_value value, const char *name, bj_callback *out) {
     napi_valuetype type;
@@ -24,9 +35,10 @@ bool bj_callback_ok(uint64_t ctx) {
 
 static bool bj_invoke(bj_callback *cb, size_t argc, napi_value *argv, napi_value *out) {
     for (size_t i = 0; i < argc; ++i) if (!argv[i]) return false;
-    napi_value receiver;
+    napi_value receiver, function = cb->function;
+    if (cb->reference && !bj_ok(cb->env, napi_get_reference_value(cb->env, cb->reference, &function))) return false;
     return bj_ok(cb->env, napi_get_undefined(cb->env, &receiver)) &&
-           bj_ok(cb->env, napi_call_function(cb->env, receiver, cb->function, argc, argv, out));
+           bj_ok(cb->env, napi_call_function(cb->env, receiver, function, argc, argv, out));
 }
 
 #endif
