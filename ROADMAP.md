@@ -36,7 +36,7 @@ The [native tests](test/native.test.mjs) verify Node's async work resource and e
 ## 5. Distribute native packages
 
 - [x] Install the packed builder and the generated addon into separate clean projects. Execute the latter without the compiler on the search path.
-- [x] Build and load a real release example on every supported OS and CPU in CI. Document a single-host package and a combined package.
+- [x] Build and load a real release example on the three original CI hosts. Document a single-host package and a combined package.
 
 See the [packaging test](test/pack.test.mjs), [example](examples/release.mjs) and [deployment guide](docs/deployment.md). Registry publication is a separate release step.
 
@@ -70,12 +70,39 @@ The [native tests](test/native.test.mjs) cover cancellation and listener cleanup
 
 - [x] Collect separate native builds and generate a single host-selecting package with ESM, CommonJS and TypeScript entry points.
 - [x] Check inputs before replacing output. Exercise missing targets and an offline installation with no compiler.
-- [x] Pack the three native builds together once and run the same tarball on every supported host in CI.
+- [x] Pack the three native builds together once and run the same tarball on all three CI hosts.
 
 See [artifact selection](test/artifacts.test.mjs), [packed installation](test/pack.test.mjs) and the [combined package test](test/hosts.mjs). The last check exercises the selected binary on the running host.
 
+## 10. Use real projects and richer values
+
+- [x] Build an entry with sibling files, path dependencies and nested workspace packages. Follow changes through the CLI watcher and Vite.
+- [x] Specialize one generic function for multiple concrete JS names and TypeScript declarations.
+- [x] Preserve UTF-16 code units, validate Latin-1 and accept local file URLs and UTF-8 path bytes. See the [text example](examples/text.blood).
+- [x] Decode `std.json.Value` and nested vectors of text, booleans or JSON on native and browser builds with matching TypeScript declarations.
+- [x] Preserve arbitrary JS values across one Blood call, including symbols, cyclic objects, callbacks and worker replies. Check the owning call on every lookup.
+
+See [packages](docs/projects.md), [generic exports](docs/generics.md), [JSON conversions](test/json.test.mjs) and [identity tests](test/objects.test.mjs). An opaque `JSValue` lets Blood select a value or give it to JS. Use typed records or callbacks to inspect fields.
+
+## 11. Coordinate parallel work and JavaScript I/O
+
+- [x] Let an export use Blood's own scheduler through an explicit `std.tasks.Tasks` requirement.
+- [x] Await JS callbacks without occupying the Node worker pool. Test a single-worker process, late replies, direct Promise cycles, aborts and worker shutdown.
+- [x] Map Web Streams and async iterables, pipe transforms and let a native producer wait for reader demand.
+
+See [scheduler ownership](docs/concurrency.md), [Promise tests](test/await.test.mjs) and [stream lifetimes](docs/streams.md). Blood owns parallel computation. JS owns the event loop and stream objects. Indirect cycles and underlying I/O still need cancellation.
+
+## 12. Check deployment and performance
+
+- [x] Select Linux x64 and arm64 with glibc or musl. Check the output architecture and dynamic library before combining packages.
+- [x] Borrow eligible native input slices and avoid a heap allocation for short synchronous strings. Retain copies when JS could detach a view or a worker needs it later.
+- [x] Convert long mixed-language results with bounded UTF-16 storage and compare every Unicode scalar with the JS output.
+- [x] Compare real release addons for arithmetic, UTF-8, offset views, a Promise on Tokio and a Promise on the same Node worker pool. Record the before and after timings with controls for noise.
+
+See [Linux build options](docs/deployment.md#cross-compile-for-linux), [target checks](test/target.test.mjs), [slice ownership](test/borrow.test.mjs), [string conversion](test/strings.test.mjs) and the [benchmark method](bench/README.md) and [measured results](bench/results.md). The separate [byte sum experiment](bench/sums.md) runs both languages with the same 8 MiB block size.
+
 ## Remaining coverage
 
-See the [workflow results](https://github.com/farming-labs/blood-js/actions/workflows/ci.yml) for each host and Node version. The current builder has no Windows, musl or cross-compilation target.
+The [CI matrix](.github/workflows/ci.yml) covers macOS arm64 and glibc Linux x64 and arm64. The [same math package](test/target-host.mjs) passed locally on Apple silicon and Node 24 in x64 and arm64 Linux guests with glibc and musl. Those checks exercise one addon. They do not cover the full Linux test suite. The current builder links Blood static libraries. Stock Blood 0.0.27 rejects static-library emission for Windows x64, Windows arm64 and Intel macOS. Additional architectures need compiler support and runtime verification.
 
-For now, start from a standalone file. Project dependency resolution, arbitrary JS objects, generic function bindings, direct stream conversion and awaiting JS Promises from Blood are outside these bindings. CPU work uses the Node worker pool. There is no automatic mapping between Blood's task scheduler and the JS event loop. Registry publication is separate.
+The [reference feature table](https://github.com/napi-rs/napi-rs#features-table) also covers generic arrays and lower-level Node-API handles. The current bindings expose numeric typed arrays, nested arrays of strings, booleans and JSON, and call-scoped JS values. Remaining gaps include nested numeric vectors, arrays of custom records, raw external pointers and persistent JS references across calls. Registry publication is separate.

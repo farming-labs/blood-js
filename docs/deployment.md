@@ -54,7 +54,7 @@ A rebuild replaces files after compilation succeeds. An already running process 
 
 Omit `--target` to build for the current machine. Use `--target` to select a deployment CPU and C library. The Linux tags are `linux-x64-gnu`, `linux-arm64-gnu`, `linux-x64-musl` and `linux-arm64-musl`. Use `gnu` for glibc and `musl` for Alpine. Build `darwin-arm64` on Apple silicon.
 
-A cross build needs LLVM's `llvm-ar` on `PATH` or in `BLOOD_LLVM_BIN` and [Zig](https://ziglang.org/download/) on `PATH` or at the executable path in `ZIG`. Keep Clang installed for Blood. The builder passes a target triple to Blood and uses `zig cc` for the Node adapter and Linux link step. A matching host build uses the regular C compiler. Use the generic CPU default.
+A cross build needs LLVM's `llvm-ar` on `PATH` or in `BLOOD_LLVM_BIN` and [Zig](https://ziglang.org/download/) on `PATH` or at the executable path in `ZIG`. The four Linux builds here used Zig 0.15.2. Keep Clang installed for Blood. The builder passes a target triple to Blood and uses `zig cc` for the Node adapter and Linux link step. A matching host build uses the regular C compiler. Use the generic CPU default.
 
 ```sh
 blood-js build examples/math.blood --release --async sum --target linux-arm64-gnu -o builds/linux-arm64-gnu
@@ -106,6 +106,12 @@ node test/hosts.mjs /tmp/tasks-0.0.0.tgz
 ```
 
 The check installs offline with scripts disabled, confirms all three binaries are present and runs the addon with an empty `PATH`. The CI workflow passes this tarball between jobs without publishing it.
+
+To exercise a combined math package, build [math.blood](../examples/math.blood) with `--async sum --release` for every target. Run this on each destination with its expected target tag. The test checks the raw addon, both loaders, byte ownership and cancellation.
+
+```sh
+node test/target-host.mjs ./combined linux-arm64-musl
+```
 
 ## Build for a browser
 
