@@ -135,7 +135,7 @@ An already aborted signal prevents queueing. Aborting a pending call rejects its
 
 ## Functions and values
 
-Use one namespace per standalone file. The binding generator exposes explicit top-level `pub fn` declarations. Keep helpers private. Wrap generic functions and functions with `needs` in concrete free functions before exporting them. The build runs offline and does not load your project's dependencies or package manifest.
+Use one namespace per standalone file. The binding generator exposes explicit top-level `pub fn` declarations. Keep helpers private. Select concrete [generic specializations](docs/generics.md) with `/// @js types=i32 name=identityInt`. Wrap functions with `needs` in concrete free functions before exporting them. The build runs offline and does not load your project's dependencies or package manifest.
 
 | Blood                                  | JavaScript           | Boundary                                                        |
 | -------------------------------------- | -------------------- | --------------------------------------------------------------- |
@@ -192,7 +192,7 @@ console.log(decorate("item", (text, i) => text + i)) // "item12"
 const bytes = transform_bytes(Uint8Array.of(1, 2, 3), (chunk) => chunk.subarray(1))
 ```
 
-Callback arguments can be scalars, `str` or `[u8]`. Return a scalar, `str`, `Vec<u8>` or `()`. Text and bytes are copied in both directions. The addon validates the return value and propagates the original JavaScript exception if the callback throws. The native module stays usable. A thrown callback closes its WebAssembly instance. Use a separate instance for nested WebAssembly calls. Return the answer synchronously. Blood cannot await a JavaScript Promise.
+Callback arguments can be scalars, `str` or `[u8]`. Return a scalar, `str`, `Vec<u8>` or `()`. Text and bytes are copied in both directions. The addon validates the return value and propagates the original JavaScript exception if the callback throws. The native module stays usable. A thrown callback closes its WebAssembly instance. Use a separate instance for nested WebAssembly calls. Return the answer synchronously unless the function uses `@js await`.
 
 You can select a callback-taking function with `--async`. The Blood call runs in Node's pool. Each callback runs on the JS thread that started the call, in order. The worker waits for each reply. Choose coarse-grained callbacks to avoid a round trip for every element.
 
@@ -207,6 +207,19 @@ console.log(await twice(40, (n) => n + 1)) // 42
 ```
 
 Throwing rejects the current Promise with the original exception. Aborting suppresses later callbacks.
+
+### Await JavaScript from Blood
+
+Use `/// @js await` on a free function with callbacks. The [example](examples/await.blood) invokes the same callback twice. Each call waits for the previous result.
+
+```js
+import { applyTwice } from "./examples/await.blood"
+
+const answer = await applyTwice(40, async (n) => n + 1)
+console.log(answer) // 42
+```
+
+This Node-only export accepts an immediate value or a Promise. It runs Blood on a dedicated native thread so a callback can use Node's worker pool for I/O. Each outstanding call uses a thread. Limit concurrent calls and pass an `AbortSignal` as the last argument for work that might never settle. Aborting detaches a pending reply and suppresses later callbacks. Cancel any underlying JavaScript I/O separately. A rejected callback rejects the outer Promise with the same reason.
 
 ### Keep state in Blood
 

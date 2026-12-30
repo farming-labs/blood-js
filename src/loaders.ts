@@ -108,8 +108,11 @@ try {
 
 function declaration(type: BloodType): string {
   if (typeof type === "object") {
-    if (type.kind === "callback")
-      return `(${type.params.map((t, i) => `arg${i}: ${declaration(t)}`).join(", ")}) => ${declaration(type.result)}`
+    if (type.kind === "callback") {
+      const result = declaration(type.result)
+      const reply = type.awaited ? `${result} | globalThis.Promise<${result}>` : result
+      return `(${type.params.map((t, i) => `arg${i}: ${declaration(t)}`).join(", ")}) => ${reply}`
+    }
     if (type.kind === "tuple")
       return "[" + type.fields.map((f) => declaration(f.type)).join(", ") + "]"
     return type.name

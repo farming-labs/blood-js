@@ -131,3 +131,11 @@
 **Design.** Preserve public names. Qualify host types through `globalThis` where needed. If a user type occupies `Bindings`, give the generated interface the name `$Bindings`. Blood identifiers cannot start with a dollar sign.
 
 **Verification.** Type-check a strict consumer that uses both the Blood types and the corresponding host types, including the result of an async call, a typed view and the object returned by `instantiate`. Check that an ordinary module still exports `Bindings`.
+
+## D016. Let a native callback return a JavaScript Promise.
+
+**Problem.** A synchronous callback cannot wait for JavaScript I/O. Blocking a Node pool thread until a Promise settles can deadlock if the callback itself needs the pool.
+
+**Design.** Mark a free function with `/// @js await`. The export returns a Promise and accepts either immediate or promised callback replies. Keep `@js async` calls on the normal worker pool with their existing reply contract. Give each awaiting invocation a joinable native thread. Keep JS functions, values and Promise handlers on the caller's event loop. Suspend the Blood thread until a typed reply, rejection, abort or shutdown. Detach both settlement handlers before releasing the native frame. A late result must never resume a second invocation.
+
+**Acceptance.** Run the raw binary and direct imports with synchronous and promised numbers, strings, byte views and unit replies. Check rejection identity, invalid replies, nested calls, concurrency, listener removal, aborts before and during dispatch, late settlement and worker termination. With one libuv worker, JS must be able to read a file while Blood waits. Browser builds continue to reject native asynchronous bindings.

@@ -20,6 +20,7 @@ export type AtomicType = PlainType | OptionType
 export type BloodType = AtomicType | RecordType | EnumType | TaggedType | TupleType | CallbackType
 
 export interface CallbackType {
+  awaited?: boolean
   kind: "callback"
   params: (ScalarType | "str" | "[u8]")[]
   result: ScalarType | "()" | "str" | "Vec<u8>"
@@ -69,6 +70,7 @@ export interface Member {
 export interface BloodFunction {
   name: string
   bloodName?: string
+  typeArgs?: string[]
   docs?: string[]
   async?: boolean
   params: Parameter[]
@@ -102,6 +104,7 @@ export type Shape =
 export interface Binding {
   name: string
   bloodName?: string
+  typeArgs?: string[]
   params: { name: string; value: Shape }[]
   result: Shape
   error?: "result" | "fails"
@@ -165,6 +168,7 @@ export function binding(fn: BloodFunction): Binding {
     ...(fn.member && { member: fn.member }),
     ...(fn.error && { error: fn.error }),
     ...(fn.bloodName && { bloodName: fn.bloodName }),
+    ...(fn.typeArgs && { typeArgs: fn.typeArgs }),
     params: fn.params.map(({ name, type }) => ({ name, value: shape(type) })),
     result: shape(fn.result),
   }

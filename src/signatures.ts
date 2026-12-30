@@ -99,35 +99,57 @@ function scan(source: string, fail: Fail): Token[] {
   return tokens
 }
 
+type Settings = {
+  alias?: string
+  access?: Member["access"]
+  async?: boolean
+  awaited?: boolean
+  types?: Token
+}
+
 function annotation(source: string, start: number, fail: Fail) {
   const docs: string[] = []
-  let alias: string | undefined
-  let access: Member["access"]
-  let async = false
+  const ordinary: Settings = {}
+  const bindings: Settings[] = []
   let end = source.lastIndexOf("\n", start - 1)
-  if (source.slice(end + 1, start).trim()) return { docs, alias, async, access }
+  if (source.slice(end + 1, start).trim()) return { docs, bindings: [ordinary] }
   while (end >= 0) {
     const begin = source.lastIndexOf("\n", end - 1) + 1
     const match = /^\s*\/\/\/(?!\/)\s?(.*)$/.exec(source.slice(begin, end).trimEnd())
     if (!match) break
     const line = match[1]!
     if (/^@js(?:\s|$)/.test(line)) {
-      for (const word of line.slice(3).trim().split(/\s+/)) {
-        if (word === "async" && !async) async = true
-        else if ((word === "get" || word === "set") && !access) access = word
-        else if (word.startsWith("name=") && !alias && isExportName(word.slice(5)))
-          alias = word.slice(5)
-        else
+      const words = line.slice(3).trim().split(/\s+/)
+      const settings: Settings = words.some((word) => word.startsWith("types=")) ? {} : ordinary
+      for (const word of words) {
+        if (word === "async" && !settings.async) settings.async = true
+        else if (word === "await" && !settings.awaited) settings.awaited = true
+        else if ((word === "get" || word === "set") && !settings.access) settings.access = word
+        else if (word.startsWith("name=") && !settings.alias && isExportName(word.slice(5)))
+          settings.alias = word.slice(5)
+        else if (word.startsWith("types=") && !settings.types) {
+          const text = word.slice(6)
+          const offset = begin + source.slice(begin, end).indexOf(word) + 6
+          if (!/^[\w<>()[\],]+$/.test(text))
+            fail(
+              offset,
+              "Use concrete Blood types in `types=`, separated by commas without spaces.",
+            )
+          settings.types = { text, start: offset, end: offset + text.length }
+        } else
           fail(
             begin,
-            "Use `/// @js async name=publicName` with a valid JS name. Use `get` or `set` on instance properties. Specify each setting once.",
+            "Use `/// @js async name=publicName` with a valid JS name. Use `await` for Promise callbacks, `types=` on generics, or `get` and `set` on properties. Specify each setting once.",
           )
       }
+      if (settings.types) bindings.unshift(settings)
     } else docs.unshift(line)
     if (!begin) break
     end = begin - 1
   }
-  return { docs, alias, async, access }
+  if (bindings.length && Object.keys(ordinary).length)
+    fail(start, "Put every setting for each specialization on its own `@js types=` line.")
+  return { docs, bindings: bindings.length ? bindings : [ordinary] }
 }
 
 export function parseModule(source: string, filename = "entry.blood"): BloodModule {
@@ -142,7 +164,8 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
   let namespace = ""
   let cursor = 0
   const peek = () => tokens[cursor]?.text
-  const error = (message: string) => fail(tokens[cursor]?.start ?? source.length, message)
+  let limit = source.length
+  const error = (message: string) => fail(tokens[cursor]?.start ?? limit, message)
 
   function take(text: string) {
     if (peek() !== text) return false
@@ -182,9 +205,11 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
   }
 
   function inside<T>(body: Token, parse: () => T): T {
-    const offset = body.start + 1
+    const offset = body.start + (body.text === "{" ? 1 : 0)
     const outer = tokens,
-      position = cursor
+      position = cursor,
+      outerLimit = limit
+    limit = body.end ?? source.length
     tokens = scan(source.slice(offset, body.end), (i, m) => fail(i + offset, m))
     for (const t of tokens) {
       t.start += offset
@@ -194,6 +219,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     const value = parse()
     tokens = outer
     cursor = position
+    limit = outerLimit
     return value
   }
 
@@ -269,10 +295,12 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     return parsed
   }
 
+  const substitutions = new Map<string, BloodType>()
   function type(position: "parameter" | "return" | "field"): BloodType {
-    const start = tokens[cursor]?.start ?? source.length
+    const start = tokens[cursor]?.start ?? limit
     const word = peek()
     cursor++
+    if (position !== "field" && word && substitutions.has(word)) return substitutions.get(word)!
     if (isScalar(word) || word === "str") return word
     if (word && definitions.has(word)) return named(word, start)
     switch (word) {
@@ -289,7 +317,8 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       case "[":
       case "Vec": {
         if (word === "Vec") expect("<")
-        const element = peek()
+        const name = peek()
+        const element = position !== "field" && name ? (substitutions.get(name) ?? name) : name
         if (!isNumeric(element)) return fail(start, "Use a numeric element type in a slice or Vec.")
         cursor++
         expect(word === "[" ? "]" : ">")
@@ -319,6 +348,60 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     }
   }
 
+  function bound() {
+    take("?")
+    name("namespace")
+    while (take(".")) name("namespace")
+    if (take("<")) {
+      do bound()
+      while (take(","))
+      expect(">")
+    }
+  }
+
+  function specialization(spec: Token | undefined, member: Member | undefined) {
+    substitutions.clear()
+    if (!take("<")) {
+      if (spec) fail(spec.start, "Remove `types=` from a non-generic declaration.")
+      return
+    }
+    if (member) error("Expose a generic method through a public free function.")
+    if (!spec)
+      return error("Give this generic function a concrete binding with `/// @js types=i32`.")
+    const names: string[] = []
+    do {
+      const id = name("parameter")
+      if (names.includes(id)) error(`Duplicate type parameter '${id}'. Rename it.`)
+      names.push(id)
+      if (take(":")) {
+        do bound()
+        while (take("+"))
+      }
+    } while (take(",") && peek() !== ">")
+    expect(">")
+    return inside(spec, () => {
+      const args: string[] = []
+      do {
+        const start = cursor
+        const concrete = type("field")
+        const id = names[args.length]
+        if (id) substitutions.set(id, concrete)
+        args.push(
+          tokens
+            .slice(start, cursor)
+            .map((t) => (definitions.has(t.text) ? namespace + "." + t.text : t.text))
+            .join(""),
+        )
+      } while (take(","))
+      if (peek() !== undefined || args.length !== names.length)
+        fail(
+          spec.start,
+          `Give \`types=\` ${names.length} concrete types for <${names.join(", ")}>.`,
+        )
+      return args
+    })
+  }
+
   const setters = new Map<string, number>()
   while (cursor < tokens.length) {
     if (take("namespace")) {
@@ -332,8 +415,21 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       continue
     }
     if (!namespace) error("Declare a namespace before the first public function.")
-    const { docs, alias, async, access } = annotation(source, tokens[cursor]!.start, fail)
+    const { docs, bindings } = annotation(source, tokens[cursor]!.start, fail)
     cursor += 2
+    const declaration = cursor
+    const before = functions.length
+    for (const settings of bindings) {
+      cursor = declaration
+      parseBinding(docs, settings, before)
+    }
+  }
+
+  function parseBinding(
+    docs: string[],
+    { alias, access, async, awaited, types }: Settings,
+    before: number,
+  ) {
     const start = tokens[cursor]?.start ?? source.length
     const owner = name("function")
     let id = owner
@@ -342,8 +438,11 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       if (definitions.get(owner)?.kind !== "record" || !classNames.has(owner))
         error(`Declare a public struct and a ${owner}.new constructor before exporting a method.`)
       const prop = take("new") ? "new" : name("function")
-      if (async)
-        fail(start, "Remove `@js async` from class members. Use a free function for worker calls.")
+      if (async || awaited)
+        fail(
+          start,
+          "Remove `async` and `await` from class members. Use a free function for worker calls.",
+        )
       if (prop === "new" && alias) fail(start, "Remove the alias from this constructor.")
       const key = alias ?? prop
       if (["prototype", "constructor", "dispose", "caller"].includes(key))
@@ -360,13 +459,13 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     const publicName = member ? owner + "." + member.name : (alias ?? id)
     if (
       functions.some(
-        (fn) =>
-          (fn.bloodName ?? fn.name) === id ||
+        (fn, i) =>
+          (i < before && (fn.bloodName ?? fn.name) === id) ||
           (fn.name === publicName && !(access && fn.member?.access && fn.member.access !== access)),
       )
     )
       fail(start, `Duplicate export '${publicName}'. Rename one function.`)
-    if (peek() === "<") error("Wrap the generic function in a concrete public function.")
+    const typeArgs = specialization(types, member)
     expect("(")
     const params: Parameter[] = []
     if (member?.kind === "static") {
@@ -402,7 +501,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
           return fail(paramStart, "Use scalar, str or [u8] arguments for a JavaScript callback.")
         if (output !== "()" && output !== "str" && output !== "Vec<u8>" && !isScalar(output))
           return fail(paramStart, "Return a scalar, str, Vec<u8> or () from a JavaScript callback.")
-        input = { kind: "callback", params: args, result: output }
+        input = { kind: "callback", params: args, result: output, ...(awaited && { awaited }) }
       }
       params.push({ name: param, type: input })
       if (!take(",")) {
@@ -410,6 +509,8 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         break
       }
     }
+    if (awaited && !params.some((p) => typeof p.type === "object" && p.type.kind === "callback"))
+      fail(start, "Use `@js await` only on a free function with callback parameters.")
     const returns = take("->")
     const resultType = returns && take("Result")
     if (resultType) expect("<")
@@ -422,7 +523,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     let failure: BloodFunction["error"]
     if (resultType) {
       expect(",")
-      expect("str")
+      if (type("return") !== "str") error("Use `str` for the error type in `Result<T, str>`.")
       expect(">")
       failure = "result"
     }
@@ -458,7 +559,8 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       name: publicName,
       ...(publicName !== id && { bloodName: id }),
       ...(docs.length && { docs }),
-      ...(async && { async }),
+      ...(typeArgs && { typeArgs }),
+      ...((async || awaited) && { async: true }),
       params,
       result,
       ...(failure && { error: failure }),

@@ -10,6 +10,8 @@ typedef struct {
     napi_ref subscription;
     napi_async_work work;
     napi_deferred deferred;
+    void (*interrupt)(void *);
+    void *context;
     bool aborted;
 } bj_cancel;
 
@@ -36,14 +38,15 @@ static napi_value bj_abort(napi_env env, napi_callback_info info) {
     bj_cancel *cancel = data;
     if (cancel->aborted) return bj_make_void(env);
     cancel->aborted = true;
-    if (cancel->work) {
+    if (cancel->deferred) {
         // A running job cannot be stopped. Completion still owns all buffers in both cases.
-        napi_status status = napi_cancel_async_work(env, cancel->work);
+        napi_status status = cancel->work ? napi_cancel_async_work(env, cancel->work) : napi_ok;
         napi_value error = bj_abort_error(env);
         if (!error || !bj_ok(env, napi_reject_deferred(env, cancel->deferred, error))) {
             cancel->aborted = false;
             return NULL;
         }
+        if (cancel->interrupt) cancel->interrupt(cancel->context);
         if (status != napi_generic_failure && !bj_ok(env, status)) return NULL;
     }
     return bj_make_void(env);
@@ -107,6 +110,8 @@ static bool bj_unwatch(napi_env env, bj_cancel *cancel) {
     if (!cancel) return true;
     cancel->work = NULL;
     cancel->deferred = NULL;
+    cancel->interrupt = NULL;
+    cancel->context = NULL;
     bool ok = true;
     if (env && cancel->subscription) {
         napi_value global, symbol, key, subscription, dispose;

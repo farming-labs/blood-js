@@ -176,7 +176,8 @@ function wrapper(
   if (member?.kind === "method") params.push(handle + ": u64")
   const args = fn.params.map(({ value }) => input(value))
   if (member?.kind === "method") args.unshift((member.mutable ? "mut " : "") + receiver)
-  let call = `${fn.error === "fails" ? "try " : ""}${namespace}.${fn.bloodName ?? fn.name}(${args.join(", ")})`
+  const typeArgs = fn.typeArgs ? `<${fn.typeArgs.join(", ")}>` : ""
+  let call = `${fn.error === "fails" ? "try " : ""}${namespace}.${fn.bloodName ?? fn.name}${typeArgs}(${args.join(", ")})`
   if (member?.kind === "new") {
     prelude.push(`let ${receiver} = ${call}`)
     call = `std.hot.box_new<Option<${namespace}.${member.owner}>>(.Some(move ${receiver}))`

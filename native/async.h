@@ -9,6 +9,7 @@
 typedef struct {
     napi_deferred deferred;
     napi_async_work work;
+    pthread_t thread;
     void (*run)(void *);
     napi_value (*value)(napi_env, void *);
     void (*release)(void *);
@@ -76,6 +77,47 @@ static void bj_complete(napi_env env, napi_status status, void *data) {
     bj_dispose(env, task);
 }
 
+// A JS Promise may depend on every available libuv worker. Keep the waiting
+// native stack off that pool and join it before disposing any owned arguments.
+static void *bj_run_awaited(void *data) {
+    bj_task *task = data;
+    bj_channel *channel = task->channel;
+    bj_execute(NULL, task);
+    pthread_mutex_lock(&channel->lock);
+    if (!channel->closed && channel->function) {
+        napi_status status = napi_call_threadsafe_function(channel->function, task, napi_tsfn_nonblocking);
+        if (status == napi_closing) channel->function = NULL;
+    }
+    pthread_mutex_unlock(&channel->lock);
+    return NULL;
+}
+
+static void bj_finish_thread(napi_env env, void *data) {
+    bj_task *task = data;
+    pthread_join(task->thread, NULL);
+    task->channel->finish = NULL;
+    bj_complete(env, napi_ok, task);
+}
+
+static bool bj_start(napi_env env, bj_task *task, napi_value label) {
+    if (task->channel) task->channel->cancel = task->cancel;
+    if (task->channel && task->channel->awaited) {
+        if (pthread_create(&task->thread, NULL, bj_run_awaited, task) != 0) {
+            napi_throw_error(env, "ERR_BLOOD_THREAD", "Cannot start the Blood thread. Reduce concurrent calls and try again.");
+            return false;
+        }
+        task->channel->task = task;
+        task->channel->finish = bj_finish_thread;
+        if (task->cancel) {
+            task->cancel->interrupt = bj_interrupt;
+            task->cancel->context = task->channel;
+        }
+        return true;
+    }
+    return bj_ok(env, napi_create_async_work(env, NULL, label, bj_execute, bj_complete, task, &task->work)) &&
+           bj_ok(env, napi_queue_async_work(env, task->work));
+}
+
 static napi_value bj_schedule(napi_env env, napi_callback_info info, const char *name,
                               size_t size, bool (*read)(napi_env, napi_callback_info, void *),
                               void (*run)(void *), napi_value (*value)(napi_env, void *),
@@ -96,18 +138,14 @@ static napi_value bj_schedule(napi_env env, napi_callback_info info, const char 
     task->release = release;
     if (!read(env, info, task) ||
         !bj_ok(env, napi_create_string_utf8(env, name, NAPI_AUTO_LENGTH, &label)) ||
-        !bj_ok(env, napi_create_async_work(env, NULL, label, bj_execute, bj_complete, task, &task->work)) ||
         !bj_check_abort(env, task->cancel) ||
-        !bj_ok(env, napi_queue_async_work(env, task->work))) {
+        !bj_start(env, task, label)) {
         bj_reject(env, deferred);
         bj_unwatch(env, task->cancel);
         bj_dispose(env, task);
-    } else {
-        if (task->channel) task->channel->cancel = task->cancel;
-        if (task->cancel) {
-            task->cancel->deferred = deferred;
-            task->cancel->work = task->work;
-        }
+    } else if (task->cancel) {
+        task->cancel->deferred = deferred;
+        task->cancel->work = task->work;
     }
     return promise;
 }

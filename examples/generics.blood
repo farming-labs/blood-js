@@ -1,0 +1,19 @@
+namespace generics
+
+/// Copy the supplied value.
+/// @js types=i32 name=copyInt
+/// @js types=str name=copyText
+/// @js types=Vec<u16> name=copyWords
+pub fn copy<T: Clone>(value: T) -> T { value.clone() }
+
+/// Reverse the pair.
+/// @js types=u64,str name=swap
+pub fn reverse<A: Clone, B: Clone>(a: A, b: B) -> (B, A) {
+    (b.clone(), a.clone())
+}
+
+/// @js types=i16 name=copySamples
+pub fn samples<T: Clone>(values: [T]) -> Vec<T> { values.to_vec() }
+
+/// @js types=i32
+pub fn absent<T>() -> Option<T> { .None }

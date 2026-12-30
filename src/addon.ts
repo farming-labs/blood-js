@@ -30,10 +30,10 @@ function callbackBridge({ symbol, params, result }: NonNullable<Leaf["callback"]
   })
   const read =
     result === "()"
-      ? ""
+      ? "true"
       : result === "Vec<u8>"
-        ? ' && bj_read_array(env, out, "callback result", &cb->reply, napi_uint8_array, 1, "a Uint8Array")'
-        : ` && bj_read_${result}(env, out, "callback result", ${bytes ? "&cb->reply" : "&frame->result"})`
+        ? 'bj_read_array(env, out, "callback result", &cb->reply, napi_uint8_array, 1, "a Uint8Array")'
+        : `bj_read_${result}(env, out, "callback result", ${bytes ? "&cb->reply" : "&frame->result"})`
   const invoke = `bj_invoke(cb, ${params.length}, ${params.length ? "argv" : "NULL"}, &out)`
   return `typedef struct {
     bj_request request;
@@ -41,22 +41,33 @@ function callbackBridge({ symbol, params, result }: NonNullable<Leaf["callback"]
     ${result === "()" || bytes ? "" : ret + " result;"}
 } frame_${symbol};
 
+static bool consume_${symbol}(bj_request *request, napi_value out) {
+    ${
+      result === "()"
+        ? "(void)request; (void)out;"
+        : `bj_callback *cb = request->callback;
+    napi_env env = cb->env;`
+    }
+    ${result !== "()" && !bytes ? `frame_${symbol} *frame = (frame_${symbol} *)request;` : ""}
+    return ${read};
+}
+
 static bool deliver_${symbol}(bj_request *request) {
-    ${values.length || (result !== "()" && !bytes) ? `frame_${symbol} *frame = (frame_${symbol} *)request;` : ""}
+    ${values.length ? `frame_${symbol} *frame = (frame_${symbol} *)request;` : ""}
     bj_callback *cb = request->callback;
     napi_env env = cb->env;
     napi_handle_scope scope;
     if (!bj_ok(env, napi_open_handle_scope(env, &scope))) return false;
     napi_value out;
     ${values.length ? `napi_value argv[] = { ${values.join(", ")} };` : ""}
-    bool ok = ${invoke}${read};
+    bool ok = ${invoke} && (cb->receive ? cb->receive(request, out) : request->consume(request, out));
     return bj_ok(env, napi_close_handle_scope(env, scope)) && ok;
 }
 
 ${ret} bj_${symbol}(${["uint64_t ctx", ...args].join(", ")}) {
     bj_callback *cb = (bj_callback *)(uintptr_t)ctx;
     frame_${symbol} frame = {
-        .request = { .callback = cb, .invoke = deliver_${symbol} },
+        .request = { .callback = cb, .invoke = deliver_${symbol}, .consume = consume_${symbol} },
         ${params.map((t, i) => `.a${i} = a${i},` + (t === "str" || t === "[u8]" ? ` .len${i} = len${i},` : "")).join("\n        ")}
     };
     cb->failed = !(cb->send ? cb->send(&frame.request) : frame.request.invoke(&frame.request));
@@ -129,7 +140,7 @@ function renderFunction(
       bridges.set(value.callback.symbol, callbackBridge(value.callback))
       checks.push(
         async
-          ? `bj_worker_callback(env, ${source}, "${path}", &${ref}, &call->task.channel)`
+          ? `bj_worker_callback(env, ${source}, "${path}", &${ref}, &call->task.channel, ${!!value.callback.awaited})`
           : `bj_read_callback(env, ${source}, "${path}", &${ref})`,
       )
       args.push(`(uint64_t)(uintptr_t)&${ref}`)

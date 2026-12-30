@@ -8,6 +8,7 @@ typedef struct bj_callback bj_callback;
 typedef struct bj_request {
     bj_callback *callback;
     bool (*invoke)(struct bj_request *);
+    bool (*consume)(struct bj_request *, napi_value);
     bool ok;
 } bj_request;
 
@@ -17,6 +18,7 @@ struct bj_callback {
     bool failed;
     bj_bytes reply;
     bool (*send)(bj_request *);
+    bool (*receive)(bj_request *, napi_value);
     struct bj_channel *channel;
     napi_ref reference;
     bj_callback *next;
