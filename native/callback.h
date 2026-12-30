@@ -15,6 +15,7 @@ struct bj_callback {
     napi_env env;
     napi_value function;
     bool failed;
+    bj_bytes reply;
     bool (*send)(bj_request *);
     struct bj_channel *channel;
     napi_ref reference;
@@ -31,6 +32,15 @@ static inline bool bj_read_callback(napi_env env, napi_value value, const char *
 
 bool bj_callback_ok(uint64_t ctx) {
     return !((bj_callback *)(uintptr_t)ctx)->failed;
+}
+
+bool bj_copy_reply(uint64_t ctx, uint8_t *data, size_t len) {
+    bj_callback *cb = (bj_callback *)(uintptr_t)ctx;
+    if (len != cb->reply.len || (len && (!data || !cb->reply.data))) return false;
+    if (len) memcpy(data, cb->reply.data, len);
+    free(cb->reply.data);
+    cb->reply = (bj_bytes){0};
+    return true;
 }
 
 static bool bj_invoke(bj_callback *cb, size_t argc, napi_value *argv, napi_value *out) {

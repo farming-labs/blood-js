@@ -13,3 +13,12 @@ pub fn visit(items: [i16], notify: i16 -> ()) {
 }
 
 pub fn ready(check: () -> bool) -> bool { check() }
+
+pub fn decorate(text: str, label: (str, i32) -> str) -> str {
+    let first = label(text, 1)
+    label(first, 2)
+}
+
+pub fn transform_bytes(bytes: [u8], transform: [u8] -> Vec<u8>) -> Vec<u8> {
+    transform(bytes)
+}

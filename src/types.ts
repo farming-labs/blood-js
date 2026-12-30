@@ -21,8 +21,8 @@ export type BloodType = AtomicType | RecordType | EnumType | TupleType | Callbac
 
 export interface CallbackType {
   kind: "callback"
-  params: ScalarType[]
-  result: ScalarType | "()"
+  params: (ScalarType | "str" | "[u8]")[]
+  result: ScalarType | "()" | "str" | "Vec<u8>"
 }
 
 export interface RecordType {
@@ -109,9 +109,9 @@ export function shape(type: BloodType): Shape {
           ...type,
           symbol: [
             "invoke",
-            ...type.params,
+            ...type.params.map((p) => (p === "[u8]" ? "bytes" : p)),
             "to",
-            type.result === "()" ? "void" : type.result,
+            type.result === "()" ? "void" : type.result === "Vec<u8>" ? "bytes" : type.result,
           ].join("_"),
         },
       }

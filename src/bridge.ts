@@ -43,11 +43,24 @@ function wrapper(
       const { symbol, params: domain, result } = value.callback
       const ctx = context()
       const vars = domain.map(() => local("param"))
-      const args = ["context: u64", ...domain.map((t, i) => "arg" + i + ": " + t)]
-      callbacks.set(symbol, `(${args.join(", ")})${result === "()" ? "" : " -> " + result}`)
+      const args = [
+        "context: u64",
+        ...domain.map((t, i) => "arg" + i + ": " + (t === "str" ? "[u8]" : t)),
+      ]
+      const bytes = result === "str" || result === "Vec<u8>"
+      callbacks.set(
+        symbol,
+        `(${args.join(", ")})${result === "()" ? "" : " -> " + (bytes ? "u64" : result)}`,
+      )
       const block = vars.join(", ")
       const invoke = `BloodJsInput.${symbol}(${[ctx, ...vars].join(", ")})`
       const verify = `assert BloodJsInput.ok(${ctx})`
+      if (bytes) {
+        callbacks.set("copy_reply", "(context: u64, mut data: [u8]) -> bool")
+        const value =
+          result === "str" ? 'std.bytes.to_str(reply) catch { _ => { assert false; "" } }' : "reply"
+        return `{ ${block} => let size = ${invoke}; ${verify}; let reply = std.Vec.zeroed_u8(size); assert BloodJsInput.copy_reply(${ctx}, mut reply); ${value} }`
+      }
       return result === "()"
         ? `{ ${block} => ${invoke}; ${verify} }`
         : `{ ${block} => let v = ${invoke}; ${verify}; v }`

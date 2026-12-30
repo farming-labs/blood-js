@@ -181,12 +181,14 @@ Both `Result<T, str>` and a single `fails { Fault }` declaration propagate a Jav
 [callbacks.blood](examples/callbacks.blood) takes a borrowed function such as `transform: i32 -> i32`.
 
 ```js
-import { twice } from "./examples/callbacks.blood"
+import { twice, decorate, transform_bytes } from "./examples/callbacks.blood"
 
 console.log(twice(40, (n) => n + 1)) // 42
+console.log(decorate("item", (text, i) => text + i)) // "item12"
+const bytes = transform_bytes(Uint8Array.of(1, 2, 3), (chunk) => chunk.subarray(1))
 ```
 
-Callback arguments are scalars. Return a scalar or `()`. The addon validates the return value and propagates the original JavaScript exception if the callback throws. The native module stays usable. A thrown callback closes its WebAssembly instance. Use a separate instance for nested WebAssembly calls. Return the answer synchronously. Blood cannot await a JavaScript Promise.
+Callback arguments can be scalars, `str` or `[u8]`. Return a scalar, `str`, `Vec<u8>` or `()`. Text and bytes are copied in both directions. The addon validates the return value and propagates the original JavaScript exception if the callback throws. The native module stays usable. A thrown callback closes its WebAssembly instance. Use a separate instance for nested WebAssembly calls. Return the answer synchronously. Blood cannot await a JavaScript Promise.
 
 You can select a callback-taking function with `--async`. The Blood call runs in Node's pool. Each callback runs on the JS thread that started the call, in order. The worker waits for each reply. Choose coarse-grained callbacks to avoid a round trip for every element.
 

@@ -15,25 +15,41 @@ function strings(values: string[]) {
 }
 
 function callbackBridge({ symbol, params, result }: NonNullable<Leaf["callback"]>) {
-  const args = params.map((t, i) => `${scalarCType(t)} a${i}`)
-  const ret = result === "()" ? "void" : scalarCType(result)
-  const values = params.map((t, i) => `bj_make_${t}(env, frame->a${i})`)
+  const args = params.flatMap((t, i) =>
+    t === "str" || t === "[u8]"
+      ? [`const uint8_t *a${i}`, `size_t len${i}`]
+      : [`${scalarCType(t)} a${i}`],
+  )
+  const bytes = result === "str" || result === "Vec<u8>"
+  const ret = result === "()" ? "void" : bytes ? "uint64_t" : scalarCType(result)
+  const values = params.map((t, i) => {
+    const view = `(bj_bytes){.data = (void *)frame->a${i}, .len = frame->len${i}}`
+    if (t === "str") return `bj_make_str(env, ${view})`
+    if (t === "[u8]") return `bj_make_array(env, ${view}, napi_uint8_array, 1)`
+    return `bj_make_${t}(env, frame->a${i})`
+  })
+  const read =
+    result === "()"
+      ? ""
+      : result === "Vec<u8>"
+        ? ' && bj_read_array(env, out, "callback result", &cb->reply, napi_uint8_array, 1, "a Uint8Array")'
+        : ` && bj_read_${result}(env, out, "callback result", ${bytes ? "&cb->reply" : "&frame->result"})`
   const invoke = `bj_invoke(cb, ${params.length}, ${params.length ? "argv" : "NULL"}, &out)`
   return `typedef struct {
     bj_request request;
     ${args.map((a) => a + ";").join("\n    ")}
-    ${result === "()" ? "" : ret + " result;"}
+    ${result === "()" || bytes ? "" : ret + " result;"}
 } frame_${symbol};
 
 static bool deliver_${symbol}(bj_request *request) {
-    ${values.length || result !== "()" ? `frame_${symbol} *frame = (frame_${symbol} *)request;` : ""}
+    ${values.length || (result !== "()" && !bytes) ? `frame_${symbol} *frame = (frame_${symbol} *)request;` : ""}
     bj_callback *cb = request->callback;
     napi_env env = cb->env;
     napi_handle_scope scope;
     if (!bj_ok(env, napi_open_handle_scope(env, &scope))) return false;
     napi_value out;
     ${values.length ? `napi_value argv[] = { ${values.join(", ")} };` : ""}
-    bool ok = ${invoke}${result === "()" ? "" : ` && bj_read_${result}(env, out, "callback result", &frame->result)`};
+    bool ok = ${invoke}${read};
     return bj_ok(env, napi_close_handle_scope(env, scope)) && ok;
 }
 
@@ -41,10 +57,10 @@ ${ret} bj_${symbol}(${["uint64_t ctx", ...args].join(", ")}) {
     bj_callback *cb = (bj_callback *)(uintptr_t)ctx;
     frame_${symbol} frame = {
         .request = { .callback = cb, .invoke = deliver_${symbol} },
-        ${args.map((_, i) => `.a${i} = a${i},`).join("\n        ")}
+        ${params.map((t, i) => `.a${i} = a${i},` + (t === "str" || t === "[u8]" ? ` .len${i} = len${i},` : "")).join("\n        ")}
     };
     cb->failed = !(cb->send ? cb->send(&frame.request) : frame.request.invoke(&frame.request));
-    ${result === "()" ? "" : "return frame.result;"}
+    ${result === "()" ? "" : bytes ? "return cb->reply.len;" : "return frame.result;"}
 }`
 }
 
@@ -88,6 +104,8 @@ function renderFunction(
     if (value.callback) {
       const ref = field("bj_callback")
       borrowed.push(ref + ".failed")
+      if (value.callback.result === "str" || value.callback.result === "Vec<u8>")
+        cleanup.push(`free(${ref}.reply.data);`)
       bridges.set(value.callback.symbol, callbackBridge(value.callback))
       checks.push(
         async

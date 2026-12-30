@@ -91,3 +91,11 @@
 **Design.** Use `/// @js get name=current` and `/// @js set name=current` to pair an instance getter and optional mutable setter. Require the getter to return a value and take no extra parameters. The setter accepts the same type and returns unit. Keep existing methods unchanged. Both operations share method validation, error handling and disposal.
 
 **Verification.** Check read-only properties, updates, independent state, invalid assignments and disposal across native, browser and TypeScript consumers. Reject missing or mismatched pairs at the declaration.
+
+## D011. Copy variable-length callback values.
+
+**Problem.** A JS callback can use a string or byte view after the Blood stack frame returns. A native worker cannot retain a pointer to JS-owned memory.
+
+**Design.** Encode strings as UTF-8. Copy inputs before calling JS. Copy a returned string or selected byte range into per-callback storage before resuming Blood. Report its length and transfer it into a newly allocated Blood buffer. Release temporary storage after copying or on any earlier exit. Use the same protocol in WebAssembly.
+
+**Verification.** Check repeated calls with different lengths, Unicode and embedded NUL, empty data, offset views, detached or shared buffers, mutation after return, async cancellation and invalid replies. Exercise Node, Chrome and TypeScript.

@@ -37,7 +37,25 @@ function invalid(path: string, expected: string, range = false): never {
   throw Object.assign(new TypeError(message), { code: "ERR_INVALID_ARG_TYPE" })
 }
 
-type Input = Scalar | { data: Uint8Array; length: number }
+type Bytes = { data: Uint8Array; length: number }
+function copyInput(value: unknown, name: string, kind: Numeric | "str"): Bytes {
+  if (kind === "str") {
+    if (typeof value !== "string") invalid(name, "a string")
+    const data = new TextEncoder().encode(value)
+    return { data, length: data.length }
+  }
+  const ctor = views[kind]
+  if (!(value instanceof ctor) || !(value.buffer instanceof ArrayBuffer))
+    invalid(name, "an unshared " + ctor.name)
+  try {
+    const data = new Uint8Array(value.buffer, value.byteOffset, value.byteLength).slice()
+    return { data, length: value.length }
+  } catch {
+    invalid(name, "an attached " + ctor.name)
+  }
+}
+
+type Input = Scalar | Bytes
 function input(value: unknown, spec: Shape, name: string, args: Input[]): void {
   if (spec.kind !== "leaf") {
     if (
@@ -61,21 +79,9 @@ function input(value: unknown, spec: Shape, name: string, args: Input[]): void {
       return
     }
   }
-  if (spec.type === "str") {
-    if (typeof value !== "string") invalid(name, "a string")
-    const data = new TextEncoder().encode(value)
-    args.push({ data, length: data.length })
-  } else if (spec.type === "array") {
-    const ctor = views[spec.element!]
-    if (!(value instanceof ctor) || !(value.buffer instanceof ArrayBuffer))
-      invalid(name, "an unshared " + ctor.name)
-    try {
-      const data = new Uint8Array(value.buffer, value.byteOffset, value.byteLength).slice()
-      args.push({ data, length: value.length })
-    } catch {
-      invalid(name, "an attached " + ctor.name)
-    }
-  } else args.push(scalar(value, spec, name))
+  if (spec.type === "str" || spec.type === "array")
+    args.push(copyInput(value, name, spec.type === "str" ? "str" : spec.element!))
+  else args.push(scalar(value, spec, name))
 }
 
 function scalar(value: unknown, spec: Leaf, name: string): Scalar {
@@ -130,7 +136,14 @@ export async function instantiateModule(
   let failure: string | undefined
   let callbacks: Function[] | undefined
   let thrown: { cause: unknown } | undefined
+  let reply: Uint8Array | undefined
   const env: WebAssembly.ModuleImports = {
+    bj_copy_reply(_ctx: bigint, ptr: number, len: number) {
+      if (!reply || reply.byteLength !== len >>> 0) return 0
+      new Uint8Array(runtime!.memory.buffer, ptr >>> 0, len >>> 0).set(reply)
+      reply = undefined
+      return 1
+    },
     bj_callback_ok() {
       return Number(!thrown)
     },
@@ -158,11 +171,22 @@ export async function instantiateModule(
       if (!cb) continue
       env["bj_" + cb.symbol] = (ctx: bigint, ...args: Scalar[]) => {
         try {
-          const values = args.map((n, i) =>
-            result(n, { kind: "leaf", type: cb.params[i]!, optional: false }),
-          )
+          let index = 0
+          const values = cb.params.map((t) => {
+            const n = args[index++]!
+            if (t === "str" || t === "[u8]") {
+              const len = args[index++] as number
+              const data = new Uint8Array(runtime!.memory.buffer, (n as number) >>> 0, len >>> 0)
+              return t === "str" ? decoder.decode(data) : data.slice()
+            }
+            return result(n, { kind: "leaf", type: t, optional: false })
+          })
           const value = callbacks![Number(ctx)]!(...values)
           if (cb.result === "()") return
+          if (cb.result === "str" || cb.result === "Vec<u8>") {
+            reply = copyInput(value, "callback result", cb.result === "str" ? "str" : "u8").data
+            return BigInt(reply.byteLength)
+          }
           return scalar(
             value,
             { kind: "leaf", type: cb.result, optional: false },
@@ -170,7 +194,12 @@ export async function instantiateModule(
           )
         } catch (cause) {
           thrown = { cause }
-          return cb.result === "i64" || cb.result === "u64" ? 0n : 0
+          return cb.result === "i64" ||
+            cb.result === "u64" ||
+            cb.result === "str" ||
+            cb.result === "Vec<u8>"
+            ? 0n
+            : 0
         }
       }
     }
@@ -247,6 +276,7 @@ export async function instantiateModule(
       } finally {
         callbacks = undefined
         thrown = undefined
+        reply = undefined
       }
       try {
         if (failure !== undefined)

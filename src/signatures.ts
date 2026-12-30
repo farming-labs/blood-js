@@ -371,10 +371,10 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
               ? input.fields.map((f) => f.type)
               : [input]
         const output = type("return")
-        if (!args.every(isScalar))
-          return fail(paramStart, "Use scalar arguments for a JavaScript callback.")
-        if (output !== "()" && !isScalar(output))
-          return fail(paramStart, "Return a scalar or () from a JavaScript callback.")
+        if (!args.every((t) => t === "str" || t === "[u8]" || isScalar(t)))
+          return fail(paramStart, "Use scalar, str or [u8] arguments for a JavaScript callback.")
+        if (output !== "()" && output !== "str" && output !== "Vec<u8>" && !isScalar(output))
+          return fail(paramStart, "Return a scalar, str, Vec<u8> or () from a JavaScript callback.")
         input = { kind: "callback", params: args, result: output }
       }
       params.push({ name: param, type: input })

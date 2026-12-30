@@ -27,7 +27,7 @@ pub fn local(x: i32, f:i32 -> i32) -> i32 { f(x) }
   binary = build({
     entry,
     outDir: join(dir, "native"),
-    async: ["twice", "visit", "combine", "ready", "sequence"],
+    async: ["twice", "visit", "combine", "ready", "sequence", "decorate", "transform_bytes"],
     release: true,
   }).binary
   addon = createRequire(import.meta.url)(binary)
@@ -164,5 +164,40 @@ test("calling workers get callbacks in their own environment and exit normally",
       assert.deepEqual(await once(worker, "exit"), [0])
       assert.deepEqual(messages, [[[id, id], 40 + 2 * offset]])
     }),
+  )
+})
+
+test("worker callbacks own text and offset byte views until Blood copies them", async () => {
+  const tasks = Array.from({ length: 16 }, async (_, i) => {
+    const text = "ሰላም\0" + i
+    const pending = addon.decorate(text, (s, n) => n + "[" + s + "]")
+    assert.ok(pending instanceof Promise)
+    assert.equal(await pending, "2[1[" + text + "]]")
+    const buffer = Buffer.from([255, i, 0, i + 1, 255])
+    const copy = addon.transform_bytes(buffer.subarray(1, 4), (value) => {
+      assert.deepEqual([...value], [i, 0, i + 1])
+      const out = Buffer.from([0, 1, i, 3, 0])
+      queueMicrotask(() => out.fill(0))
+      return out.subarray(1, 4)
+    })
+    buffer.fill(0)
+    assert.deepEqual([...(await copy)], [1, i, 3])
+  })
+  await Promise.all(tasks)
+  const ctl = new AbortController()
+  await assert.rejects(
+    addon.decorate(
+      "abort",
+      (text) => {
+        ctl.abort()
+        return text
+      },
+      ctl.signal,
+    ),
+    { code: "ERR_BLOOD_CANCELLED" },
+  )
+  await assert.rejects(
+    addon.transform_bytes(Buffer.alloc(1), () => "bad"),
+    { code: "ERR_INVALID_ARG_TYPE" },
   )
 })
