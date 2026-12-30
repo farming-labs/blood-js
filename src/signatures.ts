@@ -322,6 +322,8 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     return parsed
   }
 
+  // At 32 nested vectors, Blood rejects even the generated decoder call.
+  const maxVectorDepth = 31
   const substitutions = new Map<string, BloodType>()
   function type(position: "parameter" | "return" | "field", depth = 0): BloodType {
     const start = tokens[cursor]?.start ?? limit
@@ -364,7 +366,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       case "[":
       case "Vec": {
         if (word === "Vec") expect("<")
-        if (depth >= 32) fail(start, "Use at most 32 vector dimensions.")
+        if (depth >= maxVectorDepth) fail(start, `Use at most ${maxVectorDepth} vector dimensions.`)
         const name = peek()
         const nested = word === "Vec" && (name === "Vec" || name === "std")
         const element = nested
@@ -375,7 +377,8 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         if (word === "Vec" && typeof element === "string") {
           const vector = jsonVector(`Vec<${element}>`)
           if (vector) {
-            if (vector.depth > 32) fail(start, "Use at most 32 vector dimensions.")
+            if (vector.depth > maxVectorDepth)
+              fail(start, `Use at most ${maxVectorDepth} vector dimensions.`)
             if (!nested) cursor++
             expect(">")
             return vector.type as BloodType

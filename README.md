@@ -242,7 +242,7 @@ console.log([...units("海")]) // [28023]
 
 ### Read JSON and ordinary arrays
 
-[json.blood](examples/json.blood) uses Blood's `std.json.Value` to inspect a nested JS value, `Vec<str>` for a string array and `Vec<bool>` for a boolean array. Nest vectors of these three types up to 32 levels. For example, `Vec<Vec<str>>` maps to `string[][]` and `Vec<std.json.Value>` accepts mixed JSON elements. Numeric vectors keep their typed arrays and support one dimension.
+[json.blood](examples/json.blood) uses Blood's `std.json.Value` to inspect a nested JS value, `Vec<str>` for a string array and `Vec<bool>` for a boolean array. Nest vectors of these three types up to 31 levels. For example, `Vec<Vec<str>>` maps to `string[][]` and `Vec<std.json.Value>` accepts mixed JSON elements. Numeric vectors keep their typed arrays and support one dimension.
 
 ```js
 import { count, flags, groups, labels, matrix } from "./examples/json.blood"

@@ -83,6 +83,18 @@ test("reports the location of a bad export after a valid signature", () => {
   assert.throws(() => parseModule(source, "math.blood"), /math\.blood:3:15:.*Option/)
 })
 
+test("the parser checks vector depth after generic substitution", () => {
+  const type = "Vec<".repeat(31) + "str" + ">".repeat(31)
+  const mod = parseModule(
+    "namespace sample\npub fn f(n: " + type + ") -> " + type + " { n.clone() }",
+  )
+  assert.equal(mod.functions[0].result, type)
+  assert.throws(
+    () => parseModule("namespace sample\n/// @js types=" + type + "\npub fn f<T>(n: Vec<T>) {}"),
+    /31 vector/,
+  )
+})
+
 test("rejects unsupported or ambiguous entry points", () => {
   for (const [source, reason] of [
     ["namespace other", /namespace/],
@@ -94,7 +106,7 @@ test("rejects unsupported or ambiguous entry points", () => {
     ["pub fn Type.method() {}", /method/i],
     ["pub fn f<T>(value: T) -> T { value }", /generic/i],
     ["pub fn f(n: Vec<Vec<u8>>) {}", /numeric element/],
-    ["pub fn f(n: " + "Vec<".repeat(33) + "str" + ">".repeat(33) + ") {}", /32 vector/],
+    ["pub fn f(n: " + "Vec<".repeat(32) + "str" + ">".repeat(32) + ") {}", /31 vector/],
     ["pub fn f(n: [str]) {}", /numeric element/],
     ["pub fn f(n: Option<std.json.Value>) {}", /Option/],
     ["pub fn f() -> [u8] { [] }", /\[u8\]/],
