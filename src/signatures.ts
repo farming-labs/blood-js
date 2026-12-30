@@ -217,7 +217,8 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       }
       case "(": {
         if (take(")")) {
-          if (position !== "return") fail(start, "Remove the unit () parameter.")
+          if (position !== "return" && !(position === "parameter" && peek() === "->"))
+            fail(start, "Remove the unit () parameter.")
           return "()"
         }
         const fields: Parameter[] = []
@@ -265,7 +266,22 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       if (params.some((p) => p.name === param))
         fail(paramStart, `Duplicate parameter '${param}'. Rename it.`)
       expect(":")
-      params.push({ name: param, type: type("parameter") })
+      let input = type("parameter")
+      if (take("->")) {
+        const args =
+          input === "()"
+            ? []
+            : typeof input === "object" && input.kind === "tuple"
+              ? input.fields.map((f) => f.type)
+              : [input]
+        const output = type("return")
+        if (!args.every(isScalar))
+          return fail(paramStart, "Use scalar arguments for a JavaScript callback.")
+        if (output !== "()" && !isScalar(output))
+          return fail(paramStart, "Return a scalar or () from a JavaScript callback.")
+        input = { kind: "callback", params: args, result: output }
+      }
+      params.push({ name: param, type: input })
       if (!take(",")) {
         expect(")")
         break

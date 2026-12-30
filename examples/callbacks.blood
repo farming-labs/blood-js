@@ -1,0 +1,15 @@
+namespace callbacks
+
+pub fn twice(x: i32, transform: i32 -> i32) -> i32 {
+    transform(transform(x))
+}
+
+pub fn combine(a: u64, b: u64, op: (u64, u64) -> u64) -> u64 {
+    op(a, b)
+}
+
+pub fn visit(items: [i16], notify: i16 -> ()) {
+    for item in items { notify(item) }
+}
+
+pub fn ready(check: () -> bool) -> bool { check() }

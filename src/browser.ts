@@ -127,7 +127,12 @@ export async function instantiateModule(
   let runtime: Runtime | undefined
   let outputs: unknown[] = []
   let failure: string | undefined
+  let callbacks: Function[] | undefined
+  let thrown: { cause: unknown } | undefined
   const env: WebAssembly.ModuleImports = {
+    bj_callback_ok() {
+      return Number(!thrown)
+    },
     bj_none(ctx: bigint) {
       outputs[Number(ctx)] = null
     },
@@ -146,6 +151,28 @@ export async function instantiateModule(
       outputs[Number(ctx)] = new ctor(runtime!.memory.buffer, ptr >>> 0, len >>> 0).slice()
     }
   }
+  for (const fn of functions)
+    for (const p of fn.params) {
+      const cb = p.value.kind === "leaf" ? p.value.callback : undefined
+      if (!cb) continue
+      env["bj_" + cb.symbol] = (ctx: bigint, ...args: Scalar[]) => {
+        try {
+          const values = args.map((n, i) =>
+            result(n, { kind: "leaf", type: cb.params[i]!, optional: false }),
+          )
+          const value = callbacks![Number(ctx)]!(...values)
+          if (cb.result === "()") return
+          return scalar(
+            value,
+            { kind: "leaf", type: cb.result, optional: false },
+            "callback result",
+          )
+        } catch (cause) {
+          thrown = { cause }
+          return cb.result === "i64" || cb.result === "u64" ? 0n : 0
+        }
+      }
+    }
   const { instance } = await WebAssembly.instantiate(bytes, { env })
   runtime = instance.exports as unknown as Runtime
   runtime.__wasm_call_ctors?.()
@@ -178,7 +205,17 @@ export async function instantiateModule(
           { code: "ERR_INVALID_ARG_COUNT" },
         )
       const checked: Input[] = []
-      params.forEach((p, i) => input(values[i], p.value, p.name, checked))
+      if (callbacks) throw new Error("Call a separate WebAssembly instance from a Blood callback.")
+      const borrowed: Function[] = []
+      params.forEach((p, i) => {
+        const value = values[i]
+        if (p.value.kind === "leaf" && p.value.callback) {
+          if (typeof value !== "function") invalid(p.name, "a function")
+          checked.push(BigInt(borrowed.length))
+          borrowed.push(value)
+        } else input(value, p.value, p.name, checked)
+      })
+      callbacks = borrowed
       const inputs: Scalar[] = []
       const allocations: [number, number][] = []
       failure = undefined
@@ -204,7 +241,11 @@ export async function instantiateModule(
         // Even calling blood_free after a trap can re-enter a poisoned instance.
         runtime = undefined
         outputs = []
+        if (thrown) throw thrown.cause
         throw error("ERR_BLOOD_TRAP", cause)
+      } finally {
+        callbacks = undefined
+        thrown = undefined
       }
       try {
         if (failure !== undefined)

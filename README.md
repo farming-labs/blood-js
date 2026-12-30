@@ -135,6 +135,18 @@ console.log(divide(84, 2)) // 42
 
 Both `Result<T, str>` and a single `fails { Fault }` declaration propagate a JavaScript error. Declare `Fault` as a public struct or enum implementing `Show`. A declared error leaves a WebAssembly instance usable. A trap closes that instance.
 
+### Call JavaScript from Blood
+
+[callbacks.blood](examples/callbacks.blood) takes a borrowed function such as `transform: i32 -> i32`.
+
+```js
+import { twice } from "./examples/callbacks.blood"
+
+console.log(twice(40, (n) => n + 1)) // 42
+```
+
+Callback arguments are scalars. Return a scalar or `()`. The addon validates the return value and propagates the original JavaScript exception if the callback throws. The native module stays usable. A thrown callback closes its WebAssembly instance. Use a separate instance for nested WebAssembly calls. A borrowed callback must finish on the calling thread, so the builder rejects `--async` on that export.
+
 ## Vite server imports
 
 Install Vite 8.4.6 or a compatible 8.x release. Use the plugin in a Node SSR project.

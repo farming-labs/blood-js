@@ -4,6 +4,7 @@ import {
   numeric,
   scalarCType,
   type Shape,
+  type Leaf,
   type Binding,
   type BloodModule,
 } from "./types.js"
@@ -12,7 +13,34 @@ function strings(values: string[]) {
   return `(const char*[]){${values.map((x) => JSON.stringify(x)).join(", ")}}`
 }
 
-function renderFunction(fn: Binding, index: number, async: boolean): string {
+function callbackBridge({ symbol, params, result }: NonNullable<Leaf["callback"]>) {
+  const args = params.map((t, i) => `${scalarCType(t)} a${i}`)
+  const ret = result === "()" ? "void" : scalarCType(result)
+  const values = params.map((t, i) => `bj_make_${t}(env, a${i})`)
+  const invoke = `bj_invoke(cb, ${params.length}, ${params.length ? "argv" : "NULL"}, &out)`
+  return `${ret} bj_${symbol}(${["uint64_t ctx", ...args].join(", ")}) {
+    bj_callback *cb = (bj_callback *)(uintptr_t)ctx;
+    napi_env env = cb->env;
+    napi_handle_scope scope;
+    ${result === "()" ? "" : ret + " value = 0;"}
+    cb->failed = true;
+    if (bj_ok(env, napi_open_handle_scope(env, &scope))) {
+        napi_value out;
+        ${values.length ? `napi_value argv[] = { ${values.join(", ")} };` : ""}
+        bool ok = ${invoke}${result === "()" ? "" : ` && bj_read_${result}(env, out, "callback result", &value)`};
+        cb->failed = !bj_ok(env, napi_close_handle_scope(env, scope)) || !ok;
+    }
+    ${result === "()" ? "" : "return value;"}
+}`
+}
+
+function renderFunction(
+  fn: Binding,
+  index: number,
+  async: boolean,
+  bridges: Map<string, string>,
+): string {
+  const borrowed: string[] = []
   const prefix = async ? "call->" : ""
   const fields: string[] = []
   const handles: string[] = []
@@ -39,6 +67,14 @@ function renderFunction(fn: Binding, index: number, async: boolean): string {
       return
     }
     const { type, element, enumeration } = value
+    if (value.callback) {
+      const ref = field("bj_callback")
+      borrowed.push(ref + ".failed")
+      bridges.set(value.callback.symbol, callbackBridge(value.callback))
+      checks.push(`bj_read_callback(env, ${source}, "${path}", &${ref})`)
+      args.push(`(uint64_t)(uintptr_t)&${ref}`)
+      return
+    }
     if (type === "()") throw new TypeError("A unit parameter has no runtime value.")
     const bytes = type === "str" || type === "array"
     const ref = field(bytes ? "bj_bytes" : scalarCType(type))
@@ -110,7 +146,14 @@ function renderFunction(fn: Binding, index: number, async: boolean): string {
     napi_value value = NULL;
     if (${read}) {
         ${invoke}
-        if (blood_last_trap_code() != 0) {
+        ${
+          borrowed.length
+            ? `if (${borrowed.join(" || ")}) {
+            // The callback's exception already belongs to this environment.
+            value = NULL;
+        } else `
+            : ""
+        }if (blood_last_trap_code() != 0) {
             napi_throw_error(env, "ERR_BLOOD_TRAP", blood_last_trap_msg());
         } else {
             value = ${convert};
@@ -159,8 +202,9 @@ ${callback} {
 }
 
 export function renderAddon(mod: BloodModule, asyncNames: ReadonlySet<string>): string {
+  const bridges = new Map<string, string>()
   const callbacks = mod.functions.map((fn, i) =>
-    renderFunction(binding(fn), i, asyncNames.has(fn.name)),
+    renderFunction(binding(fn), i, asyncNames.has(fn.name), bridges),
   )
   const descriptors = mod.functions.map(
     ({ name }, i) =>
@@ -170,6 +214,8 @@ export function renderAddon(mod: BloodModule, asyncNames: ReadonlySet<string>): 
 #include "runtime.h"
 ${asyncNames.size ? '#include "async.h"' : ""}
 
+${bridges.size ? '#include "callback.h"' : ""}
+${[...bridges.values()].join("\n\n")}
 ${callbacks.join("\n\n")}
 
 NAPI_MODULE_INIT() {

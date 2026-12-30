@@ -13,7 +13,13 @@ function zero(type: ScalarType) {
   return type === "bool" ? "false" : "0" + type
 }
 
-function wrapper(fn: Binding, index: number, namespace: string, imports: Imports): string {
+function wrapper(
+  fn: Binding,
+  index: number,
+  namespace: string,
+  imports: Imports,
+  callbacks: Imports,
+): string {
   // Blood resolves locals before namespace-qualified names.
   const prefix = namespace.startsWith("bj_") ? "js_" : "bj_"
   const params: string[] = []
@@ -31,6 +37,19 @@ function wrapper(fn: Binding, index: number, namespace: string, imports: Imports
       return value.kind === "tuple"
         ? `(${fields.join(", ")})`
         : `${namespace}.${value.name} { ${fields.join(", ")} }`
+    }
+    if (value.callback) {
+      const { symbol, params: domain, result } = value.callback
+      const ctx = context()
+      const vars = domain.map(() => local("param"))
+      const args = ["context: u64", ...domain.map((t, i) => "arg" + i + ": " + t)]
+      callbacks.set(symbol, `(${args.join(", ")})${result === "()" ? "" : " -> " + result}`)
+      const block = vars.join(", ")
+      const invoke = `BloodJsInput.${symbol}(${[ctx, ...vars].join(", ")})`
+      const verify = `assert BloodJsInput.ok(${ctx})`
+      return result === "()"
+        ? `{ ${block} => ${invoke}; ${verify} }`
+        : `{ ${block} => let v = ${invoke}; ${verify}; v }`
     }
     const present = local("present")
     if (value.optional) params.push(present + ": bool")
@@ -123,6 +142,8 @@ ${emit(fn.result, result)}
   } else {
     body = `let ${result} = ${call}\n${success}`
   }
+  if (fn.params.some((p) => p.value.kind === "leaf" && p.value.callback))
+    body = `provide { BloodJsInput } {\n${body}\n}`
   return [
     `@export("bj_fn_${index}")`,
     `pub fn blood_js_call_${index}(${params.join(", ")})${scalar ? " -> " + scalar : ""} {`,
@@ -136,7 +157,10 @@ ${emit(fn.result, result)}
 
 export function renderBridge(mod: BloodModule, wasm = false): { manifest: string; bridge: string } {
   const imports: Imports = new Map()
-  const wrappers = mod.functions.map((fn, i) => wrapper(binding(fn), i, mod.namespace, imports))
+  const callbacks: Imports = new Map()
+  const wrappers = mod.functions.map((fn, i) =>
+    wrapper(binding(fn), i, mod.namespace, imports, callbacks),
+  )
   const symbols = mod.functions.map((_, i) => `bj_fn_${i}`)
   const sections = [`namespace ${mod.namespace}.blood_js_bridge`]
   if (imports.size) {
@@ -146,7 +170,19 @@ export function renderBridge(mod: BloodModule, wasm = false): { manifest: string
     })
     sections.push(`priv extern service BloodJsOutput {\n${methods.join("\n")}\n}`)
   }
-  const link = wasm && imports.size ? 'common: Link { ld_flags: ["--allow-undefined"] }, ' : ""
+  if (callbacks.size) {
+    callbacks.set("ok", "(context: u64) -> bool")
+    const methods = Array.from(callbacks, ([name, sig]) => {
+      const symbol = name === "ok" ? "bj_callback_ok" : "bj_" + name
+      symbols.push(symbol)
+      return `    fn ${name}${sig} = "${symbol}"`
+    })
+    sections.push(`priv extern service BloodJsInput {\n${methods.join("\n")}\n}`)
+  }
+  const link =
+    wasm && (imports.size || callbacks.size)
+      ? 'common: Link { ld_flags: ["--allow-undefined"] }, '
+      : ""
   return {
     manifest: `Package {
     name: "${mod.namespace}"

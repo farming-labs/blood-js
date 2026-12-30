@@ -17,7 +17,13 @@ export type Vector = `Vec<${Numeric}>`
 export type PlainType = ScalarType | "str" | Slice | Vector | "()"
 type OptionType = `Option<${Exclude<PlainType, "()">}>`
 export type AtomicType = PlainType | OptionType
-export type BloodType = AtomicType | RecordType | EnumType | TupleType
+export type BloodType = AtomicType | RecordType | EnumType | TupleType | CallbackType
+
+export interface CallbackType {
+  kind: "callback"
+  params: ScalarType[]
+  result: ScalarType | "()"
+}
 
 export interface RecordType {
   kind: "record"
@@ -66,6 +72,7 @@ export type Leaf = {
   owned?: boolean
   optional: boolean
   enumeration?: EnumType
+  callback?: CallbackType & { symbol: string }
 }
 export type Shape =
   | Leaf
@@ -79,6 +86,21 @@ export interface Binding {
 
 export function shape(type: BloodType): Shape {
   if (typeof type === "object") {
+    if (type.kind === "callback")
+      return {
+        kind: "leaf",
+        type: "u64",
+        optional: false,
+        callback: {
+          ...type,
+          symbol: [
+            "invoke",
+            ...type.params,
+            "to",
+            type.result === "()" ? "void" : type.result,
+          ].join("_"),
+        },
+      }
     if (type.kind === "enum")
       return { kind: "leaf", type: "u32", optional: false, enumeration: type }
     return {

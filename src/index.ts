@@ -86,6 +86,15 @@ function readEntry(options: TypeOptions) {
   const names = mod.functions.map((fn) => fn.name)
   const asyncNames = new Set(options.async)
   for (const name of asyncNames) {
+    if (
+      mod.functions
+        .find((fn) => fn.name === name)
+        ?.params.some((p) => typeof p.type === "object" && p.type.kind === "callback")
+    )
+      throw new BuildError(
+        "ERR_BLOOD_ASYNC",
+        `Remove \`--async ${name}\`. JavaScript callbacks run on the calling thread.`,
+      )
     if (!names.includes(name))
       throw new BuildError(
         "ERR_BLOOD_ASYNC",

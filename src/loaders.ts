@@ -70,6 +70,8 @@ try {
 
 function declaration(type: BloodType): string {
   if (typeof type === "object") {
+    if (type.kind === "callback")
+      return `(${type.params.map((t, i) => `arg${i}: ${declaration(t)}`).join(", ")}) => ${declaration(type.result)}`
     if (type.kind === "tuple")
       return "[" + type.fields.map((f) => declaration(f.type)).join(", ") + "]"
     return type.name
@@ -95,7 +97,7 @@ function declaration(type: BloodType): string {
 function declarations(mod: BloodModule) {
   const types = new Map<string, string>()
   function collect(type: BloodType) {
-    if (typeof type === "string") return
+    if (typeof type === "string" || type.kind === "callback") return
     if (type.kind === "enum") {
       types.set(
         type.name,
