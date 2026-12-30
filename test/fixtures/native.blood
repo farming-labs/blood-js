@@ -1,0 +1,20 @@
+namespace tests.native
+
+pub fn add(a: i32, b: i32) -> i32 { a + b }
+pub fn unsigned(x: u32) -> u32 { x }
+pub fn signed64(x: i64) -> i64 { x }
+pub fn unsigned64(x: u64) -> u64 { x }
+pub fn single(x: f32) -> f32 { x }
+pub fn double(x: f64) -> f64 { x }
+pub fn invert(x: bool) -> bool { !x }
+pub fn check(ok: bool) { assert ok }
+pub fn echo(text: str) -> str { text.clone() }
+pub fn copy(data: [u8]) -> Vec<u8> { data.to_vec() }
+
+pub fn queued_copy(data: [u8], ok: bool) -> Vec<u8> {
+    assert ok
+    data.to_vec()
+}
+
+pub fn queued_text(text: str, id: u64) -> str { "${id} ${text}" }
+pub fn queued_unit() {}

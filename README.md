@@ -1,0 +1,135 @@
+# blood-js
+
+**Call Blood functions from JavaScript through a native Node.js addon.**
+
+Write a standalone [Blood](https://github.com/anomalyco/blood) file. The compiler builds the function bodies into a `.node` binary. The generated JavaScript and TypeScript files expose those functions to your app. A deployed Node app needs only the generated package for its host.
+
+```blood
+namespace math
+
+pub fn add(a: i32, b: i32) -> i32 { a + b }
+```
+
+```js
+import { add } from "./math.blood"
+
+console.log(add(20, 22)) // 42
+```
+
+Use the import hook in development. For production, build once and import the generated package. There is no JavaScript fallback, implicit compiler download, or automatic offloading of slow calls.
+
+## Try it from source
+
+Use Node 22.15+ on the 22.x line or 23.5+, pnpm, Blood 0.0.27, a C compiler, and Node headers. Start on macOS arm64 or a glibc Linux host on x64 or arm64. The [CI runs](https://github.com/farming-labs/blood-js/actions/workflows/ci.yml) show the exact host checks. No npm release is required.
+
+```sh
+git clone https://github.com/farming-labs/blood-js.git
+cd blood-js
+pnpm install --frozen-lockfile
+pnpm build
+node --import blood-js/register examples/direct.mjs
+```
+
+The first import compiles [math.blood](examples/math.blood) locally. The [example](examples/direct.mjs) prints `42`, `Hello, JS!` and `6n`. Restart Node after editing the source. Only compile files you trust. A native addon runs with your process's privileges.
+
+### Build a native package
+
+```sh
+node dist/cli.js build examples/math.blood --release --async sum -o .blood-js/math
+node examples/release.mjs
+```
+
+The output includes one platform-specific `.node` binary, ESM and CommonJS loaders, declarations for both module systems, and a package manifest. You can use any of the three entry points.
+
+```js
+import { add, sum } from "./.blood-js/math/index.js"
+
+console.log(add(20, 22))
+console.log(await sum(Uint8Array.of(1, 2, 3)))
+```
+
+```js
+const math = require("./.blood-js/math")
+const { binary } = require("./.blood-js/math/package.json").bloodJs
+const raw = require("./.blood-js/math/" + binary)
+
+console.log(raw.add === math.add) // true
+```
+
+To use the CLI in another project, [install the local tarball](docs/deployment.md). Run `blood-js new math` to create a source file and a test. Inside that directory run `blood-js build --release`, then `node --test test.mjs`. The default entry is `src/lib.blood` and output is `dist`. Use a dedicated output directory. `--watch` rebuilds after saves and preserves the last successful build if compilation fails. Restart a running process to load new code.
+
+### Use the build API
+
+```js
+import { build } from "blood-js"
+
+const result = build({
+  entry: "examples/math.blood",
+  outDir: ".blood-js/math",
+  release: true,
+  async: ["sum"],
+})
+console.log(result.binary, result.exports)
+```
+
+`build` is synchronous. It returns absolute paths for `outDir`, `binary`, `esm`, `cjs`, and `types`, plus the exported names. Compile before serving requests. Build failures include a code and compiler diagnostics. Invalid declarations report a file, line and column.
+
+## Which calls run asynchronously?
+
+By default the caller waits for Blood to finish. Select CPU-intensive exports with `--async name` once per function. These functions return Promises. The addon validates arguments and copies input buffers before queueing work on [Node's worker pool](https://nodejs.org/api/n-api.html#simple-asynchronous-operations). The worker calls Blood and records the result or trap. Node resolves or rejects the Promise on the JavaScript thread.
+
+This uses Node's existing pool. It does not depend on a second event loop or translate Blood tasks into JavaScript Promises. Pool capacity is shared with other Node work. Keep I/O in JavaScript and measure the cost of copying large buffers.
+
+## Functions and values
+
+Use one namespace per standalone file. The binding generator exposes explicit top-level `pub fn` declarations. Keep helpers private. Wrap generic functions, methods and functions with `needs` or `fails` in concrete free functions before exporting them. The build runs offline and does not load your project's dependencies or package manifest.
+
+| Blood        | JavaScript                    | Boundary                                                    |
+| ------------ | ----------------------------- | ----------------------------------------------------------- |
+| `i32`, `u32` | `number`                      | Whole numbers in range                                      |
+| `f32`, `f64` | `number`                      | Finite inputs, rounded to the selected precision            |
+| `i64`, `u64` | `bigint`                      | Exact 64-bit range                                          |
+| `bool`       | `boolean`                     | No coercion                                                 |
+| `Option<T>`  | `T \| null`                   | Any numeric or boolean scalar above. Pass `null` explicitly |
+| `str`        | `string`                      | UTF-8, including embedded NULs                              |
+| `[u8]`       | `Uint8Array` or Node `Buffer` | Copied input. Shared or detached views are rejected         |
+| `Vec<u8>`    | `Uint8Array`                  | Owned result. Node returns a `Buffer`                       |
+| `()`         | `undefined`                   | Return only                                                 |
+
+Wrong arity or type throws a `TypeError`. Out-of-range values throw a `RangeError`. Native traps surface as `ERR_BLOOD_TRAP`. Async functions reject the Promise for these failures. The next call can still succeed.
+
+## Vite server imports
+
+Install Vite 8.4.6 or a compatible 8.x release. Use the plugin in a Node SSR project.
+
+```js
+import { defineConfig } from "vite"
+import { blood } from "blood-js/vite"
+
+export default defineConfig({ plugins: [blood()] })
+```
+
+Server modules can import `./math.blood`. Production builds optimize by default. The optional `blood({ async: ["sum"] })` requires each imported module to export `sum`. Keep the full server output tree when deploying, including files beside dynamic chunks. Client and web worker builds reject native imports.
+
+## Browser WebAssembly
+
+Use a Clang build with the WebAssembly backend and `wasm-ld`. See [toolchain setup](docs/deployment.md). Build this target explicitly.
+
+```sh
+node dist/cli.js build examples/math.blood --wasm --release -o .blood-js/web
+```
+
+Serve the complete generated directory and import its ES module from a browser.
+
+```js
+import { instantiate, url } from "./web/index.js"
+
+const response = await fetch(url)
+if (!response.ok) throw new Error(`Cannot load ${url} (${response.status}).`)
+const math = await instantiate(await response.arrayBuffer())
+console.log(math.add(20, 22))
+```
+
+The programmatic equivalent is `buildWasm({ entry, outDir, release: true })`. Calls are synchronous after initialization. `--async` requires Node. A WebAssembly trap closes that instance. Call `instantiate` again with the original bytes to recover.
+
+See the [roadmap](ROADMAP.md), [design decisions](docs/decisions.md) and [deployment guide](docs/deployment.md). Licensed under [MIT](LICENSE).

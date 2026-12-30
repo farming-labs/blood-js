@@ -1,0 +1,116 @@
+import assert from "node:assert/strict"
+import test from "node:test"
+
+import { parseModule } from "../dist/signatures.js"
+
+test("reads only explicit public functions and preserves argument order", () => {
+  const module = parseModule(`
+    /// Example.
+    namespace data.codecs;
+    priv fn helper<T>(x: T) -> T { x }
+    fn internal() {}
+    pub struct Item { pub i: u64 }
+    pub service Math { pub fn hidden() -> i32 }
+    @inline(always)
+    pub fn
+      encode(
+        input: [ u8 ], // bytes to encode
+        prefix: str,
+      ) -> Vec < u8 > {
+        if prefix.len() > 0 { return [] }
+        []
+      }
+    pub fn flush() {}
+    pub fn done() -> () { () }
+  `)
+  assert.deepEqual(module, {
+    namespace: "data.codecs",
+    functions: [
+      {
+        name: "encode",
+        params: [
+          { name: "input", type: "[u8]" },
+          { name: "prefix", type: "str" },
+        ],
+        result: "Vec<u8>",
+      },
+      { name: "flush", params: [], result: "()" },
+      { name: "done", params: [], result: "()" },
+    ],
+  })
+})
+
+test("ignores fake declarations in comments and Blood literals", () => {
+  const mod = parseModule(`
+    // pub fn fake() { }
+    namespace fixture
+    test "pub fn fake() { }" {
+      let ch = '}'
+      let bytes = b"\${ }"
+      let raw = r#" } " pub fn fake() { } "#
+      let block = """
+        } pub fn fake() {
+        """
+      let nested = "\${if true { "}" } else { "{" }}"
+      let escaped = "\\" } pub fn fake() {"
+      // }
+    }
+    pub fn answer() -> i32 { 42 }
+  `)
+  assert.deepEqual(mod.functions, [{ name: "answer", params: [], result: "i32" }])
+})
+
+test("reads each supported scalar input and output", () => {
+  for (const type of ["i32", "i64", "u32", "u64", "f32", "f64", "str", "bool"]) {
+    const { functions } = parseModule(`namespace testmod
+      pub fn echo(value: ${type}) -> ${type} { value }
+    `)
+    assert.deepEqual(functions, [{ name: "echo", params: [{ name: "value", type }], result: type }])
+  }
+})
+
+test("normalizes scalar options in parameters and results", () => {
+  const mod = parseModule(
+    "namespace demo\npub fn find(x: Option < u64 >) -> Option < i32 > { .None }",
+  )
+  assert.deepEqual(mod.functions, [
+    { name: "find", params: [{ name: "x", type: "Option<u64>" }], result: "Option<i32>" },
+  ])
+})
+
+test("reports the location of a bad export after a valid signature", () => {
+  const source = "namespace demo\npub fn good() {}\npub fn bad(n: Option<str>) {}"
+  assert.throws(() => parseModule(source, "math.blood"), /math\.blood:3:15:.*Option/)
+})
+
+test("rejects unsupported or ambiguous entry points", () => {
+  for (const [source, reason] of [
+    ["namespace other", /namespace/],
+    ["priv fn hidden() {}", /pub fn/],
+    ["pub fn broken() {", /unclosed/i],
+    ['pub fn broken() { "unclosed }', /unterminated/i],
+    ["pub fn ok() {}\npub fn ok() {}", /duplicate.*ok/i],
+    ["pub fn dup(a: str, a: i32) {}", /duplicate.*a/i],
+    ["pub fn Type.method() {}", /method/i],
+    ["pub fn f<T>(value: T) -> T { value }", /generic/i],
+    ["pub fn f(n: Vec<u8>) {}", /Vec/],
+    ["pub fn f() -> [u8] { [] }", /\[u8\]/],
+    ["pub fn f(n: ()) {}", /\(\)/],
+    ["pub fn f(n: Option<Option<i32>>) {}", /Option/],
+    ["pub fn f() -> Option<Vec<u8>> {}", /Option/],
+    ["pub fn f() -> Option<[u8]> {}", /Option/],
+    ["pub fn f(mut x: i32) {}", /mut/],
+    ["pub fn f(move x: str) {}", /move/],
+    ["pub fn f(x: i32 = 0) {}", /=/],
+    ["pub fn f() needs { std.sys.Clock } {}", /needs/],
+    ["pub fn f() fails { Error } {}", /fails/],
+    ["pub fn then() {}", /then/],
+    ["pub fn default() {}", /default/],
+    ["pub fn ok(class: str) {}", /class/],
+    ["pub fn 42(x: i32) {}", /name/],
+  ]) {
+    assert.throws(() => parseModule(`namespace demo\n${source}`), reason, source)
+  }
+  assert.throws(() => parseModule("pub fn f() {}"), /namespace/)
+  assert.throws(() => parseModule("\n// empty"), /entry\.blood:1:1:/)
+})

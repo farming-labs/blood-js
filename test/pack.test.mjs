@@ -1,0 +1,121 @@
+import assert from "node:assert/strict"
+import { execFileSync } from "node:child_process"
+import { accessSync, constants, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { createRequire } from "node:module"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import test from "node:test"
+
+test("the packed CLI builds an addon that installs and runs with Node alone", (t) => {
+  const tmp = mkdtempSync(join(tmpdir(), "blood-js-pack-"))
+  t.after(() => rmSync(tmp, { recursive: true, force: true }))
+
+  function npm(cwd, ...args) {
+    return execFileSync(
+      "npm",
+      [
+        ...args,
+        "--offline",
+        "--ignore-scripts",
+        "--no-audit",
+        "--no-fund",
+        "--no-update-notifier",
+        "--cache",
+        join(tmp, "cache"),
+      ],
+      { cwd, encoding: "utf8" },
+    )
+  }
+
+  function install(source, name) {
+    const [packed] = JSON.parse(npm(source, "pack", "--json", "--pack-destination", tmp))
+    const project = join(tmp, name)
+    mkdirSync(project)
+    writeFileSync(join(project, "package.json"), '{"private":true}')
+    npm(project, "install", join(tmp, packed.filename))
+    return project
+  }
+
+  const builder = install(new URL("../", import.meta.url), "builder")
+  writeFileSync(
+    join(builder, "app.mts"),
+    `
+import { build, buildWasm } from "blood-js"
+const native: string = build({ entry: "math.blood", async: ["add"] }).cjs
+const browser: string = buildWasm({ entry: "math.blood" }).binary
+`,
+  )
+  writeFileSync(
+    join(builder, "tsconfig.json"),
+    JSON.stringify({
+      compilerOptions: {
+        types: [],
+        strict: true,
+        module: "nodenext",
+        target: "es2022",
+        noEmit: true,
+      },
+      files: ["app.mts"],
+    }),
+  )
+  const tsc = createRequire(import.meta.url).resolve("typescript/bin/tsc")
+  execFileSync(process.execPath, [tsc], { cwd: builder })
+  const cli = join(builder, "node_modules/.bin/blood-js")
+  accessSync(cli, constants.X_OK)
+  execFileSync(cli, ["new", "math"], { cwd: builder })
+  const cwd = join(builder, "math")
+  execFileSync(cli, ["build", "--release"], { cwd })
+  const env = { ...process.env }
+  delete env.NODE_TEST_CONTEXT
+  const result = execFileSync(process.execPath, ["--test", "test.mjs"], {
+    cwd,
+    env,
+    encoding: "utf8",
+  })
+  assert.match(result, /add runs in Blood/)
+
+  execFileSync(
+    process.execPath,
+    [
+      "--import",
+      "blood-js/register",
+      "--input-type=module",
+      "-e",
+      `
+        import assert from "node:assert/strict"
+        import { build } from "blood-js"
+        import { add } from "./src/lib.blood"
+        assert.equal(add(20, 22), 42)
+        build({ entry: "src/lib.blood", outDir: "async", async: ["add"], release: true })
+      `,
+    ],
+    { cwd },
+  )
+
+  const consumer = install(join(cwd, "async"), "consumer")
+  for (const file of ["index.d.ts", "index.d.cts"]) {
+    accessSync(join(consumer, "node_modules/math", file))
+  }
+  execFileSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `
+        import assert from "node:assert/strict"
+        import { createRequire } from "node:module"
+        import { add } from "math"
+        const require = createRequire(import.meta.url)
+        const { binary } = require("./node_modules/math/package.json").bloodJs
+        assert.match(binary, /[.]node$/)
+        assert.equal(add, require("math").add)
+        assert.equal(add, require("./node_modules/math/" + binary).add)
+        const result = add(20, 22)
+        assert.ok(result instanceof Promise)
+        assert.equal(await result, 42)
+        assert.throws(() => import.meta.resolve("blood-js"), { code: "ERR_MODULE_NOT_FOUND" })
+      `,
+    ],
+    { cwd: consumer, env: { HOME: consumer, PATH: "" } },
+  )
+})

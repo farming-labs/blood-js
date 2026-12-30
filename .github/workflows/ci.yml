@@ -1,0 +1,98 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.runner }} / Node ${{ matrix.node }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, node: 22.15.0 }
+          - { runner: ubuntu-24.04, node: 24 }
+          - { runner: ubuntu-24.04, node: 26 }
+          - { runner: ubuntu-24.04-arm, node: 24 }
+          - { runner: macos-15, node: 24 }
+    env:
+      CC: clang
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - run: pnpm install --frozen-lockfile
+      - name: Check types, lint and formatting
+        if: matrix.runner == 'ubuntu-24.04' && matrix.node == 24
+        run: |
+          pnpm typecheck
+          pnpm lint
+          pnpm format:check
+      - name: Install Blood and select the WebAssembly toolchain
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        run: |
+          case "$RUNNER_OS-$RUNNER_ARCH" in
+            Linux-X64)
+              target=linux-x86_64
+              digest=cf8ed8424b7a6bf28425c3464ba9f4d4c005bd0a3c424a14df612ece0e28878a
+              ;;
+            Linux-ARM64)
+              target=linux-arm64
+              digest=ad4bcbe4fe12e65ca046b0d20f3ee0da6071c7149c9a466cf1626da9133971a8
+              ;;
+            macOS-ARM64)
+              target=macos-arm64
+              digest=cc95dee3f8a31e936fe7514a99278d6b0498cbb72079a117b37cb08515e1ce2a
+              ;;
+            *) echo "No pinned Blood archive for $RUNNER_OS-$RUNNER_ARCH." >&2; exit 1 ;;
+          esac
+          version=0.0.27
+          archive="blood-$version-$target.tar.gz"
+          curl --fail --location --retry 3 --output "$archive" \
+            "https://github.com/anomalyco/blood/releases/download/v$version/$archive"
+          echo "$digest  $archive" | shasum -a 256 --check
+          mkdir blood
+          tar -xzf "$archive" -C blood
+          ./blood/blood --version
+          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+
+          compiler="$(command -v clang)"
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            # Apple's Clang lacks the WebAssembly backend.
+            compiler="$(brew --prefix llvm@18)/bin/clang"
+            if [[ ! -x "$compiler" ]]; then
+              brew install llvm
+              compiler="$(brew --prefix llvm)/bin/clang"
+            fi
+          fi
+          linker="$(rustc --print target-libdir)/../bin/gcc-ld/wasm-ld"
+          "$compiler" --version
+          "$linker" --version
+          echo "BLOOD_WASM_CC=$compiler" >> "$GITHUB_ENV"
+          echo "BLOOD_WASM_LD=$linker" >> "$GITHUB_ENV"
+      - run: pnpm test
+      - name: Run the browser module in Chrome
+        if: matrix.runner == 'ubuntu-24.04' && matrix.node == 24
+        run: pnpm test:browser
+      - name: Compile and load the release example
+        run: |
+          node dist/cli.js build examples/math.blood --release --async sum -o .blood-js/math
+          node --input-type=module <<'JS'
+          import assert from "node:assert/strict"
+          import { add, greet, sum } from "./.blood-js/math/index.js"
+          assert.equal(add(20, 22), 42)
+          assert.equal(greet("JS"), "Hello, JS!")
+          assert.equal(await sum(Uint8Array.of(1, 2, 3)), 6n)
+          JS

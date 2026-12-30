@@ -1,0 +1,65 @@
+{
+  "name": "blood-js",
+  "version": "0.1.0",
+  "description": "Compile Blood functions into native Node.js addons with TypeScript declarations.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/farming-labs/blood-js.git"
+  },
+  "bin": {
+    "blood-js": "./dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "native"
+  ],
+  "type": "module",
+  "sideEffects": [
+    "./dist/register.js"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./register": {
+      "types": "./dist/register.d.ts",
+      "import": "./dist/register.js"
+    },
+    "./package.json": "./package.json",
+    "./vite": {
+      "types": "./dist/vite.d.ts",
+      "import": "./dist/vite.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "pnpm build && node --test --test-concurrency=1 test/*.test.mjs",
+    "lint": "oxlint src test",
+    "format:check": "oxfmt --check .",
+    "prepack": "pnpm build",
+    "test:browser": "pnpm build && node --test test/browser.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "oxfmt": "0.85.0",
+    "oxlint": "1.100.0",
+    "playwright-core": "1.66.1",
+    "typescript": "6.0.3",
+    "vite": "8.4.6"
+  },
+  "peerDependencies": {
+    "vite": "^8.4.6"
+  },
+  "peerDependenciesMeta": {
+    "vite": {
+      "optional": true
+    }
+  },
+  "engines": {
+    "node": "^22.15.0 || >=23.5.0"
+  },
+  "packageManager": "pnpm@10.9.0"
+}

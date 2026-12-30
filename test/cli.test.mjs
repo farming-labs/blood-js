@@ -1,0 +1,145 @@
+import assert from "node:assert/strict"
+import { execFileSync, spawn, spawnSync } from "node:child_process"
+import { once } from "node:events"
+import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { createInterface } from "node:readline"
+import test from "node:test"
+import { fileURLToPath } from "node:url"
+
+const cli = fileURLToPath(new URL("../dist/cli.js", import.meta.url))
+
+function fixture(t) {
+  const dir = mkdtempSync(join(tmpdir(), "blood-js-cli-"))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  return dir
+}
+
+function run(cwd, ...args) {
+  return spawnSync(process.execPath, [cli, ...args], { cwd, encoding: "utf8" })
+}
+
+test("help and version run without a project and invalid usage exits 2", (t) => {
+  const cwd = fixture(t)
+  const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"))
+  assert.equal(run(cwd, "--version").stdout.trim(), version)
+  for (const command of [[], ["new"], ["build"]]) {
+    const result = run(cwd, ...command, "--help")
+    assert.equal(result.status, 0)
+    assert.match(result.stdout, /blood-js/)
+  }
+  for (const args of [
+    ["new"],
+    ["new", "a", "b"],
+    ["new", "app", "--release"],
+    ["build", "--unknown"],
+    ["build", "--async"],
+    ["build", "a", "b"],
+    ["compile"],
+  ]) {
+    const result = run(cwd, ...args)
+    assert.equal(result.status, 2, args.join(" "))
+    assert.match(result.stderr, /blood-js/)
+  }
+  assert.equal(run(cwd, "build", "missing.blood").status, 1)
+})
+
+test("new creates a runnable addon and leaves an existing directory untouched", (t) => {
+  const cwd = fixture(t)
+  const name = "demo app"
+  const created = run(cwd, "new", name)
+  assert.equal(created.status, 0, created.stderr)
+  const dir = join(cwd, name)
+  const build = run(dir, "build", "--release")
+  assert.equal(build.status, 0, build.stderr)
+  assert.match(build.stdout, /\.node/)
+  const env = { ...process.env }
+  // Node skips nested test runners when it inherits the parent runner's marker.
+  delete env.NODE_TEST_CONTEXT
+  const results = execFileSync(process.execPath, ["--test", "test.mjs"], {
+    cwd: dir,
+    env,
+    encoding: "utf8",
+  })
+  assert.match(results, /add runs in Blood/)
+  const path = join(dir, "src/lib.blood")
+  writeFileSync(path, "keep me")
+  const conflict = run(cwd, "new", name)
+  assert.equal(conflict.status, 1)
+  assert.match(conflict.stderr, /already exists/)
+  assert.equal(readFileSync(path, "utf8"), "keep me")
+})
+
+test("build accepts an alternate output directory and repeatable async exports", (t) => {
+  const cwd = fixture(t)
+  writeFileSync(
+    join(cwd, "custom.blood"),
+    "namespace custom\npub fn one() -> i32 { 1 }\npub fn two() -> i32 { 2 }",
+  )
+  const result = run(
+    cwd,
+    "build",
+    "custom.blood",
+    "-o",
+    "build output",
+    "--async",
+    "one",
+    "--async",
+    "two",
+  )
+  assert.equal(result.status, 0, result.stderr)
+  execFileSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `
+    import assert from "node:assert/strict"
+    import { one, two } from "./build output/index.js"
+    const a = one(), b = two()
+    assert(a instanceof Promise && b instanceof Promise)
+    assert.deepEqual(await Promise.all([a, b]), [1, 2])
+  `,
+    ],
+    { cwd },
+  )
+})
+
+test(
+  "watch recovers from a bad edit and follows atomic file replacement",
+  { timeout: 60_000 },
+  async (t) => {
+    const cwd = fixture(t)
+    const entry = join(cwd, "math.blood")
+    writeFileSync(entry, "namespace math\npub fn answer() -> i32 { 1 }")
+    const child = spawn(process.execPath, [cli, "build", "math.blood", "--watch"], { cwd })
+    t.signal.addEventListener("abort", () => child.kill(), { once: true })
+    const exit = once(child, "exit")
+    const output = createInterface({ input: child.stdout })[Symbol.asyncIterator]()
+    const errors = createInterface({ input: child.stderr })[Symbol.asyncIterator]()
+    async function expectLine(lines, pattern) {
+      for (;;) {
+        const line = await lines.next()
+        assert.equal(line.done, false, "watch exited before reporting " + pattern)
+        if (pattern.test(line.value)) return
+      }
+    }
+    try {
+      await expectLine(output, /Built .*\.node/)
+      writeFileSync(entry, "namespace math\npub fn bad<T>(x: T) -> T { x }")
+      await expectLine(errors, /generic/i)
+      writeFileSync(entry + ".tmp", "namespace math\npub fn answer() -> i32 { 42 }")
+      renameSync(entry + ".tmp", entry)
+      await expectLine(output, /Built .*\.node/)
+      execFileSync(
+        process.execPath,
+        ["-e", "require('node:assert/strict').equal(require('./dist').answer(), 42)"],
+        { cwd },
+      )
+    } finally {
+      child.kill("SIGTERM")
+      await exit
+    }
+  },
+)

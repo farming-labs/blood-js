@@ -1,0 +1,95 @@
+#ifndef BLOOD_JS_ASYNC_H
+#define BLOOD_JS_ASYNC_H
+
+#include "runtime.h"
+#include <string.h>
+
+// Each generated call stores this as its first member, followed by owned arguments and output.
+typedef struct {
+    napi_deferred deferred;
+    napi_async_work work;
+    void (*run)(void *);
+    napi_value (*value)(napi_env, void *);
+    void (*release)(void *);
+    char *trap;
+    bool trapped;
+} bj_task;
+
+static void bj_reject(napi_env env, napi_deferred deferred) {
+    napi_value error;
+    if (bj_ok(env, napi_get_and_clear_last_exception(env, &error))) {
+        bj_ok(env, napi_reject_deferred(env, deferred, error));
+    }
+}
+
+static void bj_execute(napi_env env, void *data) {
+    (void)env;
+    bj_task *task = data;
+    task->run(data);
+    // The trap record belongs to this thread and the next Blood call overwrites it.
+    task->trapped = blood_last_trap_code() != 0;
+    if (task->trapped) {
+        const char *msg = blood_last_trap_msg();
+        if (msg) {
+            size_t size = strlen(msg) + 1;
+            task->trap = malloc(size);
+            if (task->trap) memcpy(task->trap, msg, size);
+        }
+    }
+}
+
+static void bj_dispose(napi_env env, bj_task *task) {
+    if (env && task->work) bj_ok(env, napi_delete_async_work(env, task->work));
+    if (task->release) task->release(task);
+    free(task->trap);
+    free(task);
+}
+
+static void bj_complete(napi_env env, napi_status status, void *data) {
+    bj_task *task = data;
+    if (env) {
+        napi_value result = NULL;
+        if (status == napi_cancelled) {
+            napi_throw_error(env, "ERR_BLOOD_CANCELLED", "Node cancelled the Blood call.");
+        } else if (status != napi_ok) {
+            bj_ok(env, status);
+        } else if (task->trapped) {
+            napi_throw_error(env, "ERR_BLOOD_TRAP", task->trap ? task->trap : "Blood trapped.");
+        } else {
+            result = task->value(env, data);
+        }
+        if (result) bj_ok(env, napi_resolve_deferred(env, task->deferred, result));
+        else bj_reject(env, task->deferred);
+    }
+    bj_dispose(env, task);
+}
+
+static napi_value bj_schedule(napi_env env, napi_callback_info info, const char *name,
+                              size_t size, bool (*read)(napi_env, napi_callback_info, void *),
+                              void (*run)(void *), napi_value (*value)(napi_env, void *),
+                              void (*release)(void *)) {
+    napi_deferred deferred;
+    napi_value promise, label;
+    if (!bj_ok(env, napi_create_promise(env, &deferred, &promise))) return NULL;
+
+    bj_task *task = calloc(1, size);
+    if (!task) {
+        napi_throw_error(env, "ERR_BLOOD_MEMORY", "Could not allocate the Blood call.");
+        bj_reject(env, deferred);
+        return promise;
+    }
+    task->deferred = deferred;
+    task->run = run;
+    task->value = value;
+    task->release = release;
+    if (!read(env, info, task) ||
+        !bj_ok(env, napi_create_string_utf8(env, name, NAPI_AUTO_LENGTH, &label)) ||
+        !bj_ok(env, napi_create_async_work(env, NULL, label, bj_execute, bj_complete, task, &task->work)) ||
+        !bj_ok(env, napi_queue_async_work(env, task->work))) {
+        bj_reject(env, deferred);
+        bj_dispose(env, task);
+    }
+    return promise;
+}
+
+#endif

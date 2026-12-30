@@ -1,0 +1,86 @@
+# Build and deploy
+
+## Set up the builder
+
+Use a matching host for each native package. The current build accepts Apple silicon on macOS and glibc Linux on x64 or arm64. Windows, Intel Macs and musl are outside this build matrix. Check the [workflow](../.github/workflows/ci.yml) and its [results](https://github.com/farming-labs/blood-js/actions/workflows/ci.yml) before choosing an image.
+
+1. Install Node.js with its development headers. Use Node 22.15 or newer on the 22.x line, or Node 23.5 or newer. Use pnpm 10.9 to work on this repository.
+2. Install [Blood 0.0.27](https://github.com/anomalyco/blood/releases/tag/v0.0.27) with its matching standard library. Check `blood --version`. The builder checks `BLOOD_BIN`, then `PATH`, then `~/.blood/bin/blood`.
+3. Install a C toolchain. On macOS use the Command Line Tools. On Ubuntu install Clang and the build-essential packages. Set `CC` to a compiler executable if `cc` is unavailable. Set `NODE_INCLUDE_DIR` to the directory containing `node_api.h` if your headers live outside the Node installation.
+4. Run `pnpm install --frozen-lockfile` and `pnpm build` in this repository.
+
+Native builds use the Blood compiler's generic CPU selection unless you set `BLOOD_CPU`. The generated package uses Node-API 8. The operating system, architecture and system library versions still matter. Build on your deployment image or the oldest compatible target you support. Cross-compilation is outside the current CLI.
+
+### Use the CLI in another project
+
+Pack this repository after installing the development dependencies.
+
+```sh
+pnpm pack --pack-destination /tmp
+```
+
+Install the tarball path printed by that command in your app. For example, from the app root with the initial package version, run the following.
+
+```sh
+pnpm add -D /tmp/blood-js-0.1.0.tgz
+pnpm exec blood-js new math
+pnpm exec blood-js build math/src/lib.blood --release -o math/dist
+node --test math/test.mjs
+```
+
+To upgrade, rebuild the tarball and install its new path. To remove the builder, run `pnpm remove blood-js`. The generated package continues to work on its own.
+
+## Deploy just the addon
+
+Build in your deployment environment and copy the entire output directory. Keep `index.js`, `index.cjs`, the declarations, `package.json` and the matching `.node` file together. You can also pack that directory as a standalone dependency.
+
+```sh
+cd math/dist
+npm pack --pack-destination /tmp
+```
+
+In a clean Node app on the same target, install the result.
+
+```sh
+npm install /tmp/math-0.0.0.tgz
+node --input-type=module -e 'import { add } from "math"; console.log(add(20, 22))'
+```
+
+The package name comes from the namespace. Its generated `0.0.0` version is for local builds. Each tarball contains a single host binary. The deployed app needs no Blood compiler, C compiler, development headers or build scripts. Smoke-test the actual deployment image before rolling it out. If your bundler strips native files, keep the package external or use the Vite server plugin and preserve the complete server output.
+
+A rebuild replaces files after compilation succeeds. An already running process keeps the version it loaded. To roll back, restore a complete previous package and restart the process. Remove a generated directory only after you have confirmed its ownership and stopped using it.
+
+## Build for a browser
+
+The WebAssembly build needs a Clang with the `wasm32` backend and a matching `wasm-ld`. Apple's bundled compiler lacks this backend. One macOS setup uses Homebrew LLVM and LLD.
+
+```sh
+brew install llvm lld
+export BLOOD_WASM_CC="$(brew --prefix llvm)/bin/clang"
+export BLOOD_WASM_LD="$(brew --prefix lld)/bin/wasm-ld"
+```
+
+On Linux, use Clang and LLD from your distribution. Set the same variables to their executable paths if needed. These overrides let the browser and native builds use different compilers. The [WASI SDK](https://github.com/WebAssembly/wasi-sdk/releases) also supplies these tools. The target is `wasm32-unknown-unknown` and the generated module needs no WASI host.
+
+```sh
+node dist/cli.js build examples/math.blood --wasm --release -o .blood-js/web
+```
+
+Serve the generated files side by side. Use `application/wasm` for the binary. The caller passes bytes to `instantiate` and owns the instance. See the [browser example](../README.md#browser-webassembly).
+
+## Verify a checkout
+
+Run `pnpm typecheck`, `pnpm lint`, `pnpm format:check` and `pnpm test`. Tests compile both native and WebAssembly targets. `pnpm test:browser` also needs Google Chrome. The packaging test installs local tarballs offline and runs a consumer with an empty executable search path.
+
+## Diagnose a failure
+
+| Code               | Action                                                                                                |
+| ------------------ | ----------------------------------------------------------------------------------------------------- |
+| `ERR_BLOOD_ENTRY`  | Check the source path and read permissions.                                                           |
+| `ERR_BLOOD_OUTPUT` | Use a dedicated output directory. The builder refuses unrelated files, links and mismatched binaries. |
+| `ERR_NODE_HEADERS` | Point `NODE_INCLUDE_DIR` at the directory containing `node_api.h`.                                    |
+| `ERR_BLOOD_TOOL`   | Check the executable paths for Blood and the C compiler.                                              |
+| `ERR_BLOOD_BUILD`  | Read the compiler diagnostics. `entry.blood` is the staged copy of the source.                        |
+| `ERR_BLOOD_BINARY` | Check the nested cause, copy all generated files and rebuild for the deployment host.                 |
+| `ERR_BLOOD_TRAP`   | Check the function's preconditions. For WebAssembly, create a fresh instance.                         |
+| `ERR_BLOOD_CLOSED` | Call `instantiate(bytes)` again after a trapped WebAssembly call.                                     |

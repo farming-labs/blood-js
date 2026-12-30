@@ -1,0 +1,6 @@
+node_modules/
+dist/
+.blood-js/
+*.node
+*.tgz
+.DS_Store
