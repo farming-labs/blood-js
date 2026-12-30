@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
 import test from "node:test"
@@ -7,11 +7,11 @@ import { fileURLToPath } from "node:url"
 import { chromium } from "playwright-core"
 import { buildWasm } from "blood-js"
 
-test("Chrome imports a standalone build and fetches its WebAssembly bytes", async (t) => {
+async function loadPage(t, entry) {
   const outDir = mkdtempSync(join(tmpdir(), "blood-js-browser-"))
   t.after(() => rmSync(outDir, { recursive: true, force: true }))
   const { binary } = buildWasm({
-    entry: fileURLToPath(new URL("../examples/math.blood", import.meta.url)),
+    entry,
     outDir,
     release: true,
   })
@@ -29,10 +29,73 @@ test("Chrome imports a standalone build and fetches its WebAssembly bytes", asyn
     })
   })
   await page.goto("https://example.test/")
+  return page
+}
+
+test("Chrome imports a standalone build and fetches its WebAssembly bytes", async (t) => {
+  const page = await loadPage(t, fileURLToPath(new URL("../examples/math.blood", import.meta.url)))
   const result = await page.evaluate(async () => {
     const { instantiate, url } = await import("./index.js")
     const math = await instantiate(await (await fetch(url)).arrayBuffer())
     return [math.add(20, 22), math.greet("世界"), math.sum(Uint8Array.of(1, 2, 3))]
   })
   assert.deepEqual(result, [42, "Hello, 世界!", 6n])
+})
+
+test("Chrome calls a class, typed callbacks, a record and a recoverable error", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "blood-js-web-fixture-"))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const entry = join(dir, "bindings.blood")
+  const examples = ["counter", "callbacks", "records"].map((name) =>
+    readFileSync(new URL(`../examples/${name}.blood`, import.meta.url), "utf8").replace(
+      /^namespace \w+\s*/,
+      "",
+    ),
+  )
+  writeFileSync(entry, "namespace bindings\n" + examples.join("\n"))
+  const page = await loadPage(t, entry)
+  const result = await page.evaluate(async () => {
+    const { instantiate, url } = await import("./index.js")
+    const api = await instantiate(await (await fetch(url)).arrayBuffer())
+    const counter = new api.Counter(20)
+    const n = counter.add(22)
+    counter.dispose()
+    const errors = []
+    try {
+      counter.value()
+    } catch (e) {
+      errors.push(e.code)
+    }
+    try {
+      api.divide(1, 0)
+    } catch (e) {
+      errors.push(e.code)
+    }
+    const values = Float64Array.of(0, 1.25, -7.5, 0)
+    const record = api.echo({
+      station: "ሰላም",
+      unit: "Celsius",
+      note: null,
+      values: values.subarray(1, 3),
+    })
+    values.fill(0)
+    const events = []
+    api.visit(Int16Array.of(-1, 3), (n) => events.push(n))
+    return {
+      n,
+      errors,
+      events,
+      twice: api.twice(40, (x) => x + 1),
+      ratio: api.divide(84, 2),
+      record: { ...record, values: Array.from(record.values) },
+    }
+  })
+  assert.deepEqual(result, {
+    n: 42,
+    errors: ["ERR_BLOOD_DISPOSED", "ERR_BLOOD_RESULT"],
+    events: [-1, 3],
+    twice: 42,
+    ratio: 42,
+    record: { station: "ሰላም", unit: "Celsius", note: null, values: [1.25, -7.5] },
+  })
 })
