@@ -134,3 +134,20 @@ test("invalid records, tuple elements and fallible returns fail during declarati
     )
   }
 })
+
+test("invalid property signatures and competing class members fail at the declaration", () => {
+  const base =
+    "namespace sample\npub struct X { priv value:i32 }\npub fn X.new() -> X { X {value:0} }\n"
+  for (const body of [
+    "/// @js get\npub fn read()->i32 {}",
+    "/// @js get\npub fn X.read()->i32 {}",
+    "/// @js get\npub fn X.read(x:X) {}",
+    "/// @js get\npub fn X.read(x:X, extra:i32)->i32 {}",
+    "/// @js set\npub fn X.write(mut x:X,v:i32) {}",
+    "/// @js get name=n\npub fn X.read(x:X)->i32 {}\n/// @js set name=n\npub fn X.write(mut x:X, v:str) {}",
+    "/// @js get name=n\npub fn X.read(x:X)->i32 {}\n/// @js set name=n\npub fn X.write(x:X, v:i32) {}",
+    "/// @js get name=n\npub fn X.read(x:X)->i32 {}\n/// @js get name=n\npub fn X.more(x:X)->i32 {}",
+    "/// @js get name=n\npub fn X.read(x:X)->i32 {}\npub fn X.n(x:X)->i32 {}",
+  ])
+    assert.throws(() => parseModule(base + body), SyntaxError)
+})

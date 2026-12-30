@@ -18,3 +18,14 @@ pub fn Counter.label(counter: Counter, prefix: str) -> str {
 }
 
 pub fn Counter.limit() -> i32 { 100 }
+
+/// @js get name=current
+pub fn Counter.read_current(counter: Counter) -> i32 { counter.total }
+
+/// @js set name=current
+pub fn Counter.write_current(mut counter: Counter, value: i32) {
+    counter.total = value
+}
+
+/// @js get name=isZero
+pub fn Counter.is_zero(counter: Counter) -> bool { counter.total == 0 }

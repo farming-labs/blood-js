@@ -48,6 +48,20 @@ for (const target of ["native", "web"]) {
     const second = new Counter(-2)
     assert.ok(first instanceof Counter)
     assert.equal(first.total, undefined)
+    assert.equal(first.current, 20)
+    assert.equal(first.isZero, false)
+    first.current = 0
+    assert.equal(first.isZero, true)
+    assert.equal(second.current, -2)
+    assert.throws(() => {
+      first.isZero = true
+    }, TypeError)
+    assert.throws(() => {
+      first.current = "20"
+    }, TypeError)
+    assert.equal(first.current, 0)
+    first.current = 20
+    assert.equal(first.read_current, undefined)
     assert.equal(first.add(22), 42)
     assert.equal(first.label("n"), "n: 42")
     assert.equal(second.value(), -2)
@@ -65,6 +79,13 @@ for (const target of ["native", "web"]) {
     assert.equal(
       first.inspect((n) => {
         assert.throws(() => first.dispose(), { code: "ERR_BLOOD_BUSY" })
+        assert.throws(() => first.current, { code: "ERR_BLOOD_BUSY" })
+        assert.throws(
+          () => {
+            first.current = 2
+          },
+          { code: "ERR_BLOOD_BUSY" },
+        )
         assert.throws(() => first.value(), { code: "ERR_BLOOD_BUSY" })
         return n
       }),
@@ -72,6 +93,13 @@ for (const target of ["native", "web"]) {
     )
     first.dispose()
     first.dispose()
+    assert.throws(() => first.current, { code: "ERR_BLOOD_DISPOSED" })
+    assert.throws(
+      () => {
+        first.current = 2
+      },
+      { code: "ERR_BLOOD_DISPOSED" },
+    )
     assert.throws(() => first.value(), { code: "ERR_BLOOD_DISPOSED" })
     assert.equal(second.value(), 1)
     second[Symbol.dispose]()
@@ -107,6 +135,12 @@ import { instantiate } from "./web/index.js"
 const limit: number = Counter.limit()
 using count = new Counter(1)
 const value: number = count.add(2)
+count.current = value
+const zero: boolean = count.isZero
+// @ts-expect-error A read-only property cannot be assigned.
+count.isZero=true
+// @ts-expect-error The setter accepts an integer.
+count.current="bad"
 // @ts-expect-error Private state stays in Blood.
 count.total
 // @ts-expect-error Constructor arguments are integers.
@@ -114,6 +148,10 @@ new Counter("no")
 const web = await instantiate(new Uint8Array())
 using remote = new web.Counter(2)
 const label: string = remote.label("value")
+remote.current=2
+const other: number=remote.current
+// @ts-expect-error A read-only property cannot be assigned.
+remote.isZero=false
 `,
   )
   execFileSync(

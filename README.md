@@ -212,6 +212,8 @@ import { Counter } from "./examples/counter.blood"
 const count = new Counter(20)
 try {
   console.log(count.add(22)) // 42
+  count.current = 0
+  console.log(count.isZero) // true
   console.log(Counter.limit()) // 100
 } finally {
   count.dispose()
@@ -219,6 +221,8 @@ try {
 ```
 
 Use `node --import blood-js/register` for this source import. The raw addon, packaged loaders and browser bindings expose the same class. Private fields stay in Blood. Methods are synchronous and cannot reenter the same instance. A constructor must return its instance directly. Use a separate public record for data you pass between functions.
+
+Mark an instance method with `/// @js get name=current` to expose a property. The getter takes only its receiver and returns a value. Optionally pair it with `/// @js set name=current` on a method with a mutable receiver, one argument of the same type and no return value. A getter alone creates a read-only property. The methods in [counter.blood](examples/counter.blood) implement `current` and `isZero`.
 
 Use `dispose()` or a `using` declaration where supported. Repeated disposal is safe. A later method call throws `ERR_BLOOD_DISPOSED`. Garbage collection is a backup for unreferenced instances.
 

@@ -175,6 +175,10 @@ function declarations(mod: BloodModule, wasm = false) {
   for (const owner of owners) {
     const methods = members(mod, owner).flatMap((fn) => {
       const member = fn.member!
+      if (member.access === "get")
+        return [`${documentation(fn, "  ")}  get ${member.name}(): ${declaration(fn.result)}`]
+      if (member.access === "set")
+        return [`${documentation(fn, "  ")}  set ${member.name}${signature(fn)}`]
       if (member.kind === "method")
         return [
           `${documentation(fn, "  ")}  ${member.name}${signature(fn)}: ${declaration(fn.result)}`,

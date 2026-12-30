@@ -58,6 +58,7 @@ export interface Member {
   name: string
   kind: "new" | "method" | "static"
   mutable?: boolean
+  access?: "get" | "set"
 }
 
 export interface BloodFunction {

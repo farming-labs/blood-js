@@ -101,9 +101,10 @@ function scan(source: string, fail: Fail): Token[] {
 function annotation(source: string, start: number, fail: Fail) {
   const docs: string[] = []
   let alias: string | undefined
+  let access: Member["access"]
   let async = false
   let end = source.lastIndexOf("\n", start - 1)
-  if (source.slice(end + 1, start).trim()) return { docs, alias, async }
+  if (source.slice(end + 1, start).trim()) return { docs, alias, async, access }
   while (end >= 0) {
     const begin = source.lastIndexOf("\n", end - 1) + 1
     const match = /^\s*\/\/\/(?!\/)\s?(.*)$/.exec(source.slice(begin, end).trimEnd())
@@ -112,19 +113,20 @@ function annotation(source: string, start: number, fail: Fail) {
     if (/^@js(?:\s|$)/.test(line)) {
       for (const word of line.slice(3).trim().split(/\s+/)) {
         if (word === "async" && !async) async = true
+        else if ((word === "get" || word === "set") && !access) access = word
         else if (word.startsWith("name=") && !alias && isExportName(word.slice(5)))
           alias = word.slice(5)
         else
           fail(
             begin,
-            "Use `/// @js async name=publicName` with a valid JS name. Specify each setting at most once.",
+            "Use `/// @js async name=publicName` with a valid JS name. Use `get` or `set` on instance properties. Specify each setting once.",
           )
       }
     } else docs.unshift(line)
     if (!begin) break
     end = begin - 1
   }
-  return { docs, alias, async }
+  return { docs, alias, async, access }
 }
 
 export function parseModule(source: string, filename = "entry.blood"): BloodModule {
@@ -290,6 +292,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     }
   }
 
+  const setters = new Map<string, number>()
   while (cursor < tokens.length) {
     if (take("namespace")) {
       if (namespace) error("Use one namespace per entry file.")
@@ -302,7 +305,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       continue
     }
     if (!namespace) error("Declare a namespace before the first public function.")
-    const { docs, alias, async } = annotation(source, tokens[cursor]!.start, fail)
+    const { docs, alias, async, access } = annotation(source, tokens[cursor]!.start, fail)
     cursor += 2
     const start = tokens[cursor]?.start ?? source.length
     const owner = name("function")
@@ -318,12 +321,23 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       const key = alias ?? prop
       if (["prototype", "constructor", "dispose", "caller"].includes(key))
         error(`Rename the reserved class member '${key}'.`)
-      member = { owner, name: key, kind: prop === "new" ? "new" : "static" }
+      member = {
+        owner,
+        name: key,
+        kind: prop === "new" ? "new" : "static",
+        ...(access && { access }),
+      }
       id += "." + prop
     } else if (classNames.has(alias ?? owner))
       fail(start, `Rename '${alias ?? owner}'. A class already uses this export.`)
     const publicName = member ? owner + "." + member.name : (alias ?? id)
-    if (functions.some((fn) => fn.name === publicName || (fn.bloodName ?? fn.name) === id))
+    if (
+      functions.some(
+        (fn) =>
+          (fn.bloodName ?? fn.name) === id ||
+          (fn.name === publicName && !(access && fn.member?.access && fn.member.access !== access)),
+      )
+    )
       fail(start, `Duplicate export '${publicName}'. Rename one function.`)
     if (peek() === "<") error("Wrap the generic function in a concrete public function.")
     expect("(")
@@ -403,6 +417,16 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       error(
         `Expected a body for '${id}'. Remove '${peek() ?? ""}' or wrap it in a plain public function.`,
       )
+    if (access) {
+      if (member?.kind !== "method") fail(start, "Use get or set on an instance method.")
+      if (access === "get" && (params.length || result === "()"))
+        fail(start, "A getter must take only the receiver and return a value.")
+      if (access === "set") {
+        if (!member?.mutable || params.length !== 1 || result !== "()")
+          fail(start, "A setter needs a mutable receiver and one value and must return unit.")
+        setters.set(publicName, start)
+      }
+    }
     functions.push({
       name: publicName,
       ...(publicName !== id && { bloodName: id }),
@@ -413,6 +437,12 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       ...(failure && { error: failure }),
       ...(member && { member }),
     })
+  }
+  for (const [key, start] of setters) {
+    const getter = functions.find((fn) => fn.name === key && fn.member?.access === "get")
+    const setter = functions.find((fn) => fn.name === key && fn.member?.access === "set")!
+    if (!getter || JSON.stringify(getter.result) !== JSON.stringify(setter.params[0]!.type))
+      fail(start, `Define a getter for '${key}' with the same type as its setter.`)
   }
   if (!functions.length) fail(0, "Add at least one 'pub fn' to the entry file.")
   return { namespace, functions }

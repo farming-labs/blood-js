@@ -58,7 +58,9 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
     const { instantiate, url } = await import("./index.js")
     const api = await instantiate(await (await fetch(url)).arrayBuffer())
     const counter = new api.Counter(20)
-    const n = counter.add(22)
+    counter.current = 40
+    const n = counter.add(2)
+    const current = counter.current
     counter.dispose()
     const errors = []
     try {
@@ -83,6 +85,7 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
     api.visit(Int16Array.of(-1, 3), (n) => events.push(n))
     return {
       n,
+      current,
       errors,
       events,
       twice: api.twice(40, (x) => x + 1),
@@ -92,6 +95,7 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
   })
   assert.deepEqual(result, {
     n: 42,
+    current: 42,
     errors: ["ERR_BLOOD_DISPOSED", "ERR_BLOOD_RESULT"],
     events: [-1, 3],
     twice: 42,

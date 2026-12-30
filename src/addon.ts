@@ -248,7 +248,17 @@ export function renderAddon(mod: BloodModule, asyncNames: ReadonlySet<string>): 
       (f) => f.member?.owner === owner && f.member.kind === "new",
     )
     const methods = mod.functions.flatMap(({ member }, i) => {
-      if (!member || member.owner !== owner || member.kind === "new") return []
+      if (!member || member.owner !== owner || member.kind === "new" || member.access === "set")
+        return []
+      if (member.access === "get") {
+        const setter = mod.functions.findIndex(
+          (f) =>
+            f.member?.owner === owner && f.member.name === member.name && f.member.access === "set",
+        )
+        return [
+          `{ .utf8name = "${member.name}", .getter = bj_callback_${i}, .setter = ${setter < 0 ? "NULL" : "bj_callback_" + setter}, .attributes = napi_configurable },`,
+        ]
+      }
       return [
         `{ .utf8name = "${member.name}", .method = bj_callback_${i}, .attributes = napi_default_method${member.kind === "static" ? " | napi_static" : ""} },`,
       ]

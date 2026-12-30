@@ -83,3 +83,11 @@
 **Design.** Read an optional `/// @js async name=publicName` directive on a public function. Both settings are optional. Use standard documentation comments so the file remains valid standalone Blood. Keep the original name for Blood calls. Copy the remaining documentation into TypeScript. Add explicit CLI or API async names to the selected set. Require JS names in those lists.
 
 **Acceptance.** Test direct imports, a raw addon, a mixed Vite project, TypeScript and WebAssembly. Reject invalid directives, duplicate JS names, async methods and async WebAssembly builds. Keep ordinary functions synchronous and named exactly as written.
+
+## D010. Expose class properties through explicit methods.
+
+**Problem.** Some properties require validation or derived values. Exposing raw fields would leak layout and bypass Blood's checks.
+
+**Design.** Use `/// @js get name=current` and `/// @js set name=current` to pair an instance getter and optional mutable setter. Require the getter to return a value and take no extra parameters. The setter accepts the same type and returns unit. Keep existing methods unchanged. Both operations share method validation, error handling and disposal.
+
+**Verification.** Check read-only properties, updates, independent state, invalid assignments and disposal across native, browser and TypeScript consumers. Reject missing or mismatched pairs at the declaration.

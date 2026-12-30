@@ -312,26 +312,28 @@ export async function instantiateModule(
     for (const [i, method] of functions.entries()) {
       if (method.member?.owner !== owner || method.member.kind === "new") continue
       const isStatic = method.member.kind === "static"
-      Object.defineProperty(isStatic ? BloodClass : BloodClass.prototype, method.member.name, {
-        value: isStatic
-          ? calls[i]!.bind(null, undefined)
-          : function (this: object, ...args: unknown[]) {
-              const handle = receiver(this)
-              if (!handle)
-                throw Object.assign(
-                  new Error("This instance is disposed. Create a new instance."),
-                  { code: "ERR_BLOOD_DISPOSED" },
-                )
-              busy.add(this)
-              try {
-                return calls[i]!(handle, ...args)
-              } finally {
-                busy.delete(this)
-              }
-            },
-        configurable: true,
-        writable: true,
-      })
+      const invoke = isStatic
+        ? calls[i]!.bind(null, undefined)
+        : function (this: object, ...args: unknown[]) {
+            const handle = receiver(this)
+            if (!handle)
+              throw Object.assign(new Error("This instance is disposed. Create a new instance."), {
+                code: "ERR_BLOOD_DISPOSED",
+              })
+            busy.add(this)
+            try {
+              return calls[i]!(handle, ...args)
+            } finally {
+              busy.delete(this)
+            }
+          }
+      Object.defineProperty(
+        isStatic ? BloodClass : BloodClass.prototype,
+        method.member.name,
+        method.member.access
+          ? { [method.member.access]: invoke, configurable: true }
+          : { value: invoke, configurable: true, writable: true },
+      )
     }
     exports[owner] = BloodClass
   }
