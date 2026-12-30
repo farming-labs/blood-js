@@ -32,6 +32,18 @@ node --import blood-js/register examples/direct.mjs
 
 The first import compiles [math.blood](examples/math.blood) locally. The [example](examples/direct.mjs) prints `42`, `Hello, JS!` and `6n`. Restart Node after editing the source. Only compile files you trust. A native addon runs with your process's privileges.
 
+### Type-check direct imports
+
+Enable `allowArbitraryExtensions` in your TypeScript configuration and generate a declaration beside the source.
+
+```sh
+node dist/cli.js types examples/math.blood
+```
+
+This writes `examples/math.d.blood.ts`. Use `--watch` to regenerate it on save. The command leaves hand-written declarations alone. Remove the generated file to undo it. The Node import hook exposes synchronous functions. For Vite, match the plugin's async options with `--async name`.
+
+`generateTypes({ entry, async })` returns the declaration text without writing it. It checks public signatures. Only a full build checks the function bodies. The compiled package always includes its own declarations.
+
 ### Build a native package
 
 ```sh

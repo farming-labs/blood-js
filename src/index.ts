@@ -10,7 +10,7 @@ import {
 } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { BuildError, compileNative, compileWasm, platformTag } from "./compiler.js"
-import { renderLoaders, renderWasmLoaders } from "./loaders.js"
+import { renderDeclarations, renderLoaders, renderWasmLoaders } from "./loaders.js"
 import { parseModule } from "./signatures.js"
 
 export { BuildError } from "./compiler.js"
@@ -64,30 +64,16 @@ function checkDestination(outDir: string, binary: string, files: string[]) {
   if (manifest?.bloodJs?.binary !== binary) throw refuse()
 }
 
-function compile(options: BuildOptions, wasm: boolean): WasmBuildResult {
+export type TypeOptions = Pick<BuildOptions, "entry" | "async">
+
+function readEntry(options: TypeOptions) {
   if (typeof options?.entry !== "string" || !options.entry.endsWith(".blood")) {
     throw new BuildError("ERR_BLOOD_ENTRY", "Pass a .blood file as the entry.")
-  }
-  if (
-    options.outDir !== undefined &&
-    (typeof options.outDir !== "string" || !options.outDir.trim())
-  ) {
-    throw new BuildError("ERR_BLOOD_OUTPUT", "Pass a non-empty output directory.")
-  }
-  if (options.release !== undefined && typeof options.release !== "boolean") {
-    throw new BuildError("ERR_BLOOD_OPTION", "Pass true or false for release.")
   }
   if (options.async !== undefined && !Array.isArray(options.async)) {
     throw new BuildError("ERR_BLOOD_OPTION", "Pass an array of function names for async.")
   }
   const entry = resolve(options.entry)
-  const outDir = resolve(options.outDir ?? "dist")
-  if (wasm && options.async?.length) {
-    throw new BuildError(
-      "ERR_BLOOD_ASYNC",
-      "Remove --async. Node's worker pool is unavailable in WebAssembly.",
-    )
-  }
   let source: string
   try {
     source = readFileSync(entry, "utf8")
@@ -105,6 +91,33 @@ function compile(options: BuildOptions, wasm: boolean): WasmBuildResult {
         "ERR_BLOOD_ASYNC",
         `Unknown async export '${name}'. Choose from ${names.join(", ")}.`,
       )
+  }
+  return { source, mod, names, asyncNames }
+}
+
+/** Create TypeScript declarations for direct .blood imports without compiling native code. */
+export function generateTypes(options: TypeOptions): string {
+  const { mod, asyncNames } = readEntry(options)
+  return renderDeclarations(mod, asyncNames, "export declare function ")
+}
+
+function compile(options: BuildOptions, wasm: boolean): WasmBuildResult {
+  const { source, mod, names, asyncNames } = readEntry(options)
+  if (
+    options.outDir !== undefined &&
+    (typeof options.outDir !== "string" || !options.outDir.trim())
+  ) {
+    throw new BuildError("ERR_BLOOD_OUTPUT", "Pass a non-empty output directory.")
+  }
+  if (options.release !== undefined && typeof options.release !== "boolean") {
+    throw new BuildError("ERR_BLOOD_OPTION", "Pass true or false for release.")
+  }
+  const outDir = resolve(options.outDir ?? "dist")
+  if (wasm && options.async?.length) {
+    throw new BuildError(
+      "ERR_BLOOD_ASYNC",
+      "Remove --async. Node's worker pool is unavailable in WebAssembly.",
+    )
   }
   const binary = wasm ? `${mod.namespace}.wasm` : `${mod.namespace}.${platformTag()}.node`
   const loaders = wasm ? renderWasmLoaders(mod, binary) : renderLoaders(mod, asyncNames, binary)
