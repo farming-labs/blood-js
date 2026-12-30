@@ -179,3 +179,11 @@
 **Design.** Recognize only explicitly marked public wrappers. Latin-1 and UTF-16 map JS strings to owned integer vectors. Reject characters outside the Latin-1 range. Keep UTF-16 code units intact. A path carries UTF-8 text, accepts a string, local file URL or UTF-8 byte view as a top-level parameter, and returns a string. It confers no filesystem capability. Disable borrowing when converting a path can call JavaScript. Ordinary structs and numeric vectors retain their behavior.
 
 **Verification.** Test each wrapper with native and browser builds and inspect the generated declarations. Exercise empty values, NUL inside text, unpaired surrogates, non-Latin input, high bytes, URL escaping, invalid protocols, malformed UTF-8, offset views, async ownership, invalid declarations and ordinary unmarked records.
+
+## D022. Bound the cost of returning long native strings.
+
+**Problem.** Converting a long mixed-language greeting from UTF-8 in Node takes enough time to dominate the measured native call. The same export also handles short ASCII strings, embedded zeroes and characters outside the basic multilingual plane.
+
+**Scope.** Keep the Blood ABI and ordinary JS string contract. For medium and long non-ASCII results, decode valid UTF-8 into a bounded temporary UTF-16 buffer on the JS thread and pass its explicit length to Node. Let Node handle short strings, very large strings and any malformed sequence with its existing replacement behavior. Keep exact code units available through the separate UTF-16 wrapper. No new persistent buffers or state across calls.
+
+**Acceptance.** Compare every Unicode scalar with the JavaScript result, exercise both size boundaries, errors, callbacks and workers, and check malformed byte sequences against Node directly. Measure actual release addons against the previous code and the same Rust reference with paired controls. Check short, ASCII, mixed and supplementary text separately and retain unfavorable results.

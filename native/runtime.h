@@ -11,6 +11,7 @@
 #include <string.h>
 
 #include <node_api.h>
+#include "utf8.h"
 
 typedef struct {
     void *data;
@@ -375,6 +376,23 @@ static inline napi_value bj_make_str(napi_env env, bj_bytes x) {
     }
     napi_value result;
     const char *data = x.len ? (const char *)x.data : "";
+
+    // Limit scratch storage to 128 KiB. Keep Node's UTF-8 decoder for other
+    // sizes, failed scratch allocations and malformed sequences.
+    if (x.len >= 256 && x.len <= 65536) {
+        if (bj_is_ascii(x.data, x.len))
+            return bj_ok(env, napi_create_string_latin1(env, data, x.len, &result)) ? result : NULL;
+        char16_t *units = malloc(x.len * sizeof(*units));
+        if (units) {
+            size_t count = bj_decode_utf8(x.data, x.len, units);
+            if (count) {
+                napi_status status = napi_create_string_utf16(env, units, count, &result);
+                free(units);
+                return bj_ok(env, status) ? result : NULL;
+            }
+            free(units);
+        }
+    }
     if (!bj_ok(env, napi_create_string_utf8(env, data, x.len, &result))) return NULL;
     return result;
 }

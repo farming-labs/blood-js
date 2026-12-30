@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { execFileSync } from "node:child_process"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
@@ -12,6 +13,18 @@ const echo = "pub fn echo(text: str) -> str { text.clone() }"
 const combine = 'pub fn combine(a: str, b: str, c: str) -> str { "$a|$b|$c" }'
 const callback = "pub fn label(text: str, f: str -> str) -> str { f(text) }"
 const maybe = "pub fn maybe(text: Option<str>) -> Option<str> { text.clone() }"
+
+test("the native decoder rejects malformed sequences and incomplete tails", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "blood-js-utf8-"))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const binary = join(dir, "utf8")
+  execFileSync(
+    process.env.CC ?? "cc",
+    ["-std=c11", "-Wall", "-Wextra", "-Werror", "-I", "native", "test/utf8.c", "-o", binary],
+    { cwd: join(import.meta.dirname, "..") },
+  )
+  execFileSync(binary)
+})
 
 test("only plain synchronous strings use bounded local storage", () => {
   const generate = (source, workers = []) =>
@@ -64,8 +77,23 @@ test("UTF-8 inputs round-trip across the local buffer boundary and cleanup on er
       assert.equal(api.echo(input), input.toWellFormed())
     }
   }
+  for (let start = 0; start < 0x110000; start += 4096) {
+    const scalars = Array.from({ length: 4096 }, (_, i) => i + start).filter(
+      (cp) => cp < 0xd800 || cp > 0xdfff,
+    )
+    const chunk = "海" + String.fromCodePoint(...scalars)
+    assert.equal(api.echo(chunk), chunk)
+  }
+  for (const n of [255, 256, 257, 65535, 65536, 65537]) {
+    for (const prefix of ["", "é", "海", "𝄞", "\ud800".toWellFormed()]) {
+      const input = prefix + "\0".repeat(n - Buffer.byteLength(prefix) - 4) + "𝄞"
+      assert.equal(Buffer.byteLength(input), n)
+      assert.equal(api.echo(input), input)
+      assert.equal(await api.queued(input), input)
+    }
+  }
   const large = "ሰላም\0𝄞".repeat(65536)
-  for (const text of ["", "a\0b", "\0\0", "海𝄞", "\ud800\0\udfff", large]) {
+  for (const text of ["", "a\0b", "\0\0", "海𝄞", "\ud800\0\udfff", "éሰ\0𝄞".repeat(300), large]) {
     const expected = text.toWellFormed()
     assert.equal(api.echo(text), expected)
     assert.equal(api.combine("X", text, "Y"), "X|" + expected + "|Y")
