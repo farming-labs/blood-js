@@ -86,6 +86,8 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
     const obj = { name: Symbol() }
     return {
       text: [api.wide("海"), api.latin("café"), api.file(new URL("file:///a%20b"))],
+      rows: api.matrix([["ሰላም", "海"], []]),
+      mixed: api.groups([null, { x: true }, ["a", 1]]),
       json: api.copy_json({ text: api.labels(["ሰላም", "海"]), flags: api.flags([false, true]) }),
       identity: api.project(obj, (value, key) => value[key]) === obj.name,
       n,
@@ -102,6 +104,8 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
   })
   assert.deepEqual(result, {
     text: ["海", "café", "/a b"],
+    rows: [["ሰላም", "海"], []],
+    mixed: [null, { x: true }, ["a", 1]],
     json: { text: ["ሰላም", "海"], flags: [false, true] },
     identity: true,
     n: 42,

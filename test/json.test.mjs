@@ -17,6 +17,10 @@ before(async () => {
   const code =
     readFileSync(new URL("../examples/json.blood", import.meta.url), "utf8") +
     `
+pub fn cube(values: Option<Vec<Vec<Vec<bool>>>>) -> Option<Vec<Vec<Vec<bool>>>> { values.clone() }
+pub fn batch(values: (Vec<Vec<bool>>, Vec<Vec<std.json.Value>>)) -> (Vec<Vec<bool>>, Vec<Vec<std.json.Value>>) { values.clone() }
+/// @js types=Vec<Vec<str>> name=grid
+pub fn nested<T: Clone>(items:T) -> T { items.clone() }
 pub fn maybe(values: Option<Vec<str>>) -> Option<Vec<str>> { values.clone() }
 pub struct Page { pub title: str, pub doc: std.json.Value, pub labels: Vec<str> }
 pub fn pass(page: Page) -> Page { page.clone() }
@@ -36,6 +40,8 @@ pub fn list<T: Clone>(xs: Vec<T>) -> Vec<T> { xs.clone() }
     entry,
     code +
       `
+/// @js async
+pub fn queued_rows(values: Vec<Vec<str>>) -> Vec<Vec<str>> { values.clone() }
 /// @js async
 pub fn queued(page: Page) -> Page { page.clone() }
 `,
@@ -77,6 +83,59 @@ for (const runtime of ["native", "web"]) {
     )
     assert.equal(reads, 1)
   })
+  test(runtime + " validates typed rows using a single snapshot", () => {
+    const api = runtime === "native" ? native : web
+    const rows = [[], ["a", "b"], [""], ["海", "a\0b"]]
+    assert.deepEqual(api.matrix(rows), rows)
+    assert.deepEqual(api.grid(rows), rows)
+    const values = [null, false, { x: [1, "a"] }, ["a", null]]
+    assert.deepEqual(api.groups(values), values)
+    const tuple = [
+      [[true], [], [false, true]],
+      [values, []],
+    ]
+    assert.deepEqual(api.batch(tuple), tuple)
+    assert.equal(api.cube(null), null)
+    assert.deepEqual(api.cube([[], [[true], []]]), [[], [[true], []]])
+    let reads = 0
+    const row = Object.defineProperty([], 0, {
+      get() {
+        reads++
+        return "once"
+      },
+    })
+    assert.deepEqual(api.matrix([row]), [["once"]])
+    assert.equal(reads, 1)
+    const reason = new Error("row getter")
+    const broken = Object.defineProperty([], 0, {
+      get() {
+        throw reason
+      },
+    })
+    assert.throws(
+      () => api.matrix([broken]),
+      (e) => e === reason,
+    )
+    for (const bad of [
+      null,
+      {},
+      ["flat"],
+      [null],
+      [[0]],
+      [[[]]],
+      [Array(1)],
+      Array(1),
+      [[undefined]],
+    ]) {
+      assert.throws(() => api.matrix(bad), { code: "ERR_INVALID_ARG_TYPE" })
+    }
+    assert.throws(() => api.cube([[[0]]]), { code: "ERR_INVALID_ARG_TYPE" })
+    assert.throws(() => api.groups({}), { code: "ERR_INVALID_ARG_TYPE" })
+    assert.throws(() => api.groups(Object.assign([], { toJSON: () => 42 })), {
+      code: "ERR_INVALID_ARG_TYPE",
+    })
+    assert.deepEqual(api.matrix([[]]), [[]])
+  })
   test(runtime + " rejects invalid values without losing the next call", () => {
     const api = runtime === "native" ? native : web
     const cycle = {}
@@ -113,6 +172,11 @@ for (const runtime of ["native", "web"]) {
   })
 }
 test("workers receive snapshots and declarations check structured values", async () => {
+  const rows = [["original"]]
+  const work = native.queued_rows(rows)
+  rows[0][0] = "later"
+  assert.deepEqual(await work, [["original"]])
+  await assert.rejects(native.queued_rows([false]), { code: "ERR_INVALID_ARG_TYPE" })
   const doc = { id: 42 }
   const promise = native.queued({ title: "a", doc, labels: ["yes"] })
   doc.id = 7
@@ -121,10 +185,20 @@ test("workers receive snapshots and declarations check structured values", async
   writeFileSync(
     join(dir, "app.mts"),
     `
- import {copy_json,labels,flags,queued} from "./native/index.js"
+ import {copy_json,labels,flags,queued,matrix,cube,groups,queued_rows} from "./native/index.js"
  import {instantiate} from "./web/index.js"
  const api=await instantiate(new Uint8Array())
  const result:string[]=labels(["a","b"])
+ const rows:string[][]=matrix([["a"],[]])
+ const nested:boolean[][][] | null=cube(null)
+ const data=groups([{x:null},["hello"]])
+ api.matrix(await queued_rows(rows))
+ // @ts-expect-error The inner rows must be arrays.
+ api.matrix(["a"])
+ // @ts-expect-error A nested boolean must retain its type.
+ cube([[["bad"]]])
+ // @ts-expect-error JSON arrays cannot contain BigInts.
+ groups([1n])
  const yes:boolean[]=flags([true,false])
  copy_json({ok:true,items:[null,42]})
  api.copy_json(await queued({doc:{},labels:[],title:"a"}).then(page=>page.doc))

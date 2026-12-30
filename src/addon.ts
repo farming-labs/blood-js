@@ -174,7 +174,7 @@ function renderFunction(
       ? `bj_retain(env, ${table()}, ${source}, &${ref})`
       : `bj_read_${type}(${params})`
     if (value.json)
-      read = `bj_read_json(${params}, ${value.json === "Vec<str>" ? "BJ_STRINGS" : value.json === "Vec<bool>" ? "BJ_BOOLEANS" : "BJ_JSON"})`
+      read = `bj_read_json(${params}, ${value.json.element === "str" ? "BJ_STRINGS" : value.json.element === "bool" ? "BJ_BOOLEANS" : "BJ_JSON"}, ${value.json.depth})`
     const borrow = canBorrow && element && !value.owned
     // Bound local UTF-8 storage even for signatures with many strings.
     const local = canBorrow && type === "str" && !value.optional && localStrings < 2

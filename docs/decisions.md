@@ -187,3 +187,11 @@
 **Scope.** Keep the Blood ABI and ordinary JS string contract. For medium and long non-ASCII results, decode valid UTF-8 into a bounded temporary UTF-16 buffer on the JS thread and pass its explicit length to Node. Let Node handle short strings, very large strings and any malformed sequence with its existing replacement behavior. Keep exact code units available through the separate UTF-16 wrapper. No new persistent buffers or state across calls.
 
 **Acceptance.** Compare every Unicode scalar with the JavaScript result, exercise both size boundaries, errors, callbacks and workers, and check malformed byte sequences against Node directly. Measure actual release addons against the previous code and the same Rust reference with paired controls. Check short, ASCII, mixed and supplementary text separately and retain unfavorable results.
+
+## D023. Preserve the depth of JSON-compatible vectors.
+
+**Problem.** A binding that consumes rows of strings or booleans currently has to accept an untyped JSON value. The declaration loses the row shape and a wrong row can reach Blood.
+
+**Scope.** Extend the existing JSON conversion to vectors of JSON values and nested vectors of text, booleans or JSON. Keep typed arrays for single numeric vectors. Keep rejecting nested numeric vectors until their element types and BigInt values can cross losslessly. Validate the serialized snapshot on the caller's thread before queueing or entering WebAssembly. Getters must run only once. Check the declared depth at build time.
+
+**Acceptance.** Round-trip ragged and empty rows, tuples of vectors, heterogeneous JSON, generic instantiations and optional outer arrays in native and WebAssembly calls. Verify snapshots for workers, verify TypeScript errors, and exercise wrong depths, invalid elements, sparse rows, throwing accessors and the call after a failure.

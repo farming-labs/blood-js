@@ -62,17 +62,50 @@ static inline napi_value bj_json_call(napi_env env, const char *method, size_t c
     return value;
 }
 
+// Walk the serialized snapshot so neither accessors nor toJSON run twice.
+static bool bj_json_rows(napi_env env, napi_value row, const char *name,
+                         bj_json_kind kind, unsigned depth) {
+    bool array;
+    if (!bj_ok(env, napi_is_array(env, row, &array))) return false;
+    if (!array) return bj_invalid(env, name, "an array at the declared depth", false);
+    if (depth == 1 && kind == BJ_JSON) return true;
+    uint32_t count;
+    if (!bj_ok(env, napi_get_array_length(env, row, &count))) return false;
+    for (uint32_t i = 0; i < count; i++) {
+        napi_handle_scope scope;
+        napi_value item;
+        if (!bj_ok(env, napi_open_handle_scope(env, &scope))) return false;
+        bool ok = bj_ok(env, napi_get_element(env, row, i, &item));
+        if (ok && depth > 1) {
+            ok = bj_json_rows(env, item, name, kind, depth - 1);
+        } else if (ok) {
+            napi_valuetype type;
+            ok = bj_ok(env, napi_typeof(env, item, &type));
+            if (ok && type != (kind == BJ_STRINGS ? napi_string : napi_boolean))
+                ok = bj_invalid(env, name, kind == BJ_STRINGS ? "string elements" : "boolean elements", false);
+        }
+        if (!bj_ok(env, napi_close_handle_scope(env, scope)) || !ok) return false;
+    }
+    return true;
+}
+
 static inline bool bj_read_json(napi_env env, napi_value value, const char *name, bj_bytes *out,
-                                bj_json_kind kind) {
-    if (kind != BJ_JSON) {
+                                bj_json_kind kind, unsigned depth) {
+    if (depth) {
         bool array;
         if (!bj_ok(env, napi_is_array(env, value, &array))) return false;
         if (!array) return bj_invalid(env, name, "an array", false);
     }
     napi_value args[2] = {value, NULL};
-    if (!bj_ok(env, napi_create_function(env, NULL, 0, bj_json_item, (void *)(uintptr_t)kind, &args[1]))) return false;
+    bj_json_kind validate = depth > 1 ? BJ_JSON : kind;
+    if (!bj_ok(env, napi_create_function(env, NULL, 0, bj_json_item, (void *)(uintptr_t)validate, &args[1]))) return false;
     napi_value text = bj_json_call(env, "stringify", 2, args);
-    return text && bj_read_str(env, text, name, out);
+    if (!text) return false;
+    if (depth > 1 || (depth && kind == BJ_JSON)) {
+        napi_value copy = bj_json_call(env, "parse", 1, &text);
+        if (!copy || !bj_json_rows(env, copy, name, kind, depth)) return false;
+    }
+    return bj_read_str(env, text, name, out);
 }
 
 static inline napi_value bj_make_json(napi_env env, bj_bytes x) {

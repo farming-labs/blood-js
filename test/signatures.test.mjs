@@ -93,7 +93,8 @@ test("rejects unsupported or ambiguous entry points", () => {
     ["pub fn dup(a: str, a: i32) {}", /duplicate.*a/i],
     ["pub fn Type.method() {}", /method/i],
     ["pub fn f<T>(value: T) -> T { value }", /generic/i],
-    ["pub fn f(n: Vec<Vec<str>>) {}", /numeric element/],
+    ["pub fn f(n: Vec<Vec<u8>>) {}", /numeric element/],
+    ["pub fn f(n: " + "Vec<".repeat(33) + "str" + ">".repeat(33) + ") {}", /32 vector/],
     ["pub fn f(n: [str]) {}", /numeric element/],
     ["pub fn f(n: Option<std.json.Value>) {}", /Option/],
     ["pub fn f() -> [u8] { [] }", /\[u8\]/],
@@ -134,7 +135,7 @@ test("invalid records, tuple elements and fallible returns fail during declarati
       () => parseModule("namespace sample\n" + type + "\npub fn run(data: Data) {}"),
       message,
     )
-  for (const result of ["Result<i32,i32>", "(i32)", "Vec<Vec<bool>>", "[u32]"]) {
+  for (const result of ["Result<i32,i32>", "(i32)", "Vec<Vec<i64>>", "[u32]"]) {
     assert.throws(
       () => parseModule("namespace demo\npub fn run() -> " + result + " {}"),
       SyntaxError,

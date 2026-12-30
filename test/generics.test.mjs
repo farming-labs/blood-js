@@ -184,7 +184,7 @@ test("ambiguous and invalid generic declarations report the source location", ()
     "/// @js types=i32\npub fn f<T,U>(x:T) {}",
     "/// @js types=i32,str\npub fn f<T>(x:T) {}",
     "/// @js types=i32\npub fn f<T,T>(x:T) {}",
-    "/// @js types=Vec<Vec<str>>\npub fn f<T>(x:T) {}",
+    "/// @js types=Vec<Vec<u8>>\npub fn f<T>(x:T) {}",
     "/// @js types=[u8]\npub fn f<T>(x:T) {}",
     "/// @js types=unknown\npub fn f<T>(x:T) {}",
     "/// @js types=i32//x\npub fn f<T>(x:T) {}",

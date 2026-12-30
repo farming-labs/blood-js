@@ -87,10 +87,10 @@ function lookup(refs: Handles, raw: bigint) {
   return refs.values.get(slot)
 }
 function encodeJson(value: unknown, kind: NonNullable<Leaf["json"]>, name: string) {
-  const items = kind === "Vec<bool>" ? "boolean" : kind === "Vec<str>" ? "string" : undefined
-  if (items && !Array.isArray(value)) invalid(name, "an array")
-  return JSON.stringify(value, (key, part: unknown) => {
-    if (items) {
+  const items = kind.element === "bool" ? "boolean" : kind.element === "str" ? "string" : undefined
+  if (kind.depth && !Array.isArray(value)) invalid(name, "an array")
+  const text = JSON.stringify(value, (key, part: unknown) => {
+    if (items && kind.depth === 1) {
       if (key === "" ? !Array.isArray(part) : typeof part !== items)
         invalid(name, "an array of " + items + "s")
     } else if (
@@ -109,6 +109,16 @@ function encodeJson(value: unknown, kind: NonNullable<Leaf["json"]>, name: strin
     }
     return part
   })
+  function check(row: unknown, depth: number): void {
+    if (!Array.isArray(row)) return invalid(name, "an array matching " + kind.type)
+    if (depth === 1 && !items) return
+    for (const item of row) {
+      if (depth > 1) check(item, depth - 1)
+      else if (typeof item !== items) invalid(name, "an array matching " + kind.type)
+    }
+  }
+  if (kind.depth > 1 || (kind.depth && !items)) check(JSON.parse(text), kind.depth)
+  return text
 }
 
 function pathText(value: unknown, name: string) {

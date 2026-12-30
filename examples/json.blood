@@ -7,3 +7,7 @@ pub fn copy_json(value: std.json.Value) -> std.json.Value { value.clone() }
 pub fn labels(values: Vec<str>) -> Vec<str> { values.clone() }
 
 pub fn flags(values: Vec<bool>) -> Vec<bool> { values.clone() }
+
+pub fn matrix(rows: Vec<Vec<str>>) -> Vec<Vec<str>> { rows.clone() }
+
+pub fn groups(values: Vec<std.json.Value>) -> Vec<std.json.Value> { values.clone() }

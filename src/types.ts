@@ -13,7 +13,20 @@ export const numeric = {
 export type Numeric = keyof typeof numeric
 export type ScalarType = Numeric | "bool"
 export type Slice = `[${Numeric}]`
-export type Vector = `Vec<${Numeric | "str" | "bool"}>`
+type JsonElement = "str" | "bool" | "std.json.Value"
+type JsonVector = `Vec<${JsonElement}>` | `Vec<Vec<${string}>>`
+export type Vector = `Vec<${Numeric}>` | JsonVector
+
+export function jsonVector(type: string) {
+  let element = type
+  let depth = 0
+  while (element.startsWith("Vec<") && element.endsWith(">")) {
+    depth++
+    element = element.slice(4, -1)
+  }
+  if (element !== "std.json.Value" && !(depth && (element === "str" || element === "bool"))) return
+  return { type, element: element as JsonElement, depth }
+}
 export type PlainType = ScalarType | "str" | Slice | Vector | "()"
 type OptionType = `Option<${Exclude<PlainType, "()">}>`
 export type AtomicType = PlainType | OptionType
@@ -104,7 +117,7 @@ export type Leaf = {
   optional: boolean
   opaque?: boolean
   encoding?: "latin1" | "utf16" | "path"
-  json?: "std.json.Value" | "Vec<str>" | "Vec<bool>"
+  json?: NonNullable<ReturnType<typeof jsonVector>>
   enumeration?: EnumType
   callback?: CallbackType & { symbol: string }
 }
@@ -183,8 +196,8 @@ export function shape(type: BloodType): Shape {
     }
   const optional = type.startsWith("Option<")
   const plain = optional ? type.slice(7, -1) : type
-  if (plain === "std.json.Value" || plain === "Vec<str>" || plain === "Vec<bool>")
-    return { kind: "leaf", type: "str", optional, json: plain }
+  const json = jsonVector(plain)
+  if (json) return { kind: "leaf", type: "str", optional, json }
   if (plain === "()" || plain === "str" || isScalar(plain))
     return { kind: "leaf", type: plain, optional }
   const element = plain.slice(plain.startsWith("[") ? 1 : 4, -1) as Numeric

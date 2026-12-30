@@ -1,6 +1,7 @@
 import {
   isNumeric,
   isScalar,
+  jsonVector,
   type RecordType,
   type EnumType,
   type TaggedType,
@@ -322,7 +323,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
   }
 
   const substitutions = new Map<string, BloodType>()
-  function type(position: "parameter" | "return" | "field"): BloodType {
+  function type(position: "parameter" | "return" | "field", depth = 0): BloodType {
     const start = tokens[cursor]?.start ?? limit
     const word = peek()
     cursor++
@@ -363,17 +364,27 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       case "[":
       case "Vec": {
         if (word === "Vec") expect("<")
+        if (depth >= 32) fail(start, "Use at most 32 vector dimensions.")
         const name = peek()
-        const element = position !== "field" && name ? (substitutions.get(name) ?? name) : name
-        if (word === "Vec" && (element === "str" || element === "bool")) {
-          cursor++
-          expect(">")
-          return `Vec<${element}>`
+        const nested = word === "Vec" && (name === "Vec" || name === "std")
+        const element = nested
+          ? type(position, depth + 1)
+          : position !== "field" && name
+            ? (substitutions.get(name) ?? name)
+            : name
+        if (word === "Vec" && typeof element === "string") {
+          const vector = jsonVector(`Vec<${element}>`)
+          if (vector) {
+            if (vector.depth > 32) fail(start, "Use at most 32 vector dimensions.")
+            if (!nested) cursor++
+            expect(">")
+            return vector.type as BloodType
+          }
         }
         if (!isNumeric(element))
           return fail(
             start,
-            "Use a numeric element type in a slice or vector. Vec also accepts str and bool.",
+            "Use a numeric element type in a slice or vector. Nested vectors need str, bool or std.json.Value elements.",
           )
         cursor++
         expect(word === "[" ? "]" : ">")

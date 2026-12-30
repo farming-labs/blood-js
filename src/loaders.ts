@@ -124,11 +124,11 @@ function declaration(type: BloodType): string {
   if (value.encoding) return "string"
   const t = value.type
   const js = value.json
-    ? value.json === "std.json.Value"
-      ? "$JsonValue"
-      : value.json === "Vec<str>"
-        ? "string[]"
-        : "boolean[]"
+    ? (value.json.element === "std.json.Value"
+        ? "$JsonValue"
+        : value.json.element === "str"
+          ? "string"
+          : "boolean") + "[]".repeat(value.json.depth)
     : t === "array"
       ? "globalThis." + numeric[value.element!][1]
       : t === "str"
@@ -165,7 +165,7 @@ function members(mod: BloodModule, owner: string) {
 function declarations(mod: BloodModule, wasm = false) {
   const types = new Map<string, string>()
   function collect(type: BloodType) {
-    if (type === "std.json.Value")
+    if (typeof type === "string" && type.includes("std.json.Value"))
       types.set(
         "$JsonValue",
         "export type $JsonValue = null | boolean | number | string | $JsonValue[] | { [key: string]: $JsonValue }\n",

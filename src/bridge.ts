@@ -108,8 +108,8 @@ function wrapper(
     if (value.opaque) return `${namespace}.JSValue { slot: ${arg} }`
     let expression = arg
     if (value.json) {
-      const empty = value.json === "std.json.Value" ? "std.json.Value.Null" : "std.Vec.new()"
-      expression = `std.json.decode_bytes<${value.json}>(${arg}) catch { _ => { assert false; ${empty} } }`
+      const empty = value.json.depth === 0 ? "std.json.Value.Null" : "std.Vec.new()"
+      expression = `std.json.decode_bytes<${value.json.type}>(${arg}) catch { _ => { assert false; ${empty} } }`
     } else if (type === "str") {
       expression = local("text")
       prelude.push(
@@ -127,7 +127,7 @@ function wrapper(
     if (value.encoding === "latin1") return `${namespace}.Latin1String { bytes: ${expression} }`
     if (value.optional) {
       const option = local("optional")
-      const inner = value.json ?? (type === "array" ? `Vec<${element}>` : type)
+      const inner = value.json?.type ?? (type === "array" ? `Vec<${element}>` : type)
       prelude.push(
         `let ${option}: Option<${inner}> = if ${present} { .Some(${expression}) } else { .None }`,
       )

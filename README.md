@@ -242,17 +242,19 @@ console.log([...units("海")]) // [28023]
 
 ### Read JSON and ordinary arrays
 
-[json.blood](examples/json.blood) uses Blood's `std.json.Value` to inspect a nested JS value, `Vec<str>` for a string array and `Vec<bool>` for a boolean array. Numeric vectors keep their typed arrays.
+[json.blood](examples/json.blood) uses Blood's `std.json.Value` to inspect a nested JS value, `Vec<str>` for a string array and `Vec<bool>` for a boolean array. Nest vectors of these three types up to 32 levels. For example, `Vec<Vec<str>>` maps to `string[][]` and `Vec<std.json.Value>` accepts mixed JSON elements. Numeric vectors keep their typed arrays and support one dimension.
 
 ```js
-import { count, flags, labels } from "./examples/json.blood"
+import { count, flags, groups, labels, matrix } from "./examples/json.blood"
 
 console.log(count({ city: "Addis Ababa", online: true })) // 2n
 console.log(labels(["a", "b"])) // ["a", "b"]
 console.log(flags([true, false])) // [true, false]
+console.log(matrix([["a", "b"], []])) // [["a", "b"], []]
+console.log(groups([null, "x", 42])) // [null, "x", 42]
 ```
 
-The adapter serializes once on the caller's thread. Getters and `toJSON` can run. Pass plain JSON data with finite numbers. Cycles, unsupported values, sparse arrays and mixed vector element types throw. JSON copies values and follows JavaScript number precision and enumerable string keys. For object identity, use `JSValue`.
+The adapter serializes once on the caller's thread. Getters and `toJSON` can run. Pass plain JSON data with finite numbers. Cycles, unsupported values, sparse arrays and elements of the wrong type or depth throw. JSON copies values and follows JavaScript number precision and enumerable string keys. For object identity, use `JSValue`.
 
 ### Pass a JavaScript value through Blood
 
