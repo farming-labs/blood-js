@@ -93,7 +93,7 @@ test("rejects unsupported or ambiguous entry points", () => {
     ["pub fn dup(a: str, a: i32) {}", /duplicate.*a/i],
     ["pub fn Type.method() {}", /method/i],
     ["pub fn f<T>(value: T) -> T { value }", /generic/i],
-    ["pub fn f(n: Vec<u8>) {}", /Vec/],
+    ["pub fn f(n: Vec<str>) {}", /numeric element/],
     ["pub fn f() -> [u8] { [] }", /\[u8\]/],
     ["pub fn f(n: ()) {}", /\(\)/],
     ["pub fn f(n: Option<Option<i32>>) {}", /Option/],

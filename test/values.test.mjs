@@ -31,10 +31,12 @@ ${Object.keys(arrays)
   .map(
     (t) => `
 pub fn copy_${t}(data: [${t}]) -> Vec<${t}> { data.to_vec() }
+pub fn owned_${t}(data: Vec<${t}>) -> Vec<${t}> { data.clone() }
 pub fn single_${t}(n: ${t}) -> ${t} { n }`,
   )
   .join("\n")}
 pub fn queued(data: [i16]) -> Vec<i16> { data.to_vec() }
+pub fn nullable(data: Option<Vec<u16>>) -> Option<Vec<u16>> { data.clone() }
 pub fn label(text: Option<str>) -> Option<str> { text.clone() }
 pub fn find(ok: bool) -> Option<Vec<u16>> {
     if ok { .Some([0u16,65535u16].to_vec()) } else { .None }
@@ -58,7 +60,7 @@ pub fn checked(n: i32) -> i32 fails { Fault } {
     entry,
     outDir: join(root, "node"),
     release: true,
-    async: ["queued", "text_error"],
+    async: ["queued", "text_error", "nullable"],
   })
   native = createRequire(import.meta.url)(n.binary)
   const w = buildWasm({ entry, outDir: join(root, "web"), release: true })
@@ -68,6 +70,30 @@ after(() => rmSync(root, { recursive: true, force: true }))
 
 for (const target of ["native", "web"]) {
   const get = () => (target === "native" ? native : web)
+  test(target + " accepts owned vectors and distinguishes empty optional inputs", async () => {
+    const m = get()
+    for (const [key, View] of Object.entries(arrays)) {
+      const big = key === "i64" || key === "u64"
+      const input = View.from(big ? [0n, 2n, 5n, 0n] : [0, 2, 5, 0])
+      const copy = m["owned_" + key](input.subarray(1, 3))
+      input.fill(big ? 0n : 0)
+      assert.deepEqual([...copy], big ? [2n, 5n] : [2, 5])
+    }
+    assert.equal(await m.nullable(null), null)
+    assert.deepEqual(await m.nullable(new Uint16Array()), new Uint16Array())
+    const source = Uint16Array.of(0, 42, 0)
+    const work = m.nullable(source.subarray(1, 2))
+    structuredClone(source, { transfer: [source.buffer] })
+    assert.deepEqual(await work, Uint16Array.of(42))
+    for (const input of [
+      source,
+      new Uint16Array(new SharedArrayBuffer(2)),
+      Uint8Array.of(1),
+      undefined,
+    ]) {
+      await assert.rejects(async () => m.nullable(input), { code: "ERR_INVALID_ARG_TYPE" })
+    }
+  })
   test(target + " validates narrow integers and numeric views without losing offsets", () => {
     const m = get()
     for (const [type, ArrayType] of Object.entries(arrays)) {

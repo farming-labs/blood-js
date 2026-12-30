@@ -266,8 +266,6 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         expect(word === "[" ? "]" : ">")
         if (word === "[" && position !== "parameter")
           fail(start, `Return Vec<${element}> instead of a borrowed [${element}].`)
-        if (word === "Vec" && position === "parameter")
-          fail(start, `Accept [${element}] instead of Vec<${element}> as input.`)
         return word === "[" ? `[${element}]` : `Vec<${element}>`
       }
       case "(": {

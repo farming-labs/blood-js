@@ -99,3 +99,11 @@
 **Design.** Encode strings as UTF-8. Copy inputs before calling JS. Copy a returned string or selected byte range into per-callback storage before resuming Blood. Report its length and transfer it into a newly allocated Blood buffer. Release temporary storage after copying or on any earlier exit. Use the same protocol in WebAssembly.
 
 **Verification.** Check repeated calls with different lengths, Unicode and embedded NUL, empty data, offset views, detached or shared buffers, mutation after return, async cancellation and invalid replies. Exercise Node, Chrome and TypeScript.
+
+## D012. Accept owned numeric vectors as arguments.
+
+**Problem.** The binding can construct a vector in a record and return it, yet rejects the same type as a top-level input. This also blocks optional vector inputs.
+
+**Design.** Reuse the checked view copy and the existing record conversion to produce `Vec<T>` in Blood. Prefer a slice when the function only reads the input. Preserve `null` independently of a zero-length buffer. Keep the exact typed array and range checks.
+
+**Verification.** Test each numeric vector type, optional vectors, offset, shared and detached views, synchronous and async calls and a browser build.
