@@ -119,7 +119,7 @@ function declaration(type: BloodType): string {
   const t = value.type
   const js =
     t === "array"
-      ? numeric[value.element!][1]
+      ? "globalThis." + numeric[value.element!][1]
       : t === "str"
         ? "string"
         : t === "bool"
@@ -205,16 +205,16 @@ function declarations(mod: BloodModule, wasm = false) {
         `${documentation(fn, "  ")}  static ${member.name}${signature(fn)}: ${declaration(fn.result)}`,
       ]
     })
-    methods.push("  dispose(): void", "  [Symbol.dispose](): void")
+    methods.push("  dispose(): void", "  [globalThis.Symbol.dispose](): void")
     types.set(
       owner,
       `export ${wasm ? "interface" : "declare class"} ${owner} {\n${methods.join("\n")}\n}\n`,
     )
   }
-  return (
+  const text =
     (owners.length ? '/// <reference lib="esnext.disposable" />\n' : "") +
     [...types.values()].join("")
-  )
+  return { text, types }
 }
 
 export function renderDeclarations(
@@ -234,13 +234,15 @@ export function renderDeclarations(
     })
     return `  readonly ${owner}: {\n${statics.join("\n")}\n  }\n`
   })
+  const declared = prefix.startsWith("export") ? declarations(mod) : undefined
+  const promise = declared?.types.has("Promise") ? "globalThis.Promise" : "Promise"
   return (
-    (prefix.startsWith("export") ? declarations(mod) : constructors.join("")) +
+    (declared?.text ?? constructors.join("")) +
     mod.functions
       .filter((fn) => !fn.member)
       .map((fn) => {
         const ret = declaration(fn.result)
-        const out = asyncNames.has(fn.name) ? `Promise<${ret}>` : ret
+        const out = asyncNames.has(fn.name) ? `${promise}<${ret}>` : ret
         return `${documentation(fn, prefix.startsWith("export") ? "" : "  ")}${prefix}${fn.name}${signature(fn, asyncNames.has(fn.name))}: ${out}\n`
       })
       .join("")
@@ -265,6 +267,8 @@ export function renderWasmLoaders(mod: BloodModule, binary: string): Record<stri
     bloodJs: { binary },
   }
   const functions = mod.functions.map(binding)
+  const declared = declarations(mod, true)
+  const bindings = declared.types.has("Bindings") ? "$Bindings" : "Bindings"
   return {
     "package.json": JSON.stringify(manifest, null, 2) + "\n",
     "index.js": `import { instantiateModule } from "./runtime.js"
@@ -274,10 +278,10 @@ export function instantiate(bytes) {
 }
 `,
     "runtime.js": readFileSync(new URL("./browser.js", import.meta.url), "utf8"),
-    "index.d.ts": `${declarations(mod, true)}export interface Bindings {
+    "index.d.ts": `${declared.text}export interface ${bindings} {
 ${renderDeclarations(mod, new Set(), "  ")}}
-export declare const url: URL
-export declare function instantiate(bytes: ArrayBuffer | Uint8Array<ArrayBuffer>): Promise<Bindings>
+export declare const url: globalThis.URL
+export declare function instantiate(bytes: globalThis.ArrayBuffer | globalThis.Uint8Array<globalThis.ArrayBuffer>): globalThis.Promise<${bindings}>
 `,
   }
 }

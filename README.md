@@ -249,6 +249,8 @@ Server modules can import `./math.blood`. Production builds optimize by default.
 
 ## Browser WebAssembly
 
+The generated module exports the instance type as `Bindings`. If your Blood API already exports a type named `Bindings`, the instance type is `$Bindings`. You can always infer it with `Awaited<ReturnType<typeof instantiate>>`.
+
 Use a Clang build with the WebAssembly backend and `wasm-ld`. See [toolchain setup](docs/deployment.md). Build this target explicitly.
 
 ```sh

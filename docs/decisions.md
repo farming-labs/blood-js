@@ -123,3 +123,11 @@
 **Design.** Keep strings for enums made entirely of unit variants. For mixed or data-carrying enums, generate a TypeScript discriminated union with a literal `tag`. A single positional field becomes `value`, several fields become a tuple and named fields become a nested object. Unit cases omit `value`. Pass a checked variant index and a fixed set of argument slots across the ABI. Only inspect, copy or decode the selected payload. Keep the same representation on native workers and in WebAssembly.
 
 **Verification.** Round-trip all forms through the raw addon, an async export and a browser. Include nested records, offset views, empty strings, missing or inherited fields, throwing getters, invalid tags and a second valid call. Check TypeScript narrowing and rejection of mismatched payloads. Reject recursive layouts and borrowed fields at the declaration.
+
+## D015. Keep Blood type names distinct from the host's types.
+
+**Problem.** A public `Promise` or `Uint8Array` in Blood can change the meaning of a generated declaration. A public `Bindings` can also collide with the WebAssembly module interface.
+
+**Design.** Preserve public names. Qualify host types through `globalThis` where needed. If a user type occupies `Bindings`, give the generated interface the name `$Bindings`. Blood identifiers cannot start with a dollar sign.
+
+**Verification.** Type-check a strict consumer that uses both the Blood types and the corresponding host types, including the result of an async call, a typed view and the object returned by `instantiate`. Check that an ordinary module still exports `Bindings`.
