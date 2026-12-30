@@ -112,7 +112,11 @@ export function compileWasm(
   release: boolean,
 ) {
   prepare(cwd, mod, source, true)
-  const cc = process.env.BLOOD_WASM_CC
+  const local = join(homedir(), ".local", "opt", "wasi-sdk")
+  const sdk =
+    process.env.WASI_SDK_PATH ?? (existsSync(join(local, "bin/clang")) ? local : undefined)
+  const cc = process.env.BLOOD_WASM_CC ?? process.env.BLOOD_CC ?? (sdk && join(sdk, "bin/clang"))
+  const ld = process.env.BLOOD_WASM_LD ?? (sdk && join(sdk, "bin/wasm-ld"))
   compileBlood(
     cwd,
     [
@@ -125,7 +129,10 @@ export function compileWasm(
       "-o",
       binary,
     ],
-    cc === undefined ? {} : { BLOOD_CC: executable(cc) },
+    {
+      ...(cc !== undefined && { BLOOD_CC: executable(cc) }),
+      ...(ld !== undefined && { BLOOD_WASM_LD: executable(ld) }),
+    },
   )
 }
 

@@ -60,7 +60,7 @@ export BLOOD_WASM_CC="$(brew --prefix llvm)/bin/clang"
 export BLOOD_WASM_LD="$(brew --prefix lld)/bin/wasm-ld"
 ```
 
-On Linux, use Clang and LLD from your distribution. Set the same variables to their executable paths if needed. These overrides let the browser and native builds use different compilers. The [WASI SDK](https://github.com/WebAssembly/wasi-sdk/releases) also supplies these tools. The target is `wasm32-unknown-unknown` and the generated module needs no WASI host.
+On Linux, use Clang and LLD from your distribution. Set the same variables to their executable paths if needed. These overrides let the browser and native builds use different compilers. The [WASI SDK](https://github.com/WebAssembly/wasi-sdk/releases) also supplies these tools. Point `WASI_SDK_PATH` at an extracted SDK or install it under `~/.local/opt/wasi-sdk`. Explicit compiler and linker variables take precedence. The target is `wasm32-unknown-unknown` and the generated module needs no WASI host.
 
 ```sh
 node dist/cli.js build examples/math.blood --wasm --release -o .blood-js/web
