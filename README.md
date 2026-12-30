@@ -20,7 +20,7 @@ Use the import hook in development. For production, build once and import the ge
 
 ## Try it from source
 
-Use Node 22.15+ on the 22.x line or 23.5+, pnpm, Blood 0.0.27, Clang 16 or newer and Node headers. Start on macOS arm64 or a glibc Linux host on x64 or arm64. The [CI runs](https://github.com/farming-labs/blood-js/actions/workflows/ci.yml) show the exact host checks. No npm release is required.
+Use Node 22.15+ on the 22.x line or 23.5+, pnpm, Blood 0.0.27, Clang 16 or newer and Node headers. Start on macOS arm64 or a glibc Linux host on x64 or arm64. Use [cross-compilation](docs/deployment.md#cross-compile-for-linux) to target Linux with glibc or musl. The [CI runs](https://github.com/farming-labs/blood-js/actions/workflows/ci.yml) show the exact host checks. No npm release is required.
 
 ```sh
 git clone https://github.com/farming-labs/blood-js.git
@@ -92,7 +92,7 @@ To use the CLI in another project, [install the local tarball](docs/deployment.m
 
 ### Package several native targets
 
-Build once on each target using the same source and `--async` selections. Copy the complete build directories to one machine, then run the following.
+Build once per target using the same source and `--async` selections. Copy the complete build directories to one machine, then run the following.
 
 ```sh
 node dist/cli.js artifacts builds/macos builds/linux-x64 builds/linux-arm64 -o .blood-js/combined

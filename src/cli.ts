@@ -13,6 +13,7 @@ import {
 import { basename, dirname, join, resolve, sep } from "node:path"
 import { parseArgs } from "node:util"
 import { build, buildWasm, collectArtifacts, generateTypes } from "./index.js"
+import { isNativeTarget, targets } from "./targets.js"
 import { findProject } from "./project.js"
 
 const help = `Compile Blood functions into a native Node.js addon.
@@ -27,6 +28,8 @@ A package.blood above the entry enables offline package and workspace resolution
 
   -o, --out-dir <dir>  Write the addon, loaders and types here (default dist)
       --release        Build optimized code
+      --target <tag>   Native destination (default host). Linux cross builds use Zig.
+                       ${targets.join(", ")}
       --wasm           Build a browser WebAssembly module instead of a Node addon
       --async <name>   Run one export on a worker and return a Promise (repeatable)
       --watch          Rebuild after source or dependency edits. Restart Node to reload.
@@ -194,12 +197,18 @@ function main(args: string[]) {
       async: { type: "string", multiple: true, default: [] },
       watch: { type: "boolean" },
       wasm: { type: "boolean" },
+      target: { type: "string" },
     },
   })
   if (positionals.length > 1 || positionals[0] === "")
     throw new UsageError("Pass one Blood entry file.")
   if (values["out-dir"] === "") throw new UsageError("Pass a directory to `--out-dir`.")
   if (values.async.includes("")) throw new UsageError("Pass a function name to `--async`.")
+  const target = values.target
+  if (target !== undefined && (cmd === "types" || values.wasm || !isNativeTarget(target)))
+    throw new UsageError(
+      "Use --target only on native builds with one of " + targets.join(", ") + ".",
+    )
   if (values.wasm && values.async.length)
     throw new UsageError("Remove `--async` when building with `--wasm`.")
   if (cmd === "types" && (values.wasm || values.release || values["out-dir"])) {
@@ -211,6 +220,7 @@ function main(args: string[]) {
     const options = {
       entry,
       ...(values["out-dir"] && { outDir: values["out-dir"] }),
+      ...(target !== undefined && { target }),
       release: values.release,
     }
     const result = values.wasm ? buildWasm(options) : build({ ...options, async: values.async })

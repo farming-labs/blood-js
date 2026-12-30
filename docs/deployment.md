@@ -2,14 +2,14 @@
 
 ## Set up the builder
 
-Use a matching host for each native package. The current build accepts Apple silicon on macOS and glibc Linux on x64 or arm64. Windows, Intel Macs and musl are outside this build matrix. Check the [workflow](../.github/workflows/ci.yml) and its [results](https://github.com/farming-labs/blood-js/actions/workflows/ci.yml) before choosing an image.
+Start on Apple silicon or Linux x64 or arm64 with glibc. You can also [cross-compile for Linux](#cross-compile-for-linux). Windows and Intel Macs are outside this build matrix. Check the [workflow](../.github/workflows/ci.yml) and its [results](https://github.com/farming-labs/blood-js/actions/workflows/ci.yml) before choosing an image.
 
 1. Install Node.js with its development headers. Use Node 22.15 or newer on the 22.x line, or Node 23.5 or newer. Use pnpm 10.9 to work on this repository.
 2. Install [Blood 0.0.27](https://github.com/anomalyco/blood/releases/tag/v0.0.27) with its matching standard library. Check `blood --version`. The builder checks `BLOOD_BIN`, then `PATH`, then `~/.blood/bin/blood`.
 3. Install Clang 16 or newer for Blood. On macOS use the Command Line Tools. On Ubuntu install Clang, LLD and the build-essential packages. Set `BLOOD_CC` to the Clang executable if it is outside `PATH`. The Node adapter uses `cc` unless you set `CC`. Set `NODE_INCLUDE_DIR` to the directory containing `node_api.h` if your headers live outside the Node installation.
 4. Run `pnpm install --frozen-lockfile` and `pnpm build` in this repository.
 
-Native builds use the Blood compiler's generic CPU selection unless you set `BLOOD_CPU`. The generated package uses Node-API 8. The operating system, architecture and system library versions still matter. Build on your deployment image or the oldest compatible target you support. Cross-compilation is outside the current CLI.
+Native builds use the Blood compiler's generic CPU selection unless you set `BLOOD_CPU`. The generated package uses Node-API 8. The operating system, architecture and system library versions still matter. Build on your deployment image or the oldest compatible target you support.
 
 ### Use the CLI in another project
 
@@ -50,9 +50,34 @@ The package name comes from the namespace. Its generated `0.0.0` version is for 
 
 A rebuild replaces files after compilation succeeds. An already running process keeps the version it loaded. To roll back, restore a complete previous package and restart the process. Remove a generated directory only after you have confirmed its ownership and stopped using it.
 
+## Cross-compile for Linux
+
+Omit `--target` to build for the current machine. Use `--target` to select a deployment CPU and C library. The Linux tags are `linux-x64-gnu`, `linux-arm64-gnu`, `linux-x64-musl` and `linux-arm64-musl`. Use `gnu` for glibc and `musl` for Alpine. Build `darwin-arm64` on Apple silicon.
+
+A cross build needs LLVM's `llvm-ar` on `PATH` or in `BLOOD_LLVM_BIN` and [Zig](https://ziglang.org/download/) on `PATH` or at the executable path in `ZIG`. Keep Clang installed for Blood. The builder passes a target triple to Blood and uses `zig cc` for the Node adapter and Linux link step. A matching host build uses the regular C compiler. Use the generic CPU default.
+
+```sh
+blood-js build examples/math.blood --release --async sum --target linux-arm64-gnu -o builds/linux-arm64-gnu
+```
+
+```js
+import { build } from "blood-js"
+
+const result = build({
+  entry: "examples/math.blood",
+  target: "linux-x64-musl",
+  release: true,
+  async: ["sum"],
+  outDir: "builds/linux-x64-musl",
+})
+console.log(result.binary)
+```
+
+Keep one output directory per target. Cross builds check the linked file before replacing a working package. Load it in a Node process on the destination. A successful link cannot check the deployment image's runtime libraries. The Vite plugin and direct source imports build for the running host. WebAssembly uses `--wasm` without a native target.
+
 ## Combine native builds
 
-Run the same build command on each target. Keep the checkout, line endings, builder version and async options identical. Copy each complete output directory to a separate location such as `builds/macos` or `builds/linux-x64`. Use trusted inputs only.
+Build once per target. Keep the checkout, line endings, builder version and async options identical. Copy each complete output directory to a separate location such as `builds/macos` or `builds/linux-x64`. Use trusted inputs only.
 
 ```sh
 blood-js artifacts builds/macos builds/linux-x64 -o combined
@@ -72,9 +97,9 @@ const result = collectArtifacts({
 console.log(result.binaries)
 ```
 
-The collector checks source and binary hashes, file headers, exports, generated loaders and matching declarations without loading foreign code. Hashes detect mistakes and do not authenticate a build. Give it a fresh destination when changing the set of targets. The generated manifest lists paths under `bloodJs.binaries`. The loader selects the current platform and CPU, checks for glibc on Linux and throws `ERR_BLOOD_BINARY` if no target matches. Build and test on the actual target to confirm system library compatibility.
+The collector checks source and binary hashes, file headers, exports, generated loaders and matching declarations without loading foreign code. Hashes detect mistakes and do not authenticate a build. Give it a fresh destination when changing the set of targets. The generated manifest lists paths under `bloodJs.binaries`. The loader selects the current platform and CPU, identifies glibc or the musl loader on Linux and throws `ERR_BLOOD_BINARY` if no target matches. Build and test on the actual target to confirm system library compatibility.
 
-To check the distribution, build `examples/tasks.blood` with `--release` on all three hosts. Assemble and pack it once as above. Run the [consumer check](../test/hosts.mjs) from this checkout on each host with the same tarball.
+To check the distribution, build `examples/tasks.blood` with `--release` on the three CI hosts. Assemble and pack it once as above. Run the [consumer check](../test/hosts.mjs) from this checkout on each host with the same tarball.
 
 ```sh
 node test/hosts.mjs /tmp/tasks-0.0.0.tgz

@@ -16,7 +16,10 @@ import { exportedNames } from "./types.js"
 import { parseModule } from "./signatures.js"
 import { stageProject } from "./project.js"
 
+import { isNativeTarget, targets, type NativeTarget } from "./targets.js"
+
 export { BuildError } from "./compiler.js"
+export type { NativeTarget } from "./targets.js"
 
 export interface WasmBuildOptions {
   /** A .blood file in a package or on its own. Its public functions become the addon's exports. */
@@ -28,6 +31,8 @@ export interface WasmBuildOptions {
 }
 
 export interface BuildOptions extends WasmBuildOptions {
+  /** Native destination. Defaults to the running host. Cross-build Linux with Zig. */
+  target?: NativeTarget
   /** Functions to run on Node's worker pool and expose as Promises. */
   async?: readonly string[]
 }
@@ -192,7 +197,16 @@ function compile(options: BuildOptions, wasm: boolean): WasmBuildResult {
       "Remove --async and @js async. Node's worker pool is unavailable in WebAssembly.",
     )
   }
-  const binary = wasm ? `${mod.namespace}.wasm` : `${mod.namespace}.${platformTag()}.node`
+  if (options.target !== undefined && (wasm || !isNativeTarget(options.target))) {
+    throw new BuildError(
+      "ERR_BLOOD_TARGET",
+      wasm
+        ? "Remove the native target when building WebAssembly."
+        : `Choose a native target from ${targets.join(", ")}.`,
+    )
+  }
+  const platform = wasm ? undefined : (options.target ?? platformTag())
+  const binary = wasm ? `${mod.namespace}.wasm` : `${mod.namespace}.${platform}.node`
   const loaders = wasm ? renderWasmLoaders(mod, binary) : renderLoaders(mod, asyncNames, binary)
   let sources = [entry]
   stagePackage(outDir, binary, loaders, (work, stage) => {
@@ -202,7 +216,7 @@ function compile(options: BuildOptions, wasm: boolean): WasmBuildResult {
     const release = options.release ?? false
     if (wasm) compileWasm(work, target, mod, source, release, project)
     else {
-      compileNative(work, target, mod, source, asyncNames, release, project)
+      compileNative(work, target, mod, source, asyncNames, release, platform!, project)
       loaders["package.json"] = renderLoaders(mod, asyncNames, binary, {
         sourceHash: project?.sourceHash ?? digest(source),
         sha256: digest(readFileSync(target)),

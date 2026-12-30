@@ -17,6 +17,7 @@ import { fileURLToPath, pathToFileURL } from "node:url"
 import { createHash } from "node:crypto"
 import { runInNewContext } from "node:vm"
 import * as api from "blood-js"
+import { targetOf } from "../dist/targets.js"
 import { platformTag } from "../dist/compiler.js"
 import { renderNativePackage } from "../dist/loaders.js"
 
@@ -104,17 +105,58 @@ test("assembly refuses mixed, stale, tampered and linked inputs without touching
   assert.equal(readFileSync(join(dest, "keep"), "utf8"), "mine")
 })
 
+function elf(machine, libc) {
+  const data = Buffer.alloc(320)
+  data.writeUInt32BE(0x7f454c46)
+  data[4] = 2
+  data[5] = 1
+  data.writeUInt16LE(3, 16)
+  data.writeUInt16LE(machine, 18)
+  data.writeBigUInt64LE(64n, 32)
+  data.writeUInt16LE(56, 54)
+  data.writeUInt16LE(2, 56)
+  data.writeUInt32LE(1, 64)
+  data.writeBigUInt64LE(4096n, 80)
+  data.writeBigUInt64LE(BigInt(data.length), 96)
+  data.writeUInt32LE(2, 120)
+  data.writeBigUInt64LE(176n, 128)
+  data.writeBigUInt64LE(64n, 152)
+  data.writeBigUInt64LE(5n, 176)
+  data.writeBigUInt64LE(4352n, 184)
+  data.writeBigUInt64LE(10n, 192)
+  data.writeBigUInt64LE(64n, 200)
+  data.writeBigUInt64LE(1n, 208)
+  data.writeBigUInt64LE(1n, 216)
+  data.write(libc, 257)
+  return data
+}
+
+test("ELF selection checks the dynamic dependency and rejects ambiguous or truncated files", () => {
+  for (const [machine, arch] of [
+    [62, "x64"],
+    [183, "arm64"],
+  ]) {
+    const gnu = elf(machine, "libc.so.6")
+    const musl = elf(machine, "libc.so")
+    assert.equal(targetOf(gnu), "linux-" + arch + "-gnu")
+    assert.equal(targetOf(musl), "linux-" + arch + "-musl")
+    gnu.write("libc.so", 288)
+    assert.equal(targetOf(gnu), "linux-" + arch + "-gnu")
+    gnu.writeBigUInt64LE(1n, 224)
+    gnu.writeBigUInt64LE(32n, 232)
+    assert.equal(targetOf(gnu), undefined)
+    assert.equal(targetOf(elf(machine, "libfake.so")), undefined)
+    for (const length of [0, 48, 65, 128, 223, 275])
+      assert.equal(targetOf(musl.subarray(0, length)), undefined)
+  }
+})
+
 test("a foreign header fixture tests packaging order and never executes as an addon", () => {
   const fixture = join(dir, "foreign")
   cpSync(inputs[0], fixture, { recursive: true })
   const info = JSON.parse(readFileSync(join(fixture, "package.json"), "utf8")).bloodJs
   const target = platformTag() === "linux-x64-gnu" ? "linux-arm64-gnu" : "linux-x64-gnu"
-  const data = Buffer.alloc(64)
-  data.writeUInt32BE(0x7f454c46)
-  data[4] = 2
-  data[5] = 1
-  data.writeUInt16LE(3, 16)
-  data.writeUInt16LE(target === "linux-x64-gnu" ? 62 : 183, 18)
+  const data = elf(target === "linux-x64-gnu" ? 62 : 183, "libc.so.6")
   rmSync(join(fixture, info.binary))
   info.binary = "math." + target + ".node"
   info.sha256 = createHash("sha256").update(data).digest("hex")
@@ -154,12 +196,16 @@ test("the combined loader selects precisely one matching target or fails closed"
     "darwin-arm64": "math.darwin-arm64.node",
     "linux-x64-gnu": "math.linux-x64-gnu.node",
     "linux-arm64-gnu": "math.linux-arm64-gnu.node",
+    "linux-arm64-musl": "math.linux-arm64-musl.node",
+    "linux-x64-musl": "math.linux-x64-musl.node",
   }
   const files = renderNativePackage("math", ["add"], "", { binaries })
-  for (const [platform, arch, glibc, expected] of [
+  for (const [platform, arch, glibc, expected, sharedObjects] of [
     ["linux", "arm64", "2.39", "linux-arm64-gnu"],
     ["linux", "x64", "2.31", "linux-x64-gnu"],
     ["darwin", "arm64", undefined, "darwin-arm64"],
+    ["linux", "x64", undefined, "linux-x64-musl", ["/lib/ld-musl-x86_64.so.1"]],
+    ["linux", "arm64", undefined, "linux-arm64-musl", ["/lib/libc.musl-aarch64.so.1"]],
     ["linux", "x64"],
     ["darwin", "x64"],
     ["win32", "x64"],
@@ -171,7 +217,7 @@ test("the combined loader selects precisely one matching target or fails closed"
       process: {
         platform,
         arch,
-        report: { getReport: () => ({ header: { glibcVersionRuntime: glibc } }) },
+        report: { getReport: () => ({ header: { glibcVersionRuntime: glibc }, sharedObjects }) },
       },
       require: (name) => {
         if (name === "node:path") return require(name)

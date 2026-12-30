@@ -1,3 +1,4 @@
+import { linuxLibc } from "./targets.js"
 import { readFileSync } from "node:fs"
 import { isBuiltin } from "node:module"
 import {
@@ -52,7 +53,7 @@ export function renderNativePackage(
     ? `const file = ${JSON.stringify(info.binary)}`
     : `const binaries = ${JSON.stringify(info.binaries)}
 const libc = process.platform === "linux"
-  ? (process.report?.getReport?.().header.glibcVersionRuntime ? "-gnu" : "-unknown")
+  ? "-" + (${linuxLibc.toString()})(process.report?.getReport?.())
   : ""
 const target = host + libc
 const file = Object.hasOwn(binaries, target) ? binaries[target] : undefined

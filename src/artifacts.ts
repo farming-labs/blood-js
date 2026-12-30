@@ -3,30 +3,11 @@ import { lstatSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { BuildError } from "./compiler.js"
 import { renderNativePackage } from "./loaders.js"
+import { targetOf } from "./targets.js"
 import { isExportName } from "./signatures.js"
 
 export function digest(data: string | Buffer) {
   return createHash("sha256").update(data).digest("hex")
-}
-
-function targetOf(data: Buffer) {
-  if (data.length < 32) return
-  if (
-    data.readUInt32LE(0) === 0xfeedfacf &&
-    data.readUInt32LE(4) === 0x0100000c &&
-    data.readUInt32LE(12) === 8
-  )
-    return "darwin-arm64"
-  if (
-    data.readUInt32BE(0) !== 0x7f454c46 ||
-    data[4] !== 2 ||
-    data[5] !== 1 ||
-    data.readUInt16LE(16) !== 3
-  )
-    return
-  const arch = data.readUInt16LE(18)
-  if (arch === 62) return "linux-x64-gnu"
-  if (arch === 183) return "linux-arm64-gnu"
 }
 
 function invalid(message: string, cause?: unknown) {
@@ -48,7 +29,7 @@ function readArtifact(dir: string) {
     const { binary, sourceHash, sha256, exports: names } = info ?? {}
     const match =
       typeof binary === "string" &&
-      /^([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\.(darwin-arm64|linux-(?:x64|arm64)-gnu)\.node$/.exec(
+      /^([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\.(darwin-arm64|linux-(?:x64|arm64)-(?:gnu|musl))\.node$/.exec(
         binary,
       )
     if (

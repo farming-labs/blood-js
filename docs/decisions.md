@@ -155,3 +155,11 @@
 **Scope.** Borrow an attached, unshared typed view only for a synchronous free function with plain inputs. Keep the arguments rooted. Keep copying for workers, callbacks, JS values, methods, owned vectors and structured arguments whose getters could detach the backing store. Keep output allocation independent. The WebAssembly adapter must still copy into its own memory.
 
 **Acceptance.** Inspect generated calls and run a release addon. Check offsets, zero length, invalid types, detachment and shared storage. Detaching the source from a callback or a later getter must leave the snapshot intact. Compare against the same release fixture before this change and against a Rust addon with a borrowed slice.
+
+## D019. Select Linux native targets explicitly.
+
+**Problem.** Requiring one build machine per destination makes a combined package hard to reproduce. Two Linux systems can share a CPU but require different C libraries.
+
+**Design.** Default to a host build. Accept an explicit Linux target with x64 or arm64 and either GNU libc or musl. For another target, pass the corresponding triple to Blood and use Zig's C driver to compile and link the same Node-API adapter. Keep the default host compiler for native builds. Use each file's ELF architecture and dynamic C library dependency to check combined packages. Reject an ambiguous runtime, target, or library. Browser builds cannot select a native target.
+
+**Acceptance.** Check the CLI, API, emitted filenames, file format, architecture, library and package selection. Reject a relabeled file, unknown libc, missing tools and unsupported flags without replacing a working output. Exercise the packaged code in Linux with the C library it selected.

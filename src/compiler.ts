@@ -1,8 +1,9 @@
 import { spawnSync } from "node:child_process"
-import { existsSync, writeFileSync } from "node:fs"
+import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { delimiter, dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { isNativeTarget, linuxLibc, targetOf, targets, type NativeTarget } from "./targets.js"
 import { renderAddon } from "./addon.js"
 import { renderBridge } from "./bridge.js"
 import type { BloodModule } from "./types.js"
@@ -117,16 +118,14 @@ function nodeHeaders(): string {
   return found
 }
 
-export function platformTag(): string {
+export function platformTag(): NativeTarget {
   const { platform, arch } = process
-  if (platform === "darwin" && arch === "arm64") return "darwin-arm64"
-  if (platform === "linux" && (arch === "x64" || arch === "arm64")) {
-    const { header } = process.report.getReport() as { header: { glibcVersionRuntime?: string } }
-    if (header.glibcVersionRuntime) return `linux-${arch}-gnu`
-  }
+  const libc = platform === "linux" ? "-" + linuxLibc(process.report.getReport()) : ""
+  const host = `${platform}-${arch}${libc}`
+  if (isNativeTarget(host)) return host
   throw new BuildError(
     "ERR_BLOOD_TARGET",
-    `Unsupported native target ${platform}-${arch}. Use macOS arm64 or Linux x64/arm64 with glibc.`,
+    `Unsupported native target ${host}. Use one of ${targets.join(", ")}.`,
   )
 }
 
@@ -184,8 +183,19 @@ export function compileNative(
   source: string,
   asyncNames: ReadonlySet<string>,
   release: boolean,
+  target: NativeTarget,
   project?: Project,
 ) {
+  const cross = target !== platformTag()
+  const zig = executable(process.env.ZIG ?? "zig")
+  const hint = "Install Zig or set ZIG to its executable for a Linux cross build."
+  if (cross) {
+    if (!target.startsWith("linux-"))
+      throw new BuildError("ERR_BLOOD_TARGET", "Build darwin-arm64 on a Mac with Apple silicon.")
+    tool(zig, ["version"], cwd, hint)
+  }
+  const arch = target.includes("-arm64") ? "aarch64" : "x86_64"
+  const libc = target.endsWith("-musl") ? "musl" : "gnu"
   const headers = nodeHeaders()
   prepare(cwd, mod, source, false, project)
   writeFileSync(join(cwd, "addon.c"), renderAddon(mod, asyncNames))
@@ -195,13 +205,21 @@ export function compileNative(
     release ? "--release" : "--dev",
     "--emit",
     "staticlib",
+    ...(cross ? ["--target", `${arch}-unknown-linux-${libc}`] : []),
     "--emit-header",
     join(cwd, "bridge.h"),
     "-o",
     join(cwd, "libbridge.a"),
   ])
+  if (cross) {
+    // Zig does not accept --exclude-libs. Only Node's two registration symbols are public.
+    writeFileSync(
+      join(cwd, "exports.map"),
+      "{ global: napi_register_module_v1; node_api_module_get_api_version_v1; local: *; };\n",
+    )
+  }
   const linking =
-    process.platform === "darwin"
+    target === "darwin-arm64"
       ? [
           "-bundle",
           "-undefined",
@@ -209,11 +227,18 @@ export function compileNative(
           "-Wl,-exported_symbol,_napi_register_module_v1",
           "-Wl,-exported_symbol,_node_api_module_get_api_version_v1",
         ]
-      : ["-shared", "-Wl,--exclude-libs,ALL", "-pthread", "-ldl", "-lm"]
+      : [
+          "-shared",
+          cross ? "-Wl,--version-script=exports.map" : "-Wl,--exclude-libs,ALL",
+          "-pthread",
+          "-ldl",
+          "-lm",
+        ]
   const native = fileURLToPath(new URL("../native/", import.meta.url))
   tool(
-    executable(process.env.CC ?? "cc"),
+    cross ? zig : executable(process.env.CC ?? "cc"),
     [
+      ...(cross ? ["cc", "-target", `${arch}-linux-${libc === "gnu" ? "gnu.2.28" : "musl"}`] : []),
       "-std=c11",
       "-DNAPI_VERSION=8",
       "-fPIC",
@@ -230,6 +255,11 @@ export function compileNative(
       binary,
     ],
     cwd,
-    "Install a C compiler or set CC to its path.",
+    cross ? hint : "Install a C compiler or set CC to its path.",
   )
+  if (targetOf(readFileSync(binary)) !== target)
+    throw new BuildError(
+      "ERR_BLOOD_TARGET",
+      `The linked addon does not match ${target}. Check the C compiler and target libraries.`,
+    )
 }
