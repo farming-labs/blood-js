@@ -101,6 +101,7 @@ function renderFunction(
   const method = fn.member?.kind === "method"
   if (method) args.push("instance->handle")
   const cleanup: string[] = []
+  let localStrings = 0
   let opaque = false
   function table() {
     opaque = true
@@ -170,6 +171,13 @@ function renderFunction(
       ? `bj_retain(env, ${table()}, ${source}, &${ref})`
       : `bj_read_${type}(${params})`
     const borrow = canBorrow && element && !value.owned
+    // Bound local UTF-8 storage even for signatures with many strings.
+    const local = canBorrow && type === "str" && !value.optional && localStrings < 2
+    if (local) {
+      localStrings++
+      fields.push(`char ${ref}_utf8[BJ_LOCAL_STR_CAPACITY];`)
+      read = `bj_read_local_str(${params}, ${ref}_utf8)`
+    }
     if (element) {
       const [c, js, kind] = numeric[element]
       read = `bj_${borrow ? "borrow" : "read"}_array(${params}, ${kind}, sizeof(${c}), "a ${js}")`
@@ -184,7 +192,8 @@ function renderFunction(
     }
     checks.push(read)
     if (bytes) {
-      if (!borrow) cleanup.push(`free(${ref}.data);`)
+      if (local) cleanup.push(`if (${ref}.data != ${ref}_utf8) free(${ref}.data);`)
+      else if (!borrow) cleanup.push(`free(${ref}.data);`)
       args.push(ref + ".data", ref + ".len")
     } else args.push(ref)
   }
