@@ -94,7 +94,7 @@ This uses Node's existing pool. It does not depend on a second event loop or tra
 
 ## Functions and values
 
-Use one namespace per standalone file. The binding generator exposes explicit top-level `pub fn` declarations. Keep helpers private. Wrap generic functions, methods and functions with `needs` in concrete free functions before exporting them. The build runs offline and does not load your project's dependencies or package manifest.
+Use one namespace per standalone file. The binding generator exposes explicit top-level `pub fn` declarations. Keep helpers private. Wrap generic functions and functions with `needs` in concrete free functions before exporting them. The build runs offline and does not load your project's dependencies or package manifest.
 
 | Blood                                  | JavaScript           | Boundary                                                        |
 | -------------------------------------- | -------------------- | --------------------------------------------------------------- |
@@ -146,6 +146,26 @@ console.log(twice(40, (n) => n + 1)) // 42
 ```
 
 Callback arguments are scalars. Return a scalar or `()`. The addon validates the return value and propagates the original JavaScript exception if the callback throws. The native module stays usable. A thrown callback closes its WebAssembly instance. Use a separate instance for nested WebAssembly calls. A borrowed callback must finish on the calling thread, so the builder rejects `--async` on that export.
+
+### Keep state in Blood
+
+A public struct with a public `Type.new` function returning that struct becomes a JavaScript class. A method takes an instance as its first argument. Use `mut` for a method that changes state. Other functions on that type become static methods. See [counter.blood](examples/counter.blood).
+
+```js
+import { Counter } from "./examples/counter.blood"
+
+const count = new Counter(20)
+try {
+  console.log(count.add(22)) // 42
+  console.log(Counter.limit()) // 100
+} finally {
+  count.dispose()
+}
+```
+
+Use `node --import blood-js/register` for this source import. The raw addon, packaged loaders and browser bindings expose the same class. Private fields stay in Blood. Methods are synchronous and cannot reenter the same instance. A constructor must return its instance directly. Use a separate public record for data you pass between functions.
+
+Use `dispose()` or a `using` declaration where supported. Repeated disposal is safe. A later method call throws `ERR_BLOOD_DISPOSED`. Garbage collection is a backup for unreferenced instances.
 
 ## Vite server imports
 

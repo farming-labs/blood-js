@@ -7,6 +7,7 @@ import {
   type BloodModule,
   type BloodType,
   type Parameter,
+  type Member,
 } from "./types.js"
 
 type Token = { text: string; start: number; end?: number }
@@ -152,7 +153,19 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
 
   const visiting = new Set<string>()
   const cache = new Map<string, RecordType | EnumType>()
+  const classNames = new Set<string>()
+  for (let i = 0; i < tokens.length; i++) {
+    if (
+      tokens[i]?.text === "pub" &&
+      tokens[i + 1]?.text === "fn" &&
+      tokens[i + 3]?.text === "." &&
+      tokens[i + 4]?.text === "new"
+    )
+      classNames.add(tokens[i + 2]!.text)
+  }
   function named(id: string, start: number): RecordType | EnumType {
+    if (classNames.has(id))
+      fail(start, `Use '${id}' as a class receiver. Use a separate record for plain data.`)
     const known = cache.get(id)
     if (known) return known
     const def = definitions.get(id)!
@@ -251,13 +264,36 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     if (!namespace) error("Declare a namespace before the first public function.")
     cursor += 2
     const start = tokens[cursor]?.start ?? source.length
-    const id = name("function")
+    const owner = name("function")
+    let id = owner
+    let member: Member | undefined
+    if (take(".")) {
+      if (definitions.get(owner)?.kind !== "record" || !classNames.has(owner))
+        error(`Declare a public struct and a ${owner}.new constructor before exporting a method.`)
+      const prop = take("new") ? "new" : name("function")
+      if (["prototype", "constructor", "dispose", "length", "caller"].includes(prop))
+        error(`Rename the reserved class member '${prop}'.`)
+      member = { owner, name: prop, kind: prop === "new" ? "new" : "static" }
+      id += "." + prop
+    } else if (classNames.has(owner))
+      fail(start, `Rename '${owner}'. A class already uses this export.`)
     if (functions.some((fn) => fn.name === id))
       fail(start, `Duplicate export '${id}'. Rename one function.`)
-    if (peek() === ".") error("Export a free function instead of a method.")
     if (peek() === "<") error("Wrap the generic function in a concrete public function.")
     expect("(")
     const params: Parameter[] = []
+    if (member?.kind === "static") {
+      const save = cursor
+      const mutable = take("mut")
+      if (tokens[cursor + 1]?.text === ":" && tokens[cursor + 2]?.text === owner) {
+        cursor += 3
+        member.kind = "method"
+        member.mutable = mutable
+        if (peek() !== ")") expect(",")
+      } else cursor = save
+    }
+    if (member?.kind === "static" && member.name === "name")
+      error("Rename the reserved static member 'name'.")
     while (!take(")")) {
       if (peek() === "move" || peek() === "mut")
         error(`Remove the ${peek()} modifier from the parameter.`)
@@ -290,7 +326,13 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     const returns = take("->")
     const resultType = returns && take("Result")
     if (resultType) expect("<")
-    const result = returns ? type("return") : "()"
+    let result: BloodType
+    if (member?.kind === "new") {
+      if (!returns || resultType || !take(owner))
+        error(`Return ${owner} directly from its constructor.`)
+      result = "u64"
+    } else result = returns ? type("return") : "()"
+    let fault: string | undefined
     let failure: BloodFunction["error"]
     if (resultType) {
       expect(",")
@@ -300,9 +342,10 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     }
     if (take("fails")) {
       const row = tokens[cursor]
+      if (member?.kind === "new") error("Use a constructor without fails.")
       if (failure || row?.text !== "{") error("Use one declared fails type or a Result, not both.")
       expect("{")
-      const fault = inside(row!, () => {
+      fault = inside(row!, () => {
         const id = peek()
         cursor++
         return peek() === undefined ? id : undefined
@@ -315,7 +358,14 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       error(
         `Expected a body for '${id}'. Remove '${peek() ?? ""}' or wrap it in a plain public function.`,
       )
-    functions.push({ name: id, params, result, ...(failure && { error: failure }) })
+    functions.push({
+      name: id,
+      params,
+      result,
+      ...(failure && { error: failure }),
+      ...(fault && { fault }),
+      ...(member && { member }),
+    })
   }
   if (!functions.length) fail(0, "Add at least one 'pub fn' to the entry file.")
   return { namespace, functions }

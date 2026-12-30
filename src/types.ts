@@ -53,11 +53,20 @@ export interface Parameter {
   type: BloodType
 }
 
+export interface Member {
+  owner: string
+  name: string
+  kind: "new" | "method" | "static"
+  mutable?: boolean
+}
+
 export interface BloodFunction {
   name: string
   params: Parameter[]
   result: BloodType
   error?: "result" | "fails"
+  member?: Member
+  fault?: string
 }
 
 export interface BloodModule {
@@ -82,6 +91,8 @@ export interface Binding {
   params: { name: string; value: Shape }[]
   result: Shape
   error?: "result" | "fails"
+  member?: Member
+  fault?: string
 }
 
 export function shape(type: BloodType): Shape {
@@ -131,4 +142,11 @@ export function direct(value: Shape): value is Leaf & { type: ScalarType } {
 
 export function scalarCType(type: ScalarType) {
   return type === "bool" ? "bool" : numeric[type][0]
+}
+
+export function exportedNames(mod: BloodModule) {
+  return [...new Set(mod.functions.map((fn) => fn.member?.owner ?? fn.name))]
+}
+export function classes(mod: BloodModule) {
+  return [...new Set(mod.functions.flatMap((fn) => (fn.member ? [fn.member.owner] : [])))]
 }

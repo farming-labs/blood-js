@@ -1,0 +1,20 @@
+namespace counters
+
+pub struct Counter { priv total: i32 }
+
+pub fn Counter.new(initial: i32) -> Counter {
+    Counter { total: initial }
+}
+
+pub fn Counter.add(mut counter: Counter, amount: i32) -> i32 {
+    counter.total += amount
+    counter.total
+}
+
+pub fn Counter.value(counter: Counter) -> i32 { counter.total }
+
+pub fn Counter.label(counter: Counter, prefix: str) -> str {
+    "${prefix}: ${counter.total}"
+}
+
+pub fn Counter.limit() -> i32 { 100 }

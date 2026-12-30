@@ -11,6 +11,7 @@ import {
 import { dirname, join, resolve } from "node:path"
 import { BuildError, compileNative, compileWasm, platformTag } from "./compiler.js"
 import { renderDeclarations, renderLoaders, renderWasmLoaders } from "./loaders.js"
+import { exportedNames } from "./types.js"
 import { parseModule } from "./signatures.js"
 
 export { BuildError } from "./compiler.js"
@@ -83,9 +84,14 @@ function readEntry(options: TypeOptions) {
     })
   }
   const mod = parseModule(source, entry)
-  const names = mod.functions.map((fn) => fn.name)
+  const names = exportedNames(mod)
   const asyncNames = new Set(options.async)
   for (const name of asyncNames) {
+    if (mod.functions.some((fn) => fn.member && (fn.member.owner === name || fn.name === name)))
+      throw new BuildError(
+        "ERR_BLOOD_ASYNC",
+        `Use a free function for async work. Class '${name}' stays on its owner thread.`,
+      )
     if (
       mod.functions
         .find((fn) => fn.name === name)

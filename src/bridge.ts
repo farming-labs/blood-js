@@ -1,6 +1,7 @@
 import {
   binding,
   direct,
+  classes,
   type Binding,
   type BloodModule,
   type Shape,
@@ -113,8 +114,31 @@ function wrapper(
     return `match ${expr} { ${arms.join(", ")} }`
   }
 
+  function resultType(value: Shape): string {
+    if (value.kind === "record") return namespace + "." + value.name
+    if (value.kind === "tuple")
+      return "(" + value.fields.map((f) => resultType(f.value)).join(", ") + ")"
+    if (value.kind !== "leaf") throw new TypeError("Invalid result.")
+    if (value.enumeration) return namespace + "." + value.enumeration.name
+    const inner = value.type === "array" ? `Vec<${value.element}>` : value.type
+    return value.optional ? `Option<${inner}>` : inner
+  }
+  const member = fn.member
+  const receiver = local("receiver")
+  const handle = local("handle")
+  if (member?.kind === "method") params.push(handle + ": u64")
   const args = fn.params.map(({ value }) => input(value))
-  const call = `${namespace}.${fn.name}(${args.join(", ")})`
+  if (member?.kind === "method") args.unshift((member.mutable ? "mut " : "") + receiver)
+  let call = `${fn.error === "fails" ? "try " : ""}${namespace}.${fn.name}(${args.join(", ")})`
+  if (member?.kind === "new") {
+    prelude.push(`let ${receiver} = ${call}`)
+    call = `std.hot.box_new(move ${receiver})`
+  } else if (member?.kind === "method") {
+    const op = member.mutable ? "with_box_mut" : "with_box"
+    const t = resultType(fn.result)
+    const ret = fn.error ? `Result<${t}, ${fn.fault ? namespace + "." + fn.fault : "str"}>` : t
+    call = `std.hot.${op}<${namespace}.${member.owner}, ${ret}>(${handle}, { ${receiver} => ${call} })`
+  }
   const scalar = direct(fn.result) ? fn.result.type : undefined
   const unit = fn.result.kind === "leaf" && fn.result.type === "()"
   const result = local("result")
@@ -130,7 +154,7 @@ ${emit(fn.result, result)}
     const ctx = context()
     imports.set("failure", "context: u64, data: [u8]")
     const message = fn.error === "fails" ? '"$problem"' : "problem"
-    body = `match ${fn.error === "fails" ? "try " : ""}${call} {
+    body = `match ${call} {
     .Ok(${unit ? "_" : result}) => { ${success} },
     .Err(problem) => {
         provide { BloodJsOutput } { BloodJsOutput.failure(${ctx}, ${message}) }
@@ -163,6 +187,12 @@ export function renderBridge(mod: BloodModule, wasm = false): { manifest: string
   )
   const symbols = mod.functions.map((_, i) => `bj_fn_${i}`)
   const sections = [`namespace ${mod.namespace}.blood_js_bridge`]
+  for (const owner of classes(mod)) {
+    symbols.push("bj_drop_" + owner)
+    wrappers.push(
+      `@export("bj_drop_${owner}")\npub fn drop_${owner}(handle: u64) -> bool { std.hot.try_box_drop<${mod.namespace}.${owner}>(handle) }`,
+    )
+  }
   if (imports.size) {
     const methods = Array.from(imports, ([name, params]) => {
       symbols.push("bj_" + name)

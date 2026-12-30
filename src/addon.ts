@@ -1,5 +1,6 @@
 import {
   binding,
+  classes,
   direct,
   numeric,
   scalarCType,
@@ -46,6 +47,10 @@ function renderFunction(
   const handles: string[] = []
   const checks = [`bj_args(env, info, ${fn.params.length}, argv)`]
   const args: string[] = []
+  const owner = fn.member?.owner
+  const ctor = fn.member?.kind === "new"
+  const method = fn.member?.kind === "method"
+  if (method) args.push("instance->handle")
   const cleanup: string[] = []
   function field(type: string) {
     const id = "v" + fields.length
@@ -99,7 +104,7 @@ function renderFunction(
     } else args.push(ref)
   }
   for (const [i, param] of fn.params.entries()) input(param.value, `argv[${i}]`, param.name)
-  let assignment = ""
+  let directResult = ""
   function slot(bytes: boolean) {
     const ref = field("bj_slot")
     args.push(`(uint64_t)(uintptr_t)&${ref}`)
@@ -117,7 +122,7 @@ function renderFunction(
     const bytes = type === "str" || type === "array"
     const simple = root && direct(value)
     const ref = simple ? field(scalarCType(value.type)) : slot(bytes)
-    if (simple) assignment = ref + " = "
+    if (simple) directResult = ref
     const item = simple ? ref : ref + "." + (bytes ? "bytes" : type === "bool" ? "flag" : type)
     let result = `bj_make_${type}(env, ${item})`
     if (element) {
@@ -129,11 +134,12 @@ function renderFunction(
     return value.optional ? `${ref}.missing ? bj_make_null(env) : ${result}` : result
   }
   let convert = output(fn.result, true)
+  if (ctor) convert = `bj_attach(env, receiver, ${directResult}, &bj_type_${owner})`
   if (fn.error) {
     const error = slot(true)
     convert = `${error}.missing ? bj_throw_result(env, ${error}.bytes) : ${convert}`
   }
-  const invoke = `${assignment}bj_fn_${index}(${args.join(", ")});`
+  const invoke = `${directResult ? directResult + " = " : ""}bj_fn_${index}(${args.join(", ")});`
   const argv = `napi_value argv[${fn.params.length + 1}]${handles.length ? ", " + handles.join(", ") : ""};`
   const read = checks.join(" &&\n        ")
   const id = `bj_call_${index}`
@@ -144,6 +150,7 @@ function renderFunction(
     ${argv}
     ${fields.join("\n    ")}
     napi_value value = NULL;
+    ${ctor ? "napi_value receiver; if (!bj_new_target(env, info, &receiver)) return NULL;" : method ? "bj_instance *instance = bj_receiver(env, info, false); if (!instance) return NULL; instance->busy = true;" : ""}
     if (${read}) {
         ${invoke}
         ${
@@ -160,6 +167,7 @@ function renderFunction(
         }
     }
     ${cleanup.join("\n    ")}
+    ${method ? "instance->busy = false;" : ""}
     return value;
 }`
   }
@@ -206,12 +214,37 @@ export function renderAddon(mod: BloodModule, asyncNames: ReadonlySet<string>): 
   const callbacks = mod.functions.map((fn, i) =>
     renderFunction(binding(fn), i, asyncNames.has(fn.name), bridges),
   )
-  const descriptors = mod.functions.map(
-    ({ name }, i) =>
-      `{ .utf8name = "${name}", .method = bj_callback_${i}, .attributes = napi_default_jsproperty },`,
+  const descriptors = mod.functions.flatMap(({ name, member }, i) =>
+    member
+      ? []
+      : [
+          `{ .utf8name = "${name}", .method = bj_callback_${i}, .attributes = napi_default_jsproperty },`,
+        ],
   )
+  const owners = classes(mod)
+  const objects = owners.map((owner) => {
+    const ctor = mod.functions.findIndex(
+      (f) => f.member?.owner === owner && f.member.kind === "new",
+    )
+    const methods = mod.functions.flatMap(({ member }, i) => {
+      if (!member || member.owner !== owner || member.kind === "new") return []
+      return [
+        `{ .utf8name = "${member.name}", .method = bj_callback_${i}, .attributes = napi_default_method${member.kind === "static" ? " | napi_static" : ""} },`,
+      ]
+    })
+    methods.push(
+      '{ .utf8name = "dispose", .method = bj_close, .attributes = napi_default_method },',
+      "{ .method = bj_close, .attributes = napi_default_method },",
+    )
+    return `napi_property_descriptor methods_${owner}[] = {
+        ${methods.join("\n        ")}
+    };
+    if (!bj_define_class(env, exports, "${owner}", &bj_type_${owner}, bj_callback_${ctor}, methods_${owner}, ${methods.length})) return NULL;`
+  })
   return `#include "bridge.h"
 #include "runtime.h"
+${owners.length ? '#include "class.h"' : ""}
+${owners.map((owner) => `static const bj_class bj_type_${owner} = { .drop = bj_drop_${owner} };`).join("\n")}
 ${asyncNames.size ? '#include "async.h"' : ""}
 
 ${bridges.size ? '#include "callback.h"' : ""}
@@ -219,10 +252,15 @@ ${[...bridges.values()].join("\n\n")}
 ${callbacks.join("\n\n")}
 
 NAPI_MODULE_INIT() {
-    const napi_property_descriptor methods[] = {
+    ${
+      descriptors.length
+        ? `const napi_property_descriptor methods[] = {
         ${descriptors.join("\n        ")}
     };
-    if (!bj_ok(env, napi_define_properties(env, exports, ${descriptors.length}, methods))) return NULL;
+    if (!bj_ok(env, napi_define_properties(env, exports, ${descriptors.length}, methods))) return NULL;`
+        : ""
+    }
+    ${objects.join("\n    ")}
     return exports;
 }
 `

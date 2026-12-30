@@ -1,6 +1,15 @@
 import { readFileSync } from "node:fs"
 import { isBuiltin } from "node:module"
-import { binding, numeric, shape, type BloodModule, type BloodType } from "./types.js"
+import {
+  binding,
+  numeric,
+  shape,
+  classes,
+  exportedNames,
+  type BloodFunction,
+  type BloodModule,
+  type BloodType,
+} from "./types.js"
 
 export function packageName(namespace: string): string {
   const name = namespace.toLowerCase()
@@ -20,7 +29,7 @@ export function renderLoaders(
   asyncNames: ReadonlySet<string>,
   binaryName: string,
 ): Record<string, string> {
-  const names = mod.functions.map((fn) => fn.name)
+  const names = exportedNames(mod)
   const declarations = renderDeclarations(mod, asyncNames, "export declare function ")
 
   const cjs = `"use strict"
@@ -94,7 +103,15 @@ function declaration(type: BloodType): string {
   return js + (value.optional ? " | null" : "")
 }
 
-function declarations(mod: BloodModule) {
+function signature(fn: BloodFunction) {
+  return "(" + fn.params.map((p) => `${p.name}: ${declaration(p.type)}`).join(", ") + ")"
+}
+
+function members(mod: BloodModule, owner: string) {
+  return mod.functions.filter((fn) => fn.member?.owner === owner)
+}
+
+function declarations(mod: BloodModule, wasm = false) {
   const types = new Map<string, string>()
   function collect(type: BloodType) {
     if (typeof type === "string" || type.kind === "callback") return
@@ -117,7 +134,26 @@ function declarations(mod: BloodModule) {
     fn.params.forEach((p) => collect(p.type))
     collect(fn.result)
   }
-  return [...types.values()].join("")
+  const owners = classes(mod)
+  for (const owner of owners) {
+    const methods = members(mod, owner).flatMap((fn) => {
+      const member = fn.member!
+      if (member.kind === "method")
+        return [`  ${member.name}${signature(fn)}: ${declaration(fn.result)}`]
+      if (wasm) return []
+      if (member.kind === "new") return [`  constructor${signature(fn)}`]
+      return [`  static ${member.name}${signature(fn)}: ${declaration(fn.result)}`]
+    })
+    methods.push("  dispose(): void", "  [Symbol.dispose](): void")
+    types.set(
+      owner,
+      `export ${wasm ? "interface" : "declare class"} ${owner} {\n${methods.join("\n")}\n}\n`,
+    )
+  }
+  return (
+    (owners.length ? '/// <reference lib="esnext.disposable" />\n' : "") +
+    [...types.values()].join("")
+  )
 }
 
 export function renderDeclarations(
@@ -125,14 +161,26 @@ export function renderDeclarations(
   asyncNames: ReadonlySet<string>,
   prefix: string,
 ) {
+  const constructors = classes(mod).map((owner) => {
+    const statics = members(mod, owner).flatMap((fn) => {
+      const member = fn.member!
+      if (member.kind === "method") return []
+      return [
+        member.kind === "new"
+          ? `    new ${signature(fn)}: ${owner}`
+          : `    ${member.name}${signature(fn)}: ${declaration(fn.result)}`,
+      ]
+    })
+    return `  readonly ${owner}: {\n${statics.join("\n")}\n  }\n`
+  })
   return (
-    (prefix.startsWith("export") ? declarations(mod) : "") +
+    (prefix.startsWith("export") ? declarations(mod) : constructors.join("")) +
     mod.functions
-      .map(({ name, params, result }) => {
-        const args = params.map((p) => `${p.name}: ${declaration(p.type)}`).join(", ")
-        const ret = declaration(result)
-        const out = asyncNames.has(name) ? `Promise<${ret}>` : ret
-        return `${prefix}${name}(${args}): ${out}\n`
+      .filter((fn) => !fn.member)
+      .map((fn) => {
+        const ret = declaration(fn.result)
+        const out = asyncNames.has(fn.name) ? `Promise<${ret}>` : ret
+        return `${prefix}${fn.name}${signature(fn)}: ${out}\n`
       })
       .join("")
   )
@@ -165,7 +213,7 @@ export function instantiate(bytes) {
 }
 `,
     "runtime.js": readFileSync(new URL("./browser.js", import.meta.url), "utf8"),
-    "index.d.ts": `${declarations(mod)}export interface Bindings {
+    "index.d.ts": `${declarations(mod, true)}export interface Bindings {
 ${renderDeclarations(mod, new Set(), "  ")}}
 export declare const url: URL
 export declare function instantiate(bytes: ArrayBuffer | Uint8Array<ArrayBuffer>): Promise<Bindings>

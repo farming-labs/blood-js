@@ -2,6 +2,7 @@ import type { Binding, Leaf, Numeric, Shape } from "./types.js"
 
 type Scalar = number | bigint
 interface Runtime {
+  [key: `bj_drop_${string}`]: (handle: bigint) => number
   memory: WebAssembly.Memory
   blood_alloc(length: number, alignment: number): number
   blood_free(pointer: number, length: number): void
@@ -197,7 +198,7 @@ export async function instantiateModule(
     }
     const read = reader(ret)
     if (fallible) contexts.push(0n)
-    return (...values: unknown[]) => {
+    return (handle: bigint | undefined, ...values: unknown[]) => {
       if (!runtime) throw error("ERR_BLOOD_CLOSED")
       if (values.length !== params.length)
         throw Object.assign(
@@ -216,7 +217,7 @@ export async function instantiateModule(
         } else input(value, p.value, p.name, checked)
       })
       callbacks = borrowed
-      const inputs: Scalar[] = []
+      const inputs: Scalar[] = handle === undefined ? [] : [handle]
       const allocations: [number, number][] = []
       failure = undefined
       try {
@@ -256,5 +257,83 @@ export async function instantiateModule(
       }
     }
   }
-  return Object.fromEntries(functions.map((fn, i) => [fn.name, wrap(fn, i)]))
+  const calls = functions.map(wrap)
+  const exports: Record<string, unknown> = {}
+  for (const [index, fn] of functions.entries()) {
+    if (!fn.member) {
+      exports[fn.name] = calls[index]!.bind(null, undefined)
+      continue
+    }
+    if (fn.member.kind !== "new") continue
+    const { owner } = fn.member
+    const drop = `bj_drop_${owner}` as const
+    if (typeof runtime[drop] !== "function")
+      throw new TypeError(`Missing WebAssembly destructor for ${owner}.`)
+    const finalizers = new FinalizationRegistry<bigint>((handle) => {
+      runtime?.[drop]?.(handle)
+    })
+    const handles = new WeakMap<object, bigint>()
+    const busy = new WeakSet<object>()
+    function receiver(instance: object) {
+      const handle = handles.get(instance)
+      if (handle === undefined) throw new TypeError("Call the method on its original Blood class.")
+      if (busy.has(instance))
+        throw Object.assign(new Error("Finish this method before using the same instance."), {
+          code: "ERR_BLOOD_BUSY",
+        })
+      return handle
+    }
+    class BloodClass {
+      constructor(...args: unknown[]) {
+        const handle = calls[index]!(undefined, ...args) as bigint
+        handles.set(this, handle)
+        finalizers.register(this, handle, this)
+      }
+      dispose(...args: unknown[]) {
+        if (args.length)
+          throw Object.assign(new TypeError("Call dispose() without arguments."), {
+            code: "ERR_INVALID_ARG_COUNT",
+          })
+        const handle = receiver(this)
+        if (!handle) return
+        if (callbacks) throw new Error("Do not dispose an instance during a WebAssembly callback.")
+        if (runtime && !runtime[drop]!(handle))
+          throw Object.assign(new Error("Blood could not release the instance."), {
+            code: "ERR_BLOOD_DISPOSE",
+          })
+        handles.set(this, 0n)
+        finalizers.unregister(this)
+      }
+      [Symbol.dispose]() {
+        this.dispose()
+      }
+    }
+    Object.defineProperty(BloodClass, "name", { value: owner })
+    for (const [i, method] of functions.entries()) {
+      if (method.member?.owner !== owner || method.member.kind === "new") continue
+      const isStatic = method.member.kind === "static"
+      Object.defineProperty(isStatic ? BloodClass : BloodClass.prototype, method.member.name, {
+        value: isStatic
+          ? calls[i]!.bind(null, undefined)
+          : function (this: object, ...args: unknown[]) {
+              const handle = receiver(this)
+              if (!handle)
+                throw Object.assign(
+                  new Error("This instance is disposed. Create a new instance."),
+                  { code: "ERR_BLOOD_DISPOSED" },
+                )
+              busy.add(this)
+              try {
+                return calls[i]!(handle, ...args)
+              } finally {
+                busy.delete(this)
+              }
+            },
+        configurable: true,
+        writable: true,
+      })
+    }
+    exports[owner] = BloodClass
+  }
+  return exports
 }
