@@ -4,6 +4,7 @@
 #include <float.h>
 #include <math.h>
 #include <stdbool.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -25,6 +26,45 @@ static inline bool bj_ok(napi_env env, napi_status status) {
         napi_throw_error(env, "ERR_BLOOD_NAPI", "Node-API could not complete the native call.");
     }
     return false;
+}
+
+// Slots are scoped to a single invocation. No JS handles leave the JS thread.
+typedef struct {
+    napi_ref table;
+} bj_values;
+
+static inline bool bj_retain(napi_env env, bj_values *values, napi_value value, uint64_t *out) {
+    static _Atomic uint64_t next = 1;
+    napi_value table;
+    if (!values->table) {
+        if (!bj_ok(env, napi_create_object(env, &table)) ||
+            !bj_ok(env, napi_create_reference(env, table, 1, &values->table))) return false;
+    } else if (!bj_ok(env, napi_get_reference_value(env, values->table, &table))) return false;
+
+    *out = atomic_fetch_add_explicit(&next, 1, memory_order_relaxed);
+    char key[24];
+    snprintf(key, sizeof(key), "v%llu", (unsigned long long)*out);
+    napi_property_descriptor prop = { .utf8name = key, .value = value };
+    return bj_ok(env, napi_define_properties(env, table, 1, &prop));
+}
+
+static inline napi_value bj_lookup(napi_env env, bj_values *values, uint64_t slot) {
+    if (values->table) {
+        napi_value table, key, value;
+        bool own;
+        char name[24];
+        snprintf(name, sizeof(name), "v%llu", (unsigned long long)slot);
+        if (!bj_ok(env, napi_get_reference_value(env, values->table, &table)) ||
+            !bj_ok(env, napi_create_string_utf8(env, name, NAPI_AUTO_LENGTH, &key)) ||
+            !bj_ok(env, napi_has_own_property(env, table, key, &own))) return NULL;
+        if (own) return bj_ok(env, napi_get_property(env, table, key, &value)) ? value : NULL;
+    }
+    napi_throw_error(env, "ERR_BLOOD_VALUE", "Invalid JSValue. Use a value from the current invocation.");
+    return NULL;
+}
+
+static inline void bj_clear_values(napi_env env, bj_values *values) {
+    if (env && values->table) bj_ok(env, napi_delete_reference(env, values->table));
 }
 
 static inline bool bj_args(napi_env env, napi_callback_info info, size_t expected, napi_value *argv) {

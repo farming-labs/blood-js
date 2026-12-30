@@ -221,6 +221,19 @@ console.log(answer) // 42
 
 This Node-only export accepts an immediate value or a Promise. It runs Blood on a dedicated native thread so a callback can use Node's worker pool for I/O. Each outstanding call uses a thread. Limit concurrent calls and pass an `AbortSignal` as the last argument for work that might never settle. Aborting detaches a pending reply and suppresses later callbacks. Cancel any underlying JavaScript I/O separately. A rejected callback rejects the outer Promise with the same reason.
 
+### Pass a JavaScript value through Blood
+
+[objects.blood](examples/objects.blood) declares a `JSValue` with `/// @js opaque`. Blood can select a value or pass it back to a JavaScript callback without copying its properties.
+
+```js
+import { project } from "./examples/objects.blood"
+
+const obj = { name: Symbol() }
+console.log(project(obj, (value, key) => value[key]) === obj.name) // true
+```
+
+TypeScript exposes these values as `unknown`. Narrow them before reading properties. The slot is valid only during that invocation. Fabricated or stale slots throw `ERR_BLOOD_VALUE`. Use a typed record for fields Blood needs to read directly.
+
 ### Process a stream
 
 Use [`blood-js/streams`](docs/streams.md) to map chunks with a synchronous or asynchronous export, pipe through a transform or consume a callback as a readable stream. The [working example](examples/streams.mjs) waits for demand before requesting more data.

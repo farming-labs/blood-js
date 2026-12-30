@@ -192,6 +192,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     return id
   }
 
+  let opaque = false
   const definitions = new Map<string, { kind: "record" | "enum"; body: Token }>()
   for (let i = 0; i < tokens.length; i++) {
     if (tokens[i]?.text !== "pub") continue
@@ -199,6 +200,19 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     const id = tokens[i + 2]?.text
     const body = tokens[i + 3]
     if ((kind === "struct" || kind === "enum") && id && body?.text === "{") {
+      if (
+        /(?:^|\n)[ \t]*\/\/\/[ \t]*@js[ \t]+opaque[ \t]*\r?\n[ \t]*$/.test(
+          source.slice(0, tokens[i]!.start),
+        )
+      ) {
+        if (
+          id !== "JSValue" ||
+          kind !== "struct" ||
+          !/^\s*pub\s+slot\s*:\s*u64\s*,?\s*$/.test(source.slice(body.start + 1, body.end))
+        )
+          fail(body.start, "Use `pub struct JSValue { pub slot: u64 }` with `@js opaque`.")
+        opaque = true
+      }
       if (definitions.has(id)) fail(body.start, `Duplicate type '${id}'.`)
       definitions.set(id, { kind: kind === "enum" ? "enum" : "record", body })
     }
@@ -302,6 +316,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     cursor++
     if (position !== "field" && word && substitutions.has(word)) return substitutions.get(word)!
     if (isScalar(word) || word === "str") return word
+    if (word === "JSValue" && opaque) return word
     if (word && definitions.has(word)) return named(word, start)
     switch (word) {
       case "Option": {
@@ -309,7 +324,12 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         if (peek() === "Option" || peek() === "[")
           fail(start, "Use Option<T> with an owned scalar, string or vector.")
         const inner = type(position)
-        if (typeof inner !== "string" || inner === "()" || inner.startsWith("Option"))
+        if (
+          typeof inner !== "string" ||
+          inner === "()" ||
+          inner === "JSValue" ||
+          inner.startsWith("Option")
+        )
           fail(start, "Use Option<T> with an owned scalar, string or vector.")
         expect(">")
         return `Option<${inner}>` as BloodType
@@ -497,10 +517,22 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
               ? input.fields.map((f) => f.type)
               : [input]
         const output = type("return")
-        if (!args.every((t) => t === "str" || t === "[u8]" || isScalar(t)))
-          return fail(paramStart, "Use scalar, str or [u8] arguments for a JavaScript callback.")
-        if (output !== "()" && output !== "str" && output !== "Vec<u8>" && !isScalar(output))
-          return fail(paramStart, "Return a scalar, str, Vec<u8> or () from a JavaScript callback.")
+        if (!args.every((t) => t === "str" || t === "[u8]" || t === "JSValue" || isScalar(t)))
+          return fail(
+            paramStart,
+            "Use scalar, str, [u8] or JSValue arguments for a JavaScript callback.",
+          )
+        if (
+          output !== "()" &&
+          output !== "str" &&
+          output !== "Vec<u8>" &&
+          output !== "JSValue" &&
+          !isScalar(output)
+        )
+          return fail(
+            paramStart,
+            "Return a scalar, str, Vec<u8>, JSValue or () from a JavaScript callback.",
+          )
         input = { kind: "callback", params: args, result: output, ...(awaited && { awaited }) }
       }
       params.push({ name: param, type: input })

@@ -74,15 +74,18 @@ function wrapper(
       const vars = domain.map(() => local("param"))
       const args = [
         "context: u64",
-        ...domain.map((t, i) => "arg" + i + ": " + (t === "str" ? "[u8]" : t)),
+        ...domain.map(
+          (t, i) => "arg" + i + ": " + (t === "str" ? "[u8]" : t === "JSValue" ? "u64" : t),
+        ),
       ]
       const bytes = result === "str" || result === "Vec<u8>"
       callbacks.set(
         symbol,
-        `(${args.join(", ")})${result === "()" ? "" : " -> " + (bytes ? "u64" : result)}`,
+        `(${args.join(", ")})${result === "()" ? "" : " -> " + (bytes || result === "JSValue" ? "u64" : result)}`,
       )
       const block = vars.join(", ")
-      const invoke = `BloodJsInput.${symbol}(${[ctx, ...vars].join(", ")})`
+      const wire = vars.map((v, i) => (domain[i] === "JSValue" ? v + ".slot" : v))
+      const invoke = `BloodJsInput.${symbol}(${[ctx, ...wire].join(", ")})`
       const verify = `assert BloodJsInput.ok(${ctx})`
       if (bytes) {
         callbacks.set("copy_reply", "(context: u64, mut data: [u8]) -> bool")
@@ -90,6 +93,8 @@ function wrapper(
           result === "str" ? 'std.bytes.to_str(reply) catch { _ => { assert false; "" } }' : "reply"
         return `{ ${block} => let size = ${invoke}; ${verify}; let reply = std.Vec.zeroed_u8(size); assert BloodJsInput.copy_reply(${ctx}, mut reply); ${value} }`
       }
+      if (result === "JSValue")
+        return `{ ${block} => let v = ${invoke}; ${verify}; ${namespace}.JSValue { slot: v } }`
       return result === "()"
         ? `{ ${block} => ${invoke}; ${verify} }`
         : `{ ${block} => let v = ${invoke}; ${verify}; v }`
@@ -100,6 +105,7 @@ function wrapper(
     const { type, element, enumeration } = value
     const wireType = type === "str" ? "[u8]" : type === "array" ? `[${element}]` : type
     params.push(`${arg}: ${wireType}`)
+    if (value.opaque) return `${namespace}.JSValue { slot: ${arg} }`
     let expression = arg
     if (type === "str") {
       expression = local("text")
@@ -165,6 +171,7 @@ function wrapper(
   }
 
   function enumIndex(value: Shape, expr: string) {
+    if (value.kind === "leaf" && value.opaque) return expr + ".slot"
     if (value.kind !== "leaf" || !value.enumeration) return expr
     const arms = value.enumeration.variants.map((variant, i) => `.${variant} => ${i}u32`)
     return `match ${expr} { ${arms.join(", ")} }`
@@ -204,7 +211,10 @@ ${emit(fn.result, result)}
         ${scalar ? zero(scalar) : "()"}
     }
 }`
-  } else if (unit || (scalar && fn.result.kind === "leaf" && !fn.result.enumeration)) {
+  } else if (
+    unit ||
+    (scalar && fn.result.kind === "leaf" && !fn.result.enumeration && !fn.result.opaque)
+  ) {
     body = call
   } else {
     body = `let ${result} = ${call}\n${success}`

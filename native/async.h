@@ -15,6 +15,7 @@ typedef struct {
     void (*release)(void *);
     char *trap;
     bool trapped;
+    bj_values values;
     bj_cancel *cancel;
     bj_channel *channel;
 } bj_task;
@@ -45,6 +46,7 @@ static void bj_execute(napi_env env, void *data) {
 static void bj_dispose(napi_env env, bj_task *task) {
     if (env && task->work) bj_ok(env, napi_delete_async_work(env, task->work));
     bj_close_channel(env, task->channel);
+    bj_clear_values(env, &task->values);
     if (task->release) task->release(task);
     free(task->trap);
     free(task);

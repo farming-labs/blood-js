@@ -1,0 +1,13 @@
+namespace objects
+
+@derive(Copy)
+/// @js opaque
+pub struct JSValue { pub slot: u64 }
+
+pub fn choose(first: JSValue, second: JSValue, use_first: bool) -> JSValue {
+    if use_first { first } else { second }
+}
+
+pub fn project(value: JSValue, read: (JSValue, str) -> JSValue) -> JSValue {
+    read(value, "name")
+}

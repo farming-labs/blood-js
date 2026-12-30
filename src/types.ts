@@ -17,13 +17,20 @@ export type Vector = `Vec<${Numeric}>`
 export type PlainType = ScalarType | "str" | Slice | Vector | "()"
 type OptionType = `Option<${Exclude<PlainType, "()">}>`
 export type AtomicType = PlainType | OptionType
-export type BloodType = AtomicType | RecordType | EnumType | TaggedType | TupleType | CallbackType
+export type BloodType =
+  | AtomicType
+  | "JSValue"
+  | RecordType
+  | EnumType
+  | TaggedType
+  | TupleType
+  | CallbackType
 
 export interface CallbackType {
   awaited?: boolean
   kind: "callback"
-  params: (ScalarType | "str" | "[u8]")[]
-  result: ScalarType | "()" | "str" | "Vec<u8>"
+  params: (ScalarType | "str" | "[u8]" | "JSValue")[]
+  result: ScalarType | "()" | "str" | "Vec<u8>" | "JSValue"
 }
 
 export interface RecordType {
@@ -90,6 +97,7 @@ export type Leaf = {
   element?: Numeric
   owned?: boolean
   optional: boolean
+  opaque?: boolean
   enumeration?: EnumType
   callback?: CallbackType & { symbol: string }
 }
@@ -154,6 +162,7 @@ export function shape(type: BloodType): Shape {
       fields: type.fields.map((field) => ({ name: field.name, value: shape(field.type) })),
     }
   }
+  if (type === "JSValue") return { kind: "leaf", type: "u64", optional: false, opaque: true }
   const optional = type.startsWith("Option<")
   const plain = optional ? type.slice(7, -1) : type
   if (plain === "()" || plain === "str" || isScalar(plain))

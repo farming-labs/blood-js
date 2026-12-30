@@ -107,6 +107,7 @@ try {
 }
 
 function declaration(type: BloodType): string {
+  if (type === "JSValue") return "unknown"
   if (typeof type === "object") {
     if (type.kind === "callback") {
       const result = declaration(type.result)

@@ -17,6 +17,7 @@ struct bj_callback {
     napi_value function;
     bool failed;
     bj_bytes reply;
+    bj_values *values;
     bool (*send)(bj_request *);
     bool (*receive)(bj_request *, napi_value);
     struct bj_channel *channel;

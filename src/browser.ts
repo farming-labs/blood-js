@@ -70,7 +70,23 @@ function empty(spec: Shape, args: Input[]) {
   }
 }
 
-function input(value: unknown, spec: Shape, name: string, args: Input[]): void {
+type Handles = { values?: Map<bigint, unknown> }
+let nextSlot = 1n
+function retain(refs: Handles, value: unknown) {
+  const slot = nextSlot++
+  refs.values ??= new Map()
+  refs.values.set(slot, value)
+  return slot
+}
+function lookup(refs: Handles, raw: bigint) {
+  const slot = BigInt.asUintN(64, raw)
+  if (!refs.values?.has(slot))
+    throw Object.assign(new Error("Invalid JSValue. Use a value from the current invocation."), {
+      code: "ERR_BLOOD_VALUE",
+    })
+  return refs.values.get(slot)
+}
+function input(value: unknown, spec: Shape, name: string, args: Input[], refs: Handles): void {
   if (spec.kind === "tagged") {
     if (!value || typeof value !== "object" || Array.isArray(value)) invalid(name, "an object")
     const data = value as Record<string, unknown>
@@ -86,7 +102,7 @@ function input(value: unknown, spec: Shape, name: string, args: Input[]): void {
         if (arm.payload) empty(arm.payload, args)
       } else if (arm.payload) {
         if (!hasValue) invalid(name + ".value", "an own property")
-        input(data.value, arm.payload, name + ".value", args)
+        input(data.value, arm.payload, name + ".value", args, refs)
       } else if (hasValue) invalid(name, "a variant without a value")
     }
     return
@@ -101,8 +117,12 @@ function input(value: unknown, spec: Shape, name: string, args: Input[]): void {
     for (const field of spec.fields) {
       const path = name + "." + field.name
       if (!Object.hasOwn(value as object, field.name)) invalid(path, "an own property")
-      input((value as Record<string, unknown>)[field.name], field.value, path, args)
+      input((value as Record<string, unknown>)[field.name], field.value, path, args, refs)
     }
+    return
+  }
+  if (spec.opaque) {
+    args.push(retain(refs, value))
     return
   }
   if (spec.optional) {
@@ -163,6 +183,7 @@ export async function instantiateModule(
 ) {
   let runtime: Runtime | undefined
   let outputs: unknown[] = []
+  let handles: Handles | undefined
   let failure: string | undefined
   let callbacks: Function[] | undefined
   let thrown: { cause: unknown } | undefined
@@ -204,6 +225,7 @@ export async function instantiateModule(
           let index = 0
           const values = cb.params.map((t) => {
             const n = args[index++]!
+            if (t === "JSValue") return lookup(handles!, n as bigint)
             if (t === "str" || t === "[u8]") {
               const len = args[index++] as number
               const data = new Uint8Array(runtime!.memory.buffer, (n as number) >>> 0, len >>> 0)
@@ -213,6 +235,7 @@ export async function instantiateModule(
           })
           const value = callbacks![Number(ctx)]!(...values)
           if (cb.result === "()") return
+          if (cb.result === "JSValue") return retain(handles!, value)
           if (cb.result === "str" || cb.result === "Vec<u8>") {
             reply = copyInput(value, "callback result", cb.result === "str" ? "str" : "u8").data
             return BigInt(reply.byteLength)
@@ -226,6 +249,7 @@ export async function instantiateModule(
           thrown = { cause }
           return cb.result === "i64" ||
             cb.result === "u64" ||
+            cb.result === "JSValue" ||
             cb.result === "str" ||
             cb.result === "Vec<u8>"
             ? 0n
@@ -271,7 +295,9 @@ export async function instantiateModule(
       }
       const i = contexts.length
       if (!direct) contexts.push(BigInt(i))
-      return () => result(outputs[i], spec)
+      return spec.opaque
+        ? () => lookup(handles!, outputs[i] as bigint)
+        : () => result(outputs[i], spec)
     }
     const read = reader(ret)
     if (fallible) contexts.push(0n)
@@ -285,14 +311,16 @@ export async function instantiateModule(
       const checked: Input[] = []
       if (callbacks) throw new Error("Call a separate WebAssembly instance from a Blood callback.")
       const borrowed: Function[] = []
+      const refs: Handles = {}
       params.forEach((p, i) => {
         const value = values[i]
         if (p.value.kind === "leaf" && p.value.callback) {
           if (typeof value !== "function") invalid(p.name, "a function")
           checked.push(BigInt(borrowed.length))
           borrowed.push(value)
-        } else input(value, p.value, p.name, checked)
+        } else input(value, p.value, p.name, checked, refs)
       })
+      handles = refs
       callbacks = borrowed
       const inputs: Scalar[] = handle === undefined ? [] : [handle]
       const allocations: [number, number][] = []
@@ -318,6 +346,7 @@ export async function instantiateModule(
       } catch (cause) {
         // Even calling blood_free after a trap can re-enter a poisoned instance.
         runtime = undefined
+        handles = undefined
         outputs = []
         if (thrown) throw thrown.cause
         throw error("ERR_BLOOD_TRAP", cause)
@@ -331,6 +360,7 @@ export async function instantiateModule(
           throw Object.assign(new Error(failure), { code: "ERR_BLOOD_RESULT" })
         return read()
       } finally {
+        handles = undefined
         outputs = []
       }
     }

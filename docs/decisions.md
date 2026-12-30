@@ -139,3 +139,11 @@
 **Design.** Mark a free function with `/// @js await`. The export returns a Promise and accepts either immediate or promised callback replies. Keep `@js async` calls on the normal worker pool with their existing reply contract. Give each awaiting invocation a joinable native thread. Keep JS functions, values and Promise handlers on the caller's event loop. Suspend the Blood thread until a typed reply, rejection, abort or shutdown. Detach both settlement handlers before releasing the native frame. A late result must never resume a second invocation.
 
 **Acceptance.** Run the raw binary and direct imports with synchronous and promised numbers, strings, byte views and unit replies. Check rejection identity, invalid replies, nested calls, concurrency, listener removal, aborts before and during dispatch, late settlement and worker termination. With one libuv worker, JS must be able to read a file while Blood waits. Browser builds continue to reject native asynchronous bindings.
+
+## D017. Pass JavaScript values through Blood without losing identity.
+
+**Problem.** Typed records copy their fields. Maps, cycles, functions, symbols and objects with private state need to stay in their original JavaScript environment.
+
+**Design.** Let a Blood binding use a call-scoped `JSValue` to pass a JS value through Blood and into a callback. Give Blood an opaque integer slot, never an address. Keep the actual values on the JS thread. Validate slot ownership on every lookup and release the entire table on every exit. TypeScript describes an unknown JS value as `unknown`. Use a concrete type when Blood needs to inspect the contents itself.
+
+**Verification.** Check identity, distinct invocations, invalid slots, JS-produced values, nested values, traps, cancellation, raw exports, typed consumers and a browser build. Async callbacks must see the original JS object, while ordinary checked records and typed arrays keep their existing copy semantics.

@@ -18,12 +18,14 @@ function callbackBridge({ symbol, params, result }: NonNullable<Leaf["callback"]
   const args = params.flatMap((t, i) =>
     t === "str" || t === "[u8]"
       ? [`const uint8_t *a${i}`, `size_t len${i}`]
-      : [`${scalarCType(t)} a${i}`],
+      : [`${t === "JSValue" ? "uint64_t" : scalarCType(t)} a${i}`],
   )
   const bytes = result === "str" || result === "Vec<u8>"
-  const ret = result === "()" ? "void" : bytes ? "uint64_t" : scalarCType(result)
+  const ret =
+    result === "()" ? "void" : bytes || result === "JSValue" ? "uint64_t" : scalarCType(result)
   const values = params.map((t, i) => {
     const view = `(bj_bytes){.data = (void *)frame->a${i}, .len = frame->len${i}}`
+    if (t === "JSValue") return `bj_lookup(env, cb->values, frame->a${i})`
     if (t === "str") return `bj_make_str(env, ${view})`
     if (t === "[u8]") return `bj_make_array(env, ${view}, napi_uint8_array, 1)`
     return `bj_make_${t}(env, frame->a${i})`
@@ -31,9 +33,11 @@ function callbackBridge({ symbol, params, result }: NonNullable<Leaf["callback"]
   const read =
     result === "()"
       ? "true"
-      : result === "Vec<u8>"
-        ? 'bj_read_array(env, out, "callback result", &cb->reply, napi_uint8_array, 1, "a Uint8Array")'
-        : `bj_read_${result}(env, out, "callback result", ${bytes ? "&cb->reply" : "&frame->result"})`
+      : result === "JSValue"
+        ? "bj_retain(env, cb->values, out, &frame->result)"
+        : result === "Vec<u8>"
+          ? 'bj_read_array(env, out, "callback result", &cb->reply, napi_uint8_array, 1, "a Uint8Array")'
+          : `bj_read_${result}(env, out, "callback result", ${bytes ? "&cb->reply" : "&frame->result"})`
   const invoke = `bj_invoke(cb, ${params.length}, ${params.length ? "argv" : "NULL"}, &out)`
   return `typedef struct {
     bj_request request;
@@ -92,6 +96,11 @@ function renderFunction(
   const method = fn.member?.kind === "method"
   if (method) args.push("instance->handle")
   const cleanup: string[] = []
+  let opaque = false
+  function table() {
+    opaque = true
+    return async ? "&call->task.values" : "&values"
+  }
   function field(type: string) {
     const id = "v" + fields.length
     fields.push(`${type} ${id}${async ? "" : " = {0}"};`)
@@ -143,6 +152,8 @@ function renderFunction(
           ? `bj_worker_callback(env, ${source}, "${path}", &${ref}, &call->task.channel, ${!!value.callback.awaited})`
           : `bj_read_callback(env, ${source}, "${path}", &${ref})`,
       )
+      if (value.callback.params.includes("JSValue") || value.callback.result === "JSValue")
+        checks.push(`((${ref}.values = ${table()}), true)`)
       args.push(`(uint64_t)(uintptr_t)&${ref}`)
       return
     }
@@ -150,7 +161,9 @@ function renderFunction(
     const bytes = type === "str" || type === "array"
     const ref = field(bytes ? "bj_bytes" : scalarCType(type))
     const params = `env, ${source}, "${path}", &${ref}`
-    let read = `bj_read_${type}(${params})`
+    let read = value.opaque
+      ? `bj_retain(env, ${table()}, ${source}, &${ref})`
+      : `bj_read_${type}(${params})`
     if (element) {
       const [c, js, kind] = numeric[element]
       read = `bj_read_array(${params}, ${kind}, sizeof(${c}), "a ${js}")`
@@ -199,7 +212,9 @@ function renderFunction(
     const ref = simple ? field(scalarCType(value.type)) : slot(bytes)
     if (simple) directResult = ref
     const item = simple ? ref : ref + "." + (bytes ? "bytes" : type === "bool" ? "flag" : type)
-    let result = `bj_make_${type}(env, ${item})`
+    let result = value.opaque
+      ? `bj_lookup(env, ${table()}, ${item})`
+      : `bj_make_${type}(env, ${item})`
     if (element) {
       const [c, , kind] = numeric[element]
       result = `bj_make_array(env, ${item}, ${kind}, sizeof(${c}))`
@@ -222,6 +237,10 @@ function renderFunction(
   const callback = `static napi_value bj_callback_${index}(napi_env env, napi_callback_info info)`
 
   if (!async) {
+    if (opaque) {
+      fields.push("bj_values values = {0};")
+      cleanup.push("bj_clear_values(env, &values);")
+    }
     const retire = method ? "bj_retire(instance);" : ""
     return `${callback} {
     ${argv}
