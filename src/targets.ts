@@ -69,7 +69,8 @@ function dependencies(data: Buffer) {
   return result
 }
 
-export function targetOf(data: Buffer): NativeTarget | undefined {
+export function targetOf(bytes: Uint8Array): NativeTarget | undefined {
+  const data = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   if (data.length < 32) return
   if (
     data.readUInt32LE(0) === 0xfeedfacf &&

@@ -40,7 +40,11 @@ test("the packed CLI builds an addon that installs and runs with Node alone", (t
   writeFileSync(
     join(builder, "app.mts"),
     `
-import { build, buildWasm, collectArtifacts } from "blood-js"
+import { build, buildWasm, collectArtifacts, type NativeTarget } from "blood-js"
+const target: NativeTarget = "linux-x64-musl"
+const linux: string = build({entry:"math.blood", target}).binary
+// @ts-expect-error An ambiguous libc cannot identify a target.
+build({entry:"math.blood", target:"linux-x64"})
 const files: Record<string,string> = collectArtifacts({inputs:["native"],outDir:"combined"}).binaries
 const native: string = build({ entry: "math.blood", async: ["add"] }).cjs
 const browser: string = buildWasm({ entry: "math.blood" }).binary
@@ -60,7 +64,7 @@ const browser: string = buildWasm({ entry: "math.blood" }).binary
     }),
   )
   const tsc = createRequire(import.meta.url).resolve("typescript/bin/tsc")
-  execFileSync(process.execPath, [tsc], { cwd: builder })
+  execFileSync(process.execPath, [tsc], { cwd: builder, stdio: "inherit" })
   const cli = join(builder, "node_modules/.bin/blood-js")
   accessSync(cli, constants.X_OK)
   execFileSync(cli, ["new", "math"], { cwd: builder })
