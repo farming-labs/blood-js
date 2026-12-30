@@ -221,6 +221,20 @@ console.log(answer) // 42
 
 This Node-only export accepts an immediate value or a Promise. It runs Blood on a dedicated native thread so a callback can use Node's worker pool for I/O. Each outstanding call uses a thread. Limit concurrent calls and pass an `AbortSignal` as the last argument for work that might never settle. Aborting detaches a pending reply and suppresses later callbacks. Cancel any underlying JavaScript I/O separately. A rejected callback rejects the outer Promise with the same reason. A callback that returns the enclosing call directly rejects with `ERR_BLOOD_CALLBACK_CYCLE`. An indirect cycle can still hang, so make sure the callback can finish independently.
 
+### Read JSON and ordinary arrays
+
+[json.blood](examples/json.blood) uses Blood's `std.json.Value` to inspect a nested JS value, `Vec<str>` for a string array and `Vec<bool>` for a boolean array. Numeric vectors keep their typed arrays.
+
+```js
+import { count, flags, labels } from "./examples/json.blood"
+
+console.log(count({ city: "Addis Ababa", online: true })) // 2n
+console.log(labels(["a", "b"])) // ["a", "b"]
+console.log(flags([true, false])) // [true, false]
+```
+
+The adapter serializes once on the caller's thread. Getters and `toJSON` can run. Pass plain JSON data with finite numbers. Cycles, unsupported values, sparse arrays and mixed vector element types throw. JSON copies values and follows JavaScript number precision and enumerable string keys. For object identity, use `JSValue`.
+
 ### Pass a JavaScript value through Blood
 
 [objects.blood](examples/objects.blood) declares a `JSValue` with `/// @js opaque`. Blood can select a value or pass it back to a JavaScript callback without copying its properties.

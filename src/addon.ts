@@ -89,7 +89,9 @@ function renderFunction(
   const canBorrow =
     !async &&
     !fn.member &&
-    fn.params.every(({ value }) => value.kind === "leaf" && !value.callback && !value.opaque)
+    fn.params.every(
+      ({ value }) => value.kind === "leaf" && !value.callback && !value.opaque && !value.json,
+    )
   const borrowed: string[] = []
   const prefix = async ? "call->" : ""
   const fields: string[] = []
@@ -170,6 +172,8 @@ function renderFunction(
     let read = value.opaque
       ? `bj_retain(env, ${table()}, ${source}, &${ref})`
       : `bj_read_${type}(${params})`
+    if (value.json)
+      read = `bj_read_json(${params}, ${value.json === "Vec<str>" ? "BJ_STRINGS" : value.json === "Vec<bool>" ? "BJ_BOOLEANS" : "BJ_JSON"})`
     const borrow = canBorrow && element && !value.owned
     // Bound local UTF-8 storage even for signatures with many strings.
     const local = canBorrow && type === "str" && !value.optional && localStrings < 2
@@ -230,6 +234,7 @@ function renderFunction(
     let result = value.opaque
       ? `bj_lookup(env, ${table()}, ${item})`
       : `bj_make_${type}(env, ${item})`
+    if (value.json) result = `bj_make_json(env, ${item})`
     if (element) {
       const [c, , kind] = numeric[element]
       result = `bj_make_array(env, ${item}, ${kind}, sizeof(${c}))`
@@ -366,6 +371,7 @@ export function renderAddon(mod: BloodModule, asyncNames: ReadonlySet<string>): 
   })
   return `#include "bridge.h"
 #include "runtime.h"
+#include "json.h"
 ${owners.length ? '#include "class.h"' : ""}
 ${owners.map((owner) => `static const bj_class bj_type_${owner} = { .drop = bj_drop_${owner} };`).join("\n")}
 ${asyncNames.size ? '#include "async.h"' : ""}

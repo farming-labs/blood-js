@@ -46,7 +46,7 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
   const dir = mkdtempSync(join(tmpdir(), "blood-js-web-fixture-"))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const entry = join(dir, "bindings.blood")
-  const examples = ["counter", "callbacks", "records", "objects"].map((name) =>
+  const examples = ["counter", "callbacks", "records", "objects", "json"].map((name) =>
     readFileSync(new URL(`../examples/${name}.blood`, import.meta.url), "utf8").replace(
       /^namespace \w+\s*/,
       "",
@@ -85,6 +85,7 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
     api.visit(Int16Array.of(-1, 3), (n) => events.push(n))
     const obj = { name: Symbol() }
     return {
+      json: api.copy_json({ text: api.labels(["ሰላም", "海"]), flags: api.flags([false, true]) }),
       identity: api.project(obj, (value, key) => value[key]) === obj.name,
       n,
       current,
@@ -99,6 +100,7 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
     }
   })
   assert.deepEqual(result, {
+    json: { text: ["ሰላም", "海"], flags: [false, true] },
     identity: true,
     n: 42,
     current: 42,

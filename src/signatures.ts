@@ -321,6 +321,12 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     if (word === "JSValue" && opaque) return word
     if (word && definitions.has(word)) return named(word, start)
     switch (word) {
+      case "std":
+        expect(".")
+        expect("json")
+        expect(".")
+        expect("Value")
+        return "std.json.Value"
       case "Option": {
         expect("<")
         if (peek() === "Option" || peek() === "[")
@@ -330,6 +336,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
           typeof inner !== "string" ||
           inner === "()" ||
           inner === "JSValue" ||
+          inner === "std.json.Value" ||
           inner.startsWith("Option")
         )
           fail(start, "Use Option<T> with an owned scalar, string or vector.")
@@ -341,7 +348,16 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         if (word === "Vec") expect("<")
         const name = peek()
         const element = position !== "field" && name ? (substitutions.get(name) ?? name) : name
-        if (!isNumeric(element)) return fail(start, "Use a numeric element type in a slice or Vec.")
+        if (word === "Vec" && (element === "str" || element === "bool")) {
+          cursor++
+          expect(">")
+          return `Vec<${element}>`
+        }
+        if (!isNumeric(element))
+          return fail(
+            start,
+            "Use a numeric element type in a slice or vector. Vec also accepts str and bool.",
+          )
         cursor++
         expect(word === "[" ? "]" : ">")
         if (word === "[" && position !== "parameter")

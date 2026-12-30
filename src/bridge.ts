@@ -107,7 +107,10 @@ function wrapper(
     params.push(`${arg}: ${wireType}`)
     if (value.opaque) return `${namespace}.JSValue { slot: ${arg} }`
     let expression = arg
-    if (type === "str") {
+    if (value.json) {
+      const empty = value.json === "std.json.Value" ? "std.json.Value.Null" : "std.Vec.new()"
+      expression = `std.json.decode_bytes<${value.json}>(${arg}) catch { _ => { assert false; ${empty} } }`
+    } else if (type === "str") {
       expression = local("text")
       prelude.push(
         `let ${expression} = std.bytes.to_str(${arg}) catch { _ => { assert false; "" } }`,
@@ -121,7 +124,7 @@ function wrapper(
     }
     if (value.optional) {
       const option = local("optional")
-      const inner = type === "array" ? `Vec<${element}>` : type
+      const inner = value.json ?? (type === "array" ? `Vec<${element}>` : type)
       prelude.push(
         `let ${option}: Option<${inner}> = if ${present} { .Some(${expression}) } else { .None }`,
       )
@@ -159,7 +162,7 @@ function wrapper(
     if (value.type === "()") return expression
     const ctx = context()
     const v = value.optional ? local("some") : expression
-    const data = enumIndex(value, v)
+    const data = value.json ? `std.json.encode(${v})` : enumIndex(value, v)
     const variable = value.type === "str" || value.type === "array"
     const op = variable ? "write_" + (value.element ?? "u8") : "put_" + value.type
     const t = variable ? `[${value.element ?? "u8"}]` : value.type

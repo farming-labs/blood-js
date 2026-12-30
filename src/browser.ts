@@ -86,6 +86,31 @@ function lookup(refs: Handles, raw: bigint) {
     })
   return refs.values.get(slot)
 }
+function encodeJson(value: unknown, kind: NonNullable<Leaf["json"]>, name: string) {
+  const items = kind === "Vec<bool>" ? "boolean" : kind === "Vec<str>" ? "string" : undefined
+  if (items && !Array.isArray(value)) invalid(name, "an array")
+  return JSON.stringify(value, (key, part: unknown) => {
+    if (items) {
+      if (key === "" ? !Array.isArray(part) : typeof part !== items)
+        invalid(name, "an array of " + items + "s")
+    } else if (
+      part !== null &&
+      typeof part !== "string" &&
+      typeof part !== "boolean" &&
+      !(typeof part === "number" && Number.isFinite(part)) &&
+      !(
+        typeof part === "object" &&
+        (Array.isArray(part) ||
+          Object.getPrototypeOf(part) === null ||
+          Object.getPrototypeOf(part) === Object.prototype)
+      )
+    ) {
+      invalid(name, "a JSON value with finite numbers")
+    }
+    return part
+  })
+}
+
 function input(value: unknown, spec: Shape, name: string, args: Input[], refs: Handles): void {
   if (spec.kind === "tagged") {
     if (!value || typeof value !== "object" || Array.isArray(value)) invalid(name, "an object")
@@ -129,6 +154,7 @@ function input(value: unknown, spec: Shape, name: string, args: Input[], refs: H
     if (value === null) return empty(spec, args)
     args.push(1)
   }
+  if (spec.json) value = encodeJson(value, spec.json, name)
   if (spec.type === "str" || spec.type === "array")
     args.push(copyInput(value, name, spec.type === "str" ? "str" : spec.element!))
   else args.push(scalar(value, spec, name))
@@ -165,7 +191,10 @@ const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
 function result(value: unknown, spec: Leaf) {
   if (value === null || spec.type === "()") return value
   if (spec.enumeration) return spec.enumeration.variants[value as number]
-  if (spec.type === "str") return decoder.decode(value as Uint8Array<ArrayBuffer>)
+  if (spec.type === "str") {
+    const text = decoder.decode(value as Uint8Array<ArrayBuffer>)
+    return spec.json ? JSON.parse(text) : text
+  }
   if (spec.type === "bool") return Boolean(value)
   if (spec.type === "u64") return BigInt.asUintN(64, value as bigint)
   if (/^([iu])(8|16|32)$/.test(spec.type)) {

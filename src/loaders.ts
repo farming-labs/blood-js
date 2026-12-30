@@ -122,8 +122,13 @@ function declaration(type: BloodType): string {
   const value = shape(type)
   if (value.kind !== "leaf") throw new TypeError("Expected a simple value.")
   const t = value.type
-  const js =
-    t === "array"
+  const js = value.json
+    ? value.json === "std.json.Value"
+      ? "$JsonValue"
+      : value.json === "Vec<str>"
+        ? "string[]"
+        : "boolean[]"
+    : t === "array"
       ? "globalThis." + numeric[value.element!][1]
       : t === "str"
         ? "string"
@@ -156,6 +161,11 @@ function members(mod: BloodModule, owner: string) {
 function declarations(mod: BloodModule, wasm = false) {
   const types = new Map<string, string>()
   function collect(type: BloodType) {
+    if (type === "std.json.Value")
+      types.set(
+        "$JsonValue",
+        "export type $JsonValue = null | boolean | number | string | $JsonValue[] | { [key: string]: $JsonValue }\n",
+      )
     if (typeof type === "string" || type.kind === "callback") return
     if (type.kind === "tagged") {
       const cases = type.variants.map(({ name, named, fields }) => {

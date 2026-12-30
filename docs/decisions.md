@@ -163,3 +163,11 @@
 **Design.** Default to a host build. Accept an explicit Linux target with x64 or arm64 and either GNU libc or musl. For another target, pass the corresponding triple to Blood and use Zig's C driver to compile and link the same Node-API adapter. Keep the default host compiler for native builds. Use each file's ELF architecture and dynamic C library dependency to check combined packages. Reject an ambiguous runtime, target, or library. Browser builds cannot select a native target.
 
 **Acceptance.** Check the CLI, API, emitted filenames, file format, architecture, library and package selection. Reject a relabeled file, unknown libc, missing tools and unsupported flags without replacing a working output. Exercise the packaged code in Linux with the C library it selected.
+
+## D020. Decode structured JSON and nonnumeric vectors.
+
+**Problem.** Opaque values preserve identity but do not expose elements to Blood. Structured values with unknown keys and ordinary string and boolean arrays need a value conversion.
+
+**Design.** Send UTF-8 JSON to Blood's standard decoder for `std.json.Value`, `Vec<str>` and `Vec<bool>`. Encode replies with the same standard library. Run JS serialization on the calling thread before queueing. Check values during serialization so getters are read only once. Disable direct slice reads for calls that can invoke a getter or `toJSON`. Preserve numeric vectors as typed arrays. TypeScript uses recursive JSON, string arrays and boolean arrays. Use an opaque value to retain JS identity.
+
+**Verification.** Test native and browser calls with nested keys, Unicode, empty and missing arrays, invalid element types, cycles, non-finite values, trap recovery, detached sibling views and mutation after queueing. Compile a strict TypeScript consumer. Retain negative coverage for unsupported vector element types.

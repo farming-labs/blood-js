@@ -1,0 +1,9 @@
+namespace documents
+
+pub fn count(value: std.json.Value) -> u64 { value.len() }
+
+pub fn copy_json(value: std.json.Value) -> std.json.Value { value.clone() }
+
+pub fn labels(values: Vec<str>) -> Vec<str> { values.clone() }
+
+pub fn flags(values: Vec<bool>) -> Vec<bool> { values.clone() }

@@ -13,13 +13,14 @@ export const numeric = {
 export type Numeric = keyof typeof numeric
 export type ScalarType = Numeric | "bool"
 export type Slice = `[${Numeric}]`
-export type Vector = `Vec<${Numeric}>`
+export type Vector = `Vec<${Numeric | "str" | "bool"}>`
 export type PlainType = ScalarType | "str" | Slice | Vector | "()"
 type OptionType = `Option<${Exclude<PlainType, "()">}>`
 export type AtomicType = PlainType | OptionType
 export type BloodType =
   | AtomicType
   | "JSValue"
+  | "std.json.Value"
   | RecordType
   | EnumType
   | TaggedType
@@ -99,6 +100,7 @@ export type Leaf = {
   owned?: boolean
   optional: boolean
   opaque?: boolean
+  json?: "std.json.Value" | "Vec<str>" | "Vec<bool>"
   enumeration?: EnumType
   callback?: CallbackType & { symbol: string }
 }
@@ -167,6 +169,8 @@ export function shape(type: BloodType): Shape {
   if (type === "JSValue") return { kind: "leaf", type: "u64", optional: false, opaque: true }
   const optional = type.startsWith("Option<")
   const plain = optional ? type.slice(7, -1) : type
+  if (plain === "std.json.Value" || plain === "Vec<str>" || plain === "Vec<bool>")
+    return { kind: "leaf", type: "str", optional, json: plain }
   if (plain === "()" || plain === "str" || isScalar(plain))
     return { kind: "leaf", type: plain, optional }
   const element = plain.slice(plain.startsWith("[") ? 1 : 4, -1) as Numeric
