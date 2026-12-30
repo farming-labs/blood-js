@@ -122,6 +122,30 @@ test("waiting on JS leaves the only libuv worker free for file I/O and nested Bl
   })
 })
 
+test("returning the awaiting Blood call rejects the cycle and releases its worker", () => {
+  const program = `
+ import assert from "node:assert/strict"
+ import {getEventListeners} from "node:events"
+ import {createRequire} from "node:module"
+ const api=createRequire(import.meta.url)(process.argv[1])
+ const {signal}=new AbortController()
+ const task=api.applyTwice(1,()=>task,signal)
+ await assert.rejects(task,{name:"TypeError",code:"ERR_BLOOD_CALLBACK_CYCLE"})
+ assert.equal(getEventListeners(signal,"abort").length,0)
+ const visit=api.visit(Int16Array.of(1),()=>visit)
+ await assert.rejects(visit,{name:"TypeError",code:"ERR_BLOOD_CALLBACK_CYCLE"})
+ assert.equal(await api.applyTwice(40,async n=>n+1),42)
+ `
+  execFileSync(
+    process.execPath,
+    ["--unhandled-rejections=strict", "--input-type=module", "-e", program, binary],
+    {
+      cwd: dir,
+      timeout: 5000,
+    },
+  )
+})
+
 test("abort detaches pending and late Promise replies without retaining the native thread", async () => {
   const already = AbortSignal.abort()
   await assert.rejects(

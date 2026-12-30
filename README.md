@@ -219,7 +219,7 @@ const answer = await applyTwice(40, async (n) => n + 1)
 console.log(answer) // 42
 ```
 
-This Node-only export accepts an immediate value or a Promise. It runs Blood on a dedicated native thread so a callback can use Node's worker pool for I/O. Each outstanding call uses a thread. Limit concurrent calls and pass an `AbortSignal` as the last argument for work that might never settle. Aborting detaches a pending reply and suppresses later callbacks. Cancel any underlying JavaScript I/O separately. A rejected callback rejects the outer Promise with the same reason.
+This Node-only export accepts an immediate value or a Promise. It runs Blood on a dedicated native thread so a callback can use Node's worker pool for I/O. Each outstanding call uses a thread. Limit concurrent calls and pass an `AbortSignal` as the last argument for work that might never settle. Aborting detaches a pending reply and suppresses later callbacks. Cancel any underlying JavaScript I/O separately. A rejected callback rejects the outer Promise with the same reason. A callback that returns the enclosing call directly rejects with `ERR_BLOOD_CALLBACK_CYCLE`. An indirect cycle can still hang, so make sure the callback can finish independently.
 
 ### Pass a JavaScript value through Blood
 

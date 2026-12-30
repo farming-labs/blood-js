@@ -20,6 +20,7 @@ typedef struct bj_channel {
     bj_callback *callbacks;
     bj_cancel *cancel;
     napi_ref exception;
+    napi_ref promise;
     bj_waiter *waiting;
     void *task;
     void (*finish)(napi_env, void *);
@@ -78,11 +79,17 @@ static void bj_release_channel(bj_channel *channel) {
     free(channel);
 }
 
+static void bj_release_promise(napi_env env, bj_channel *channel) {
+    if (!env || !channel->promise) return;
+    bj_ok(env, napi_delete_reference(env, channel->promise));
+    channel->promise = NULL;
+}
+
 static void bj_channel_finalizer(napi_env env, void *data, void *hint) {
-    (void)env;
     (void)hint;
     bj_channel *channel = data;
     bj_stop_channel(channel);
+    bj_release_promise(env, channel);
     channel->function = NULL;
     if (channel->finish) channel->finish(NULL, channel->task);
     bj_release_channel(channel);
@@ -149,6 +156,17 @@ static bool bj_receive(bj_request *request, napi_value value) {
     bool promised;
     if (!bj_ok(env, napi_is_promise(env, value, &promised))) return false;
     if (!promised) return request->consume(request, value);
+
+    // Waiting on the enclosing call would keep its native thread alive forever.
+    napi_value outer;
+    bool cycle;
+    if (!bj_ok(env, napi_get_reference_value(env, cb->channel->promise, &outer)) ||
+        !bj_ok(env, napi_strict_equals(env, outer, value, &cycle))) return false;
+    if (cycle) {
+        napi_throw_type_error(env, "ERR_BLOOD_CALLBACK_CYCLE",
+                              "The callback returned its own Blood call. Return a value or an independent Promise.");
+        return false;
+    }
 
     napi_value global, promise, prototype, then, handlers[2];
     if (!bj_ok(env, napi_get_global(env, &global)) ||
@@ -249,6 +267,7 @@ static void bj_restore_exception(napi_env env, bj_channel *channel) {
 static void bj_close_channel(napi_env env, bj_channel *channel) {
     if (!channel) return;
     bj_stop_channel(channel);
+    bj_release_promise(env, channel);
     if (env) {
         for (bj_callback *cb = channel->callbacks; cb; cb = cb->next)
             bj_ok(env, napi_delete_reference(env, cb->reference));

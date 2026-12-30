@@ -101,9 +101,10 @@ static void bj_finish_thread(napi_env env, void *data) {
     bj_complete(env, napi_ok, task);
 }
 
-static bool bj_start(napi_env env, bj_task *task, napi_value label) {
+static bool bj_start(napi_env env, bj_task *task, napi_value label, napi_value promise) {
     if (task->channel) task->channel->cancel = task->cancel;
     if (task->channel && task->channel->awaited) {
+        if (!bj_ok(env, napi_create_reference(env, promise, 1, &task->channel->promise))) return false;
         if (pthread_create(&task->thread, NULL, bj_run_awaited, task) != 0) {
             napi_throw_error(env, "ERR_BLOOD_THREAD", "Cannot start the Blood thread. Reduce concurrent calls and try again.");
             return false;
@@ -141,7 +142,7 @@ static napi_value bj_schedule(napi_env env, napi_callback_info info, const char 
     if (!read(env, info, task) ||
         !bj_ok(env, napi_create_string_utf8(env, name, NAPI_AUTO_LENGTH, &label)) ||
         !bj_check_abort(env, task->cancel) ||
-        !bj_start(env, task, label)) {
+        !bj_start(env, task, label, promise)) {
         bj_reject(env, deferred);
         bj_unwatch(env, task->cancel);
         bj_dispose(env, task);
