@@ -1,0 +1,197 @@
+import assert from "node:assert/strict"
+import { execFileSync } from "node:child_process"
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { createRequire } from "node:module"
+import { cpus, release } from "node:os"
+import { join, resolve } from "node:path"
+import { parseArgs, stripVTControlCharacters } from "node:util"
+import { build } from "blood-js"
+import { report, summarize } from "./stats.mjs"
+import { digest } from "../dist/artifacts.js"
+
+const { values } = parseArgs({ options: { baseline: { type: "string" } } })
+const root = import.meta.dirname
+const out = join(root, "../.blood-js/bench")
+const rust = join(root, "reference")
+const require = createRequire(import.meta.url)
+mkdirSync(out, { recursive: true })
+if (
+  process.env.RUSTFLAGS ||
+  process.env.CARGO_ENCODED_RUSTFLAGS ||
+  (process.env.BLOOD_CPU && process.env.BLOOD_CPU !== "generic")
+)
+  throw new Error(
+    "Unset RUSTFLAGS, CARGO_ENCODED_RUSTFLAGS and BLOOD_CPU to compare the generic release builds.",
+  )
+const env = { ...process.env, CARGO_TARGET_DIR: join(rust, "target") }
+execFileSync("cargo", ["build", "--release", "--locked"], { cwd: rust, env, stdio: "inherit" })
+const ext = process.platform === "darwin" ? "dylib" : "so"
+const reference = join(out, "reference.node")
+copyFileSync(join(env.CARGO_TARGET_DIR, "release", "libaddon_reference." + ext), reference)
+const current = build({
+  entry: join(root, "bindings.blood"),
+  outDir: join(out, "blood"),
+  release: true,
+})
+if (values.baseline) {
+  const dir = resolve(values.baseline, "..")
+  const { bloodJs } = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"))
+  assert.equal(resolve(values.baseline), join(dir, bloodJs.binary))
+  assert.equal(
+    bloodJs.sourceHash,
+    digest(readFileSync(join(root, "bindings.blood"))),
+    "Rebuild the baseline using the same Blood source.",
+  )
+  assert.equal(
+    bloodJs.sha256,
+    digest(readFileSync(values.baseline)),
+    "Rebuild the baseline to restore its binary.",
+  )
+}
+const addons = {
+  rust: require(reference),
+  ...(values.baseline && { before: require(resolve(values.baseline)) }),
+  blood: require(current.binary),
+}
+const keys = Object.keys(addons)
+const warmups = 8,
+  rounds = 31,
+  batches = 31
+const text = "ሰላም\0海"
+const greetings = [text, text.repeat(256)]
+const sets = [32, 4096, 1048576].map((n) => {
+  const bytes = Uint8Array.from({ length: n + 4 }, (_, i) => i % 251).subarray(1, n + 1)
+  return { bytes, expected: BigInt(bytes.reduce((a, b) => a + b, 0)) }
+})
+for (const api of Object.values(addons)) {
+  for (const [a, b] of [
+    [20, 22],
+    [-65536, 1],
+    [0, 0],
+    [1234, -1234],
+  ]) {
+    assert.equal(api.add(a, b), a + b)
+    assert.equal(api.scale(a, b), a * b)
+    assert.equal(await api.asyncAdd(a, b), a + b)
+    if (api === addons.rust) assert.equal(await api.poolAdd(a, b), a + b)
+  }
+  for (const s of [...greetings, "", "world"]) assert.equal(api.greet(s), "Hello, " + s + "!")
+  assert.equal(api.sum(new Uint8Array()), 0n)
+  for (const { bytes, expected } of sets) assert.equal(api.sum(bytes), expected)
+}
+const cases = [
+  [
+    "add",
+    12000,
+    "add",
+    (f, n) => {
+      let total = 0
+      for (let i = 0; i < n; i++) total += f(i, 2)
+      return total
+    },
+    (n) => (n * (n - 1)) / 2 + 2 * n,
+  ],
+  [
+    "scale",
+    12000,
+    "scale",
+    (f, n) => {
+      let total = 0
+      for (let i = 0; i < n; i++) total += f(i, 1.25)
+      return total
+    },
+    (n) => (1.25 * n * (n - 1)) / 2,
+  ],
+  ...greetings.map((input, i) => [
+    "greet-" + Buffer.byteLength(input),
+    [3000, 100][i],
+    "greet",
+    (f, n) => {
+      let total = 0
+      for (let i = 0; i < n; i++) total += f(input).length
+      return total
+    },
+    (n) => n * ("Hello, " + input + "!").length,
+  ]),
+  ...sets.map(({ bytes, expected }, i) => [
+    "sum-" + bytes.length,
+    [12000, 3000, 24][i],
+    "sum",
+    (f, n) => {
+      let total = 0
+      for (let i = 0; i < n; i++) total += Number(f(bytes))
+      return total
+    },
+    (n) => n * Number(expected),
+  ]),
+  ...["asyncAdd", "poolAdd"].map((name) => [
+    name,
+    70,
+    "asyncAdd",
+    async (f, n) => {
+      let total = 0
+      for (let i = 0; i < n; i++) total += await f(i, 2)
+      return total
+    },
+    (n) => (n * (n - 1)) / 2 + 2 * n,
+  ]),
+]
+function version(command, args = ["--version"]) {
+  return stripVTControlCharacters(execFileSync(command, args, { encoding: "utf8" })).split("\n")[0]
+}
+const lock = readFileSync(join(rust, "Cargo.lock"), "utf8")
+const environment = {
+  cpu: cpus()[0].model,
+  os: process.platform,
+  release: release(),
+  arch: process.arch,
+  node: process.version,
+  blood: version(process.env.BLOOD_BIN ?? "blood"),
+  cc: version(process.env.CC ?? "cc"),
+  rust: version("rustc"),
+  napi: lock.match(/name = "napi"\nversion = "([^"]+)"/)[1],
+  warmups,
+  rounds,
+  batches,
+  repeats: 2,
+  bytes: greetings.map((input) => Buffer.byteLength(input)),
+}
+const results = {}
+for (const [name, count, method, run, expected] of cases) {
+  const answer = expected(count)
+  const sync = method !== "asyncAdd"
+  const samples = Object.fromEntries(keys.map((key) => [key, []]))
+  const cpu =
+    sync && process.threadCpuUsage ? Object.fromEntries(keys.map((key) => [key, []])) : null
+  for (let i = -warmups; i < rounds * batches; i++) {
+    const rotation = Math.floor((i + warmups) / 2) % keys.length
+    const order = keys.slice(rotation).concat(keys.slice(0, rotation))
+    if (i % 2) order.reverse()
+    for (const key of i < 0 ? order : [...order, ...order.toReversed()]) {
+      const fn = addons[key][key === "rust" && name === "poolAdd" ? "poolAdd" : method]
+      const usage = cpu && process.threadCpuUsage()
+      const start = process.hrtime.bigint()
+      const actual = sync ? run(fn, count) : await run(fn, count)
+      const elapsed = Number(process.hrtime.bigint() - start) / count
+      const cost = cpu && process.threadCpuUsage(usage)
+      assert.equal(actual, answer, name + " " + key)
+      if (i >= 0) {
+        samples[key].push(elapsed)
+        if (cpu) cpu[key].push(((cost.user + cost.system) * 1000) / count)
+      }
+    }
+  }
+  const wall = summarize(samples, environment)
+  results[name] = {
+    count,
+    wall,
+    samples,
+    ...(cpu && { cpu: summarize(cpu, environment), cpuSamples: cpu }),
+  }
+  console.error(name, Object.fromEntries(keys.map((k) => [k, Number(wall[k].medianNs.toFixed(2))])))
+}
+const data = { environment, results }
+const summary = report(data)
+writeFileSync(join(out, "results.json"), JSON.stringify(data, null, 2) + "\n")
+writeFileSync(join(out, "results.md"), summary)
+console.log(summary)

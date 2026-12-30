@@ -4,3 +4,4 @@ dist/
 *.node
 *.tgz
 .DS_Store
+bench/reference/target/

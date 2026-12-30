@@ -1,0 +1,107 @@
+import assert from "node:assert/strict"
+
+function quantile(values, p) {
+  const sorted = values.toSorted((a, b) => a - b)
+  if (p === 0.5 && sorted.length % 2 === 0)
+    return (sorted[sorted.length / 2 - 1] + sorted[sorted.length / 2]) / 2
+  return sorted[Math.ceil(values.length * p) - 1]
+}
+
+export function summarize(samples, { rounds, batches }) {
+  const medians = {}
+  for (const [key, values] of Object.entries(samples)) {
+    assert.equal(values.length, rounds * batches * 2)
+    assert.ok(
+      values.every((n) => Number.isFinite(n) && n > 0),
+      "Check the clock resolution or increase the number of calls.",
+    )
+    // Each forward pass is followed immediately by its mirror.
+    medians[key] = []
+    for (let start = 0; start < values.length; start += batches * 2) {
+      for (const offset of [0, 1]) {
+        const pass = Array.from({ length: batches }, (_, j) => values[start + 2 * j + offset])
+        medians[key].push(quantile(pass, 0.5))
+      }
+    }
+  }
+  const result = {}
+  for (const [key, times] of Object.entries(medians)) {
+    const ratios = times.map((value, i) => medians.rust[i] / value)
+    const aa = times
+      .filter((_, i) => i % 2 === 0)
+      .map((a, i) => Math.max(a / times[i * 2 + 1], times[i * 2 + 1] / a) - 1)
+    result[key] = {
+      medianNs: quantile(samples[key], 0.5),
+      p95Ns: quantile(samples[key], 0.95),
+      ratio: quantile(ratios, 0.5),
+      noiseP95: quantile(aa, 0.95),
+    }
+    if (key === "blood" && medians.before)
+      result[key].beforeRatio = quantile(
+        times.map((value, i) => medians.before[i] / value),
+        0.5,
+      )
+  }
+  return result
+}
+
+export function verdict(stats, against = "rust") {
+  const ratio = against === "before" ? stats.blood.beforeRatio : stats.blood.ratio
+  const noise = Math.max(stats[against].noiseP95, stats.blood.noiseP95)
+  if (Math.max(ratio, 1 / ratio) - 1 <= noise) return "too unstable to attribute"
+  return ratio > 1 ? "Blood faster" : "Blood slower"
+}
+
+function ns(n) {
+  return n.toLocaleString("en-US", { maximumFractionDigits: 2 })
+}
+
+function metricTable(results, metric) {
+  const data = Object.entries(results).filter(([, r]) => r[metric])
+  if (!data.length) return ""
+  const baseline = !!data[0][1][metric].before
+  const pair = (t) => ns(t.medianNs) + " / " + ns(t.p95Ns)
+  const pct = (x) => (100 * x).toFixed(1) + "%"
+  const rows = [
+    "| Work | Calls per batch | napi-rs | Blood | Ratio | A/A p95 | Outcome |",
+    "| --- | ---: | ---: | ---: | ---: | ---: | --- |",
+  ]
+  for (const [name, r] of data) {
+    const s = r[metric]
+    rows.push(
+      `| ${name} | ${ns(r.count)} | ${pair(s.rust)} | ${pair(s.blood)} | ${s.blood.ratio.toFixed(3)}× | ${pct(Math.max(s.rust.noiseP95, s.blood.noiseP95))} | ${verdict(s)} |`,
+    )
+  }
+  if (baseline) {
+    rows.push(
+      "",
+      "### Blood before and after the adapter changes",
+      "",
+      "| Work | Before | After | Ratio | A/A p95 | Outcome |",
+      "| --- | ---: | ---: | ---: | ---: | --- |",
+    )
+    for (const [name, r] of data) {
+      const s = r[metric]
+      rows.push(
+        `| ${name} | ${pair(s.before)} | ${pair(s.blood)} | ${s.blood.beforeRatio.toFixed(3)}× | ${pct(Math.max(s.before.noiseP95, s.blood.noiseP95))} | ${verdict(s, "before")} |`,
+      )
+    }
+  }
+  return rows.join("\n")
+}
+
+export function report({ environment: e, results }) {
+  const thread = metricTable(results, "cpu")
+  return `# Native Node addon measurements
+
+${e.cpu}, ${e.os} ${e.release} ${e.arch}, Node ${e.node}. ${e.blood}, ${e.cc}, ${e.rust}, napi-rs ${e.napi}. Release builds use the default generic CPU targets.
+
+Each entry gives **median / p95 nanoseconds per call** across ${e.rounds * e.batches * 2} batches. The ratio divides the comparison addon's time by the current Blood time, paired by round and direction. A value above 1 favors Blood. A/A shows the larger same-addon spread. See the [method and reproduction steps](README.md).
+
+Each case warmed up for ${e.warmups} batches per addon before ${e.rounds} rounds of ${e.batches} forward and reverse pairs. The greetings use ${e.bytes.join(" and ")} bytes of UTF-8. The sums read offset byte views of the indicated lengths. Async calls are awaited one at a time. The Rust asyncAdd uses Tokio and poolAdd uses Node’s worker pool. Blood uses its same worker-pool export in both cases. No samples were discarded.
+
+## Wall time
+
+${metricTable(results, "wall")}
+${thread ? "\n## Calling thread CPU time\n\nThis diagnostic excludes time waiting to run. It covers synchronous calls only.\n\n" + thread + "\n" : ""}`
+}

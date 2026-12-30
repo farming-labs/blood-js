@@ -41,7 +41,8 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "pnpm build && node --test --test-concurrency=1 test/*.test.mjs",
-    "lint": "oxlint src test",
+    "lint": "oxlint src test bench/*.mjs",
+    "bench": "pnpm build && node bench/run.mjs",
     "format:check": "oxfmt --check .",
     "prepack": "pnpm build",
     "test:browser": "pnpm build && node --test --test-concurrency=1 test/browser.mjs test/streams-browser.mjs"

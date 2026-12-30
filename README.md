@@ -342,4 +342,8 @@ console.log(math.add(20, 22))
 
 The programmatic equivalent is `buildWasm({ entry, outDir, release: true })`. Calls are synchronous after initialization. `--async` requires Node. A WebAssembly trap closes that instance. Call `instantiate` again with the original bytes to recover.
 
+## Compare the native addons
+
+Run `pnpm bench` with a Rust toolchain to build the same calls with Blood and napi-rs. The [benchmark guide](bench/README.md) includes both runs, the slower cases and the same-addon noise check. The reference crate is only for development.
+
 See the [roadmap](ROADMAP.md), [design decisions](docs/decisions.md) and [deployment guide](docs/deployment.md). Licensed under [MIT](LICENSE).
