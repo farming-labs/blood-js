@@ -4,11 +4,11 @@
 
 **Problem.** JS developers want native functions from a plain Blood source file. Source-level imports must preserve native execution. The first package should be useful without a framework.
 
-**Proposed API.** Run `blood-js build math.blood --release`. Expose public free functions from that entry file. Use `--async name` for work that should return a Promise. Register an explicit development hook via `node --import blood-js/register`.
+**API.** Run `blood-js build math.blood --release`. Expose public free functions from that entry file. Use `--async name` for work that should return a Promise. Register an explicit development hook via `node --import blood-js/register`.
 
 **Design.** Generate a private Blood export wrapper and a Node-API adapter. Use the stock Blood compiler to check the wrapper and produce a static library. Link it into a single addon with the platform C compiler. Generate types and bindings from the same list of exports. Use exact integer ranges and JS bigint for 64-bit integers. Native code runs with the host's privileges. Compile only trusted source. No automatic compiler download or implicit fallback.
 
-**Alternatives.** A separate shared library adds another file to find at runtime. A compiler fork introduces a second toolchain. WebAssembly is a separate browser target. Keep Node in charge of I/O. Use Node-API asynchronous work for selected functions rather than maintaining a second event loop.
+**Alternatives.** A separate shared library adds another file to find at runtime. A compiler fork introduces a second toolchain. WebAssembly is a separate browser target. Keep Node in charge of I/O. Use Node-API asynchronous work for selected functions. Node owns the event loop.
 
 **Consequences.** Builders need Blood, Node headers and a linker. The set of initial platforms depends on static library support. Consumers need a prebuilt artifact for their platform. The compiler remains authoritative and unsupported declarations must fail before outputs are replaced.
 
