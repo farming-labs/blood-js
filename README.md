@@ -92,6 +92,17 @@ By default the caller waits for Blood to finish. Select CPU-intensive exports wi
 
 This uses Node's existing pool. It does not depend on a second event loop or translate Blood tasks into JavaScript Promises. Pool capacity is shared with other Node work. Keep I/O in JavaScript and measure the cost of copying large buffers.
 
+Pass an optional final `AbortSignal` to any async export. This works when requiring the raw binary too.
+
+```js
+const controller = new AbortController()
+const pending = sum(Uint8Array.of(1, 2, 3), controller.signal)
+controller.abort()
+await pending // rejects with AbortError, code ERR_BLOOD_CANCELLED
+```
+
+An already aborted signal prevents queueing. Aborting a pending call rejects its Promise and asks Node to cancel queued work. If Blood has started running, it finishes and the addon discards its result. Cancellation cannot undo side effects.
+
 ## Functions and values
 
 Use one namespace per standalone file. The binding generator exposes explicit top-level `pub fn` declarations. Keep helpers private. Wrap generic functions and functions with `needs` in concrete free functions before exporting them. The build runs offline and does not load your project's dependencies or package manifest.

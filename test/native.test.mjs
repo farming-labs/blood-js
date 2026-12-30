@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { createHook } from "node:async_hooks"
 import { execFileSync } from "node:child_process"
-import { once } from "node:events"
+import { getEventListeners, once } from "node:events"
 import { mkdtempSync, rmSync } from "node:fs"
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
@@ -169,7 +169,7 @@ test("terminating a worker with queued completions leaves the main addon usable"
       const { parentPort, workerData } = require("node:worker_threads")
       const addon = require(workerData)
       const data = new Uint8Array(16384)
-      for (let i = 0; i < 32; i++) addon.queued_copy(data, true)
+      for (let i = 0; i < 32; i++) addon.queued_copy(data, true, new AbortController().signal)
       parentPort.postMessage("queued")
       // Keep JS completions pending until the parent terminates this worker.
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0)
@@ -180,4 +180,63 @@ test("terminating a worker with queued completions leaves the main addon usable"
   assert.equal(await worker.terminate(), 1)
   assert.equal(message, "queued")
   assert.equal(await addon.queued_text("parent", 4n), "4 parent")
+})
+
+const cancelled = { name: "AbortError", code: "ERR_BLOOD_CANCELLED" }
+test("an already aborted call never queues an async resource", async () => {
+  const types = []
+  const controller = new AbortController()
+  controller.abort()
+  const hook = createHook({ init: (_, type) => types.push(type) }).enable()
+  try {
+    await assert.rejects(addon.queued_unit(controller.signal), cancelled)
+  } finally {
+    hook.disable()
+  }
+  assert.equal(types.includes("blood:queued_unit"), false)
+  assert.equal(getEventListeners(controller.signal, "abort").length, 0)
+  assert.equal(await addon.queued_unit(undefined), undefined)
+  await assert.rejects(addon.queued_unit({ aborted: false }), { code: "ERR_INVALID_ARG_TYPE" })
+  await assert.rejects(addon.queued_unit(controller.signal, undefined), {
+    code: "ERR_INVALID_ARG_COUNT",
+  })
+})
+
+test("aborting pending work rejects once and releases every listener", async () => {
+  const controller = new AbortController()
+  const { signal } = controller
+  signal.addEventListener("abort", (e) => e.stopImmediatePropagation(), { once: true })
+  const copy = addon.queued_copy(Uint8Array.of(1, 2), true, signal)
+  const error = addon.queued_copy(Uint8Array.of(1), false, signal)
+  const text = addon.queued_text("discard", 42n, signal)
+  const ok = addon.queued_text("remain", 42n)
+  const results = Promise.allSettled([copy, error, text])
+  assert.equal(getEventListeners(signal, "abort").length, 4)
+  controller.abort()
+  controller.abort()
+  for (const outcome of await results) {
+    assert.equal(outcome.status, "rejected")
+    assert.equal(outcome.reason.name, cancelled.name)
+    assert.equal(outcome.reason.code, cancelled.code)
+  }
+  assert.equal(await ok, "42 remain")
+  assert.equal(getEventListeners(signal, "abort").length, 0)
+})
+
+test("native abort listeners become inert after success, trap or input failure", async () => {
+  const controller = new AbortController()
+  const { signal } = controller
+  const p = addon.queued_text("ok", 7n, signal)
+  const [listener] = getEventListeners(signal, "abort")
+  assert.equal(typeof listener, "function")
+  assert.equal(await p, "7 ok")
+  assert.equal(getEventListeners(signal, "abort").length, 0)
+  listener()
+  await assert.rejects(addon.queued_copy(new Uint8Array(), false, signal), {
+    code: "ERR_BLOOD_TRAP",
+  })
+  await assert.rejects(addon.queued_text("", -1n, signal), { code: "ERR_OUT_OF_RANGE" })
+  assert.equal(getEventListeners(signal, "abort").length, 0)
+  controller.abort()
+  assert.equal(await addon.queued_unit(), undefined)
 })

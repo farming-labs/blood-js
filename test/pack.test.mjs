@@ -113,6 +113,11 @@ const browser: string = buildWasm({ entry: "math.blood" }).binary
         const result = add(20, 22)
         assert.ok(result instanceof Promise)
         assert.equal(await result, 42)
+        const controller = new AbortController()
+        const pending = add(20, 22, controller.signal)
+        controller.abort()
+        await assert.rejects(pending, {name:"AbortError",code:"ERR_BLOOD_CANCELLED"})
+        assert.equal(await add(21, 21), 42)
         assert.throws(() => import.meta.resolve("blood-js"), { code: "ERR_MODULE_NOT_FOUND" })
       `,
     ],

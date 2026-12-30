@@ -2,6 +2,7 @@
 #define BLOOD_JS_ASYNC_H
 
 #include "runtime.h"
+#include "abort.h"
 #include <string.h>
 
 // Each generated call stores this as its first member, followed by owned arguments and output.
@@ -13,6 +14,7 @@ typedef struct {
     void (*release)(void *);
     char *trap;
     bool trapped;
+    bj_cancel *cancel;
 } bj_task;
 
 static void bj_reject(napi_env env, napi_deferred deferred) {
@@ -47,9 +49,15 @@ static void bj_dispose(napi_env env, bj_task *task) {
 
 static void bj_complete(napi_env env, napi_status status, void *data) {
     bj_task *task = data;
-    if (env) {
+    bool aborted = task->cancel && task->cancel->aborted;
+    bool detached = bj_unwatch(env, task->cancel);
+    if (env && !aborted) {
         napi_value result = NULL;
-        if (status == napi_cancelled) {
+        if (!detached) {
+            bj_reject(env, task->deferred);
+            bj_dispose(env, task);
+            return;
+        } else if (status == napi_cancelled) {
             napi_throw_error(env, "ERR_BLOOD_CANCELLED", "Node cancelled the Blood call.");
         } else if (status != napi_ok) {
             bj_ok(env, status);
@@ -85,9 +93,14 @@ static napi_value bj_schedule(napi_env env, napi_callback_info info, const char 
     if (!read(env, info, task) ||
         !bj_ok(env, napi_create_string_utf8(env, name, NAPI_AUTO_LENGTH, &label)) ||
         !bj_ok(env, napi_create_async_work(env, NULL, label, bj_execute, bj_complete, task, &task->work)) ||
+        !bj_check_abort(env, task->cancel) ||
         !bj_ok(env, napi_queue_async_work(env, task->work))) {
         bj_reject(env, deferred);
+        bj_unwatch(env, task->cancel);
         bj_dispose(env, task);
+    } else if (task->cancel) {
+        task->cancel->deferred = deferred;
+        task->cancel->work = task->work;
     }
     return promise;
 }

@@ -47,6 +47,11 @@ test("TypeScript resolves the native types in ESM and CommonJS consumers", (t) =
   const checks = `
 const sum: number = add(4, 5)
 const promise: Promise<Uint8Array> = convert(new Uint8Array(), "海", 20n)
+convert(new Uint8Array(), "海", 20n,new AbortController().signal)
+// @ts-expect-error An async call requires a real AbortSignal.
+convert(new Uint8Array(), "海", 20n,{aborted:true})
+// @ts-expect-error Synchronous exports never accept a signal.
+add(4,5,new AbortController().signal)
 const value: void = createRequire(false)
 // @ts-expect-error 64-bit integers require a bigint.
 convert(new Uint8Array(), "test", 20)

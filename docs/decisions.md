@@ -41,3 +41,11 @@
 **Errors and lifetime.** A returned error belongs to one invocation. Throw it in JavaScript or reject the selected Promise. A recoverable error must leave the next call usable. Keep borrowed JavaScript callbacks on the calling thread and prevent escape beyond the invocation. State held by a class belongs to its instance. No process-wide mutable binding state.
 
 **Acceptance.** A single source must drive runtime validation, declarations and generated wrappers. Test actual raw addons, packed consumers, worker calls, browser bindings and TypeScript. Exercise empty, offset, detached, shared and mutated buffers, invalid fields, thrown callbacks, recovery after errors and independent instances. Unsupported combinations must fail before replacing an existing build.
+
+## D005. Cancel a native async call.
+
+**Problem.** A caller can stop awaiting a Promise, but a queued call still consumes a worker and a running call can still deliver an unwanted result.
+
+**Contract.** Accept an optional final `AbortSignal` on each async export, including direct calls to the binary. Validate inputs on the JS thread. Reject an aborted call with `AbortError` and `ERR_BLOOD_CANCELLED`. Skip queueing if already aborted. Ask Node to cancel pending work and discard a running call's result. Never interrupt Blood execution or release live buffers. The completion callback owns cleanup after queueing.
+
+**Verification.** Exercise an already aborted signal, abort before JS completion, a stopped event, normal completion, errors, retained listeners, and worker teardown. Test strict types and confirm the loader still exposes the exact native function.

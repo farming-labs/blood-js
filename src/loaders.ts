@@ -103,8 +103,10 @@ function declaration(type: BloodType): string {
   return js + (value.optional ? " | null" : "")
 }
 
-function signature(fn: BloodFunction) {
-  return "(" + fn.params.map((p) => `${p.name}: ${declaration(p.type)}`).join(", ") + ")"
+function signature(fn: BloodFunction, async = false) {
+  const args = fn.params.map((p) => `${p.name}: ${declaration(p.type)}`)
+  if (async) args.push("$signal?: globalThis.AbortSignal")
+  return "(" + args.join(", ") + ")"
 }
 
 function members(mod: BloodModule, owner: string) {
@@ -180,7 +182,7 @@ export function renderDeclarations(
       .map((fn) => {
         const ret = declaration(fn.result)
         const out = asyncNames.has(fn.name) ? `Promise<${ret}>` : ret
-        return `${prefix}${fn.name}${signature(fn)}: ${out}\n`
+        return `${prefix}${fn.name}${signature(fn, asyncNames.has(fn.name))}: ${out}\n`
       })
       .join("")
   )

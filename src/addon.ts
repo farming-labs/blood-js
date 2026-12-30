@@ -45,7 +45,7 @@ function renderFunction(
   const prefix = async ? "call->" : ""
   const fields: string[] = []
   const handles: string[] = []
-  const checks = [`bj_args(env, info, ${fn.params.length}, argv)`]
+  const checks = [`${async ? "bj_async_args" : "bj_args"}(env, info, ${fn.params.length}, argv)`]
   const args: string[] = []
   const owner = fn.member?.owner
   const ctor = fn.member?.kind === "new"
@@ -141,6 +141,7 @@ function renderFunction(
   }
   const invoke = `${directResult ? directResult + " = " : ""}bj_fn_${index}(${args.join(", ")});`
   const argv = `napi_value argv[${fn.params.length + 1}]${handles.length ? ", " + handles.join(", ") : ""};`
+  if (async) checks.push(`bj_watch(env, argv[${fn.params.length}], &call->task.cancel)`)
   const read = checks.join(" &&\n        ")
   const id = `bj_call_${index}`
   const callback = `static napi_value bj_callback_${index}(napi_env env, napi_callback_info info)`
@@ -186,7 +187,7 @@ function renderFunction(
 } ${id};
 
 static bool ${id}_read(napi_env env, napi_callback_info info, void *data) {
-    ${fn.params.length ? call : "(void)data;"}
+    ${call}
     ${argv}
     return ${read};
 }
