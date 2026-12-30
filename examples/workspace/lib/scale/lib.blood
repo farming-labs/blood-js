@@ -1,0 +1,5 @@
+namespace scale
+
+pub fn ratio(value: i32, top: i32, bottom: i32) -> i32 {
+    value * top / bottom
+}

@@ -1,0 +1,20 @@
+namespace parallel
+
+fn escape(cx: f64, cy: f64, limit: u32) -> u32 {
+    let x: f64 = 0.0
+    let y: f64 = 0.0
+    let steps = 0u32
+    while steps < limit && x * x + y * y <= 4.0 {
+        let next = x * x - y * y + cx
+        y = 2.0 * x * y + cy
+        x = next
+        steps += 1
+    }
+    steps
+}
+
+/// Compute one row of Mandelbrot escape counts in input order.
+/// @js async tasks name=escapeCounts
+pub fn escape_counts(xs: [f64], y: f64, limit: u32) -> Vec<u32> needs { std.tasks.Tasks } {
+    std.tasks.par_map(xs) { x => escape(x, y, limit) }
+}

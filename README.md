@@ -2,7 +2,7 @@
 
 **Call Blood functions from JavaScript through a native Node.js addon.**
 
-Write a standalone [Blood](https://github.com/anomalyco/blood) file. The compiler builds the function bodies into a `.node` binary. The generated JavaScript and TypeScript files expose those functions to your app. A deployed Node app needs only the generated package for its host.
+Write a [Blood](https://github.com/anomalyco/blood) file on its own or in a [package or workspace](docs/projects.md). The compiler builds the function bodies into a `.node` binary. The generated JavaScript and TypeScript files expose those functions to your app. A deployed Node app needs only the generated package for its host.
 
 ```blood
 namespace math
@@ -120,7 +120,7 @@ console.log(result.binary, result.exports)
 
 By default the caller waits for Blood to finish. Select CPU-intensive exports with `--async name` once per function. These functions and exports marked `@js async` return Promises. The addon validates arguments and copies input buffers before queueing work on [Node's worker pool](https://nodejs.org/api/n-api.html#simple-asynchronous-operations). The worker calls Blood and records the result or trap. Node resolves or rejects the Promise on the JavaScript thread.
 
-This uses Node's existing pool. It does not depend on a second event loop or translate Blood tasks into JavaScript Promises. Pool capacity is shared with other Node work. Keep I/O in JavaScript and measure the cost of copying large buffers.
+Node shares its pool with other work, including file I/O. For a CPU job that can split work across Blood threads, mark a free function with `/// @js async tasks` and declare `needs { std.tasks.Tasks }`. The [scheduler example](docs/concurrency.md) computes a row with `std.tasks.par_map`. A package must grant `.Scheduler`. Set `BLOOD_THREADS` before launching Node. For callbacks that need to wait for JS I/O, use [`@js await`](#await-javascript-from-blood).
 
 Pass an optional final `AbortSignal` to any async export. This works when requiring the raw binary too.
 
@@ -135,7 +135,7 @@ An already aborted signal prevents queueing. Aborting a pending call rejects its
 
 ## Functions and values
 
-Use one namespace per standalone file. The binding generator exposes explicit top-level `pub fn` declarations. Keep helpers private. Select concrete [generic specializations](docs/generics.md) with `/// @js types=i32 name=identityInt`. Wrap functions with `needs` in concrete free functions before exporting them. The build runs offline and does not load your project's dependencies or package manifest.
+Use one namespace per standalone file. The binding generator exposes explicit top-level `pub fn` declarations. Keep helpers private. Select concrete [generic specializations](docs/generics.md) with `/// @js types=i32 name=identityInt`. Wrap services other than `std.tasks.Tasks` in concrete free functions before exporting them. Builds run offline. An enclosing `package.blood` enables [dependency resolution](docs/projects.md) and source tracking. Only the entry's public declarations form the JS API.
 
 | Blood                                  | JavaScript           | Boundary                                                        |
 | -------------------------------------- | -------------------- | --------------------------------------------------------------- |
@@ -192,7 +192,7 @@ console.log(decorate("item", (text, i) => text + i)) // "item12"
 const bytes = transform_bytes(Uint8Array.of(1, 2, 3), (chunk) => chunk.subarray(1))
 ```
 
-Callback arguments can be scalars, `str` or `[u8]`. Return a scalar, `str`, `Vec<u8>` or `()`. Text and bytes are copied in both directions. The addon validates the return value and propagates the original JavaScript exception if the callback throws. The native module stays usable. A thrown callback closes its WebAssembly instance. Use a separate instance for nested WebAssembly calls. Return the answer synchronously unless the function uses `@js await`.
+Callback arguments can be scalars, `str`, `[u8]` or `JSValue`. Return a scalar, `str`, `Vec<u8>`, `JSValue` or `()`. Text and bytes are copied in both directions. The addon validates the return value and propagates the original JavaScript exception if the callback throws. The native module stays usable. A thrown callback closes its WebAssembly instance. Use a separate instance for nested WebAssembly calls. Return the answer synchronously unless the function uses `@js await`.
 
 You can select a callback-taking function with `--async`. The Blood call runs in Node's pool. Each callback runs on the JS thread that started the call, in order. The worker waits for each reply. Choose coarse-grained callbacks to avoid a round trip for every element.
 

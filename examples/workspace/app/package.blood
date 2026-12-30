@@ -1,0 +1,6 @@
+Package {
+    name: "weather"
+    caps: []
+    src: "src"
+    deps: [Dep { name: "measure", source: .Path { path: "../lib/measure" } }]
+}

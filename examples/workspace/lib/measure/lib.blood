@@ -1,0 +1,5 @@
+namespace measure
+
+pub fn temperature(value: i32) -> i32 {
+    scale.ratio(value, 9, 5)
+}

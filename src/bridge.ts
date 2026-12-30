@@ -185,6 +185,7 @@ function wrapper(
   if (member?.kind === "method") args.unshift((member.mutable ? "mut " : "") + receiver)
   const typeArgs = fn.typeArgs ? `<${fn.typeArgs.join(", ")}>` : ""
   let call = `${fn.error === "fails" ? "try " : ""}${namespace}.${fn.bloodName ?? fn.name}${typeArgs}(${args.join(", ")})`
+  if (fn.tasks) call = `provide { std.tasks.PoolTasks } { ${call} }`
   if (member?.kind === "new") {
     prelude.push(`let ${receiver} = ${call}`)
     call = `std.hot.box_new<Option<${namespace}.${member.owner}>>(.Some(move ${receiver}))`
@@ -239,7 +240,11 @@ ${emit(fn.result, result)}
   ].join("\n")
 }
 
-export function renderBridge(mod: BloodModule, wasm = false): { manifest: string; bridge: string } {
+export function renderBridge(
+  mod: BloodModule,
+  wasm = false,
+  project?: { name: string; dependency: string; caps: string[] },
+): { manifest: string; bridge: string } {
   const imports: Imports = new Map()
   const callbacks: Imports = new Map()
   const wrappers = mod.functions.map((fn, i) =>
@@ -279,10 +284,15 @@ export function renderBridge(mod: BloodModule, wasm = false): { manifest: string
     wasm && (imports.size || callbacks.size)
       ? 'common: Link { ld_flags: ["--allow-undefined"] }, '
       : ""
+  const standaloneCaps = mod.functions.some((fn) => fn.tasks) ? ["Scheduler"] : []
+  const caps = "[" + (project?.caps ?? standaloneCaps).map((c) => "." + c).join(", ") + "]"
+  const deps = project
+    ? `\n    deps: [Dep { name: ${JSON.stringify(project.dependency)}, caps: ${caps} }]`
+    : ""
   return {
     manifest: `Package {
-    name: "${mod.namespace}"
-    caps: []
+    name: ${JSON.stringify(project?.name ?? mod.namespace)}
+    caps: ${caps}${deps}
     ffi: Ffi { ${link}symbols: ${JSON.stringify(symbols)} }
 }
 `,

@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url"
 import { renderAddon } from "./addon.js"
 import { renderBridge } from "./bridge.js"
 import type { BloodModule } from "./types.js"
+import type { Project } from "./project.js"
 
 export class BuildError extends Error {
   constructor(
@@ -24,7 +25,7 @@ function tool(
   cwd: string,
   hint: string,
   env: NodeJS.ProcessEnv = {},
-): void {
+): string {
   const result = spawnSync(command, args, {
     cwd,
     env: { ...process.env, ...env, BLOOD_CPU: process.env.BLOOD_CPU ?? "generic" },
@@ -37,19 +38,34 @@ function tool(
     })
   }
   if (result.status !== 0) {
-    const detail = [result.stderr, result.stdout].filter(Boolean).join("\n").trim()
+    let detail = [result.stderr, result.stdout].filter(Boolean).join("\n").trim()
+    if (args.includes("--json") && result.stdout.startsWith("{")) {
+      try {
+        const info: unknown = JSON.parse(result.stdout)
+        if (
+          info &&
+          typeof info === "object" &&
+          "message" in info &&
+          typeof info.message === "string"
+        )
+          detail = info.message
+      } catch {
+        // Keep diagnostics from a compiler that failed to emit valid metadata.
+      }
+    }
     throw new BuildError(
       "ERR_BLOOD_BUILD",
       `${command} failed (${result.signal ?? result.status}).\n${detail}`,
     )
   }
+  return result.stdout
 }
 
 function executable(value: string): string {
   return value.includes("/") ? resolve(value) : value
 }
 
-function compileBlood(cwd: string, args: string[], env?: NodeJS.ProcessEnv) {
+function bloodTool(cwd: string, args: string[], env?: NodeJS.ProcessEnv) {
   const paths = (process.env.PATH ?? "").split(delimiter).filter(Boolean)
   const blood =
     process.env.BLOOD_BIN ??
@@ -57,13 +73,30 @@ function compileBlood(cwd: string, args: string[], env?: NodeJS.ProcessEnv) {
       .map((dir) => resolve(dir, "blood"))
       .find((path) => existsSync(path)) ??
     "blood"
-  tool(
+  return tool(
     executable(blood),
-    ["build", ...args, "--offline", "--db", ".store"],
+    args,
     cwd,
     "Install Blood or set BLOOD_BIN to the compiler executable.",
-    env,
+    { ...env, BLOOD_OFFLINE: "1", BLOOD_TOOLCHAIN_AUTO: "0" },
   )
+}
+
+export function inspectBlood(cwd: string, args: string[]): unknown {
+  const result = bloodTool(cwd, [...args, "--json", "--frozen"])
+  try {
+    return JSON.parse(result)
+  } catch (cause) {
+    throw new BuildError(
+      "ERR_BLOOD_PROJECT",
+      "Blood did not return package metadata. Check your Blood installation.",
+      { cause },
+    )
+  }
+}
+
+function compileBlood(cwd: string, args: string[], env?: NodeJS.ProcessEnv) {
+  bloodTool(cwd, ["build", ...args, "--offline", "--db", ".store"], env)
 }
 
 function nodeHeaders(): string {
@@ -97,11 +130,17 @@ export function platformTag(): string {
   )
 }
 
-function prepare(cwd: string, mod: BloodModule, source: string, wasm: boolean) {
-  const { manifest, bridge } = renderBridge(mod, wasm)
-  writeFileSync(join(cwd, "package.blood"), manifest)
-  writeFileSync(join(cwd, "entry.blood"), source)
-  writeFileSync(join(cwd, "bridge.blood"), bridge)
+function prepare(cwd: string, mod: BloodModule, source: string, wasm: boolean, project?: Project) {
+  if (project && mod.functions.some((fn) => fn.tasks) && !project.caps.includes("Scheduler"))
+    throw new BuildError(
+      "ERR_BLOOD_PROJECT",
+      "Add .Scheduler to the package.blood caps for @js async tasks.",
+    )
+  const { manifest, bridge } = renderBridge(mod, wasm, project)
+  const dir = project?.adapter ?? cwd
+  writeFileSync(join(dir, "package.blood"), manifest)
+  if (!project) writeFileSync(join(dir, "entry.blood"), source)
+  writeFileSync(join(dir, "bridge.blood"), bridge)
 }
 
 export function compileWasm(
@@ -110,17 +149,19 @@ export function compileWasm(
   mod: BloodModule,
   source: string,
   release: boolean,
+  project?: Project,
 ) {
-  prepare(cwd, mod, source, true)
+  prepare(cwd, mod, source, true, project)
   const local = join(homedir(), ".local", "opt", "wasi-sdk")
   const sdk =
     process.env.WASI_SDK_PATH ?? (existsSync(join(local, "bin/clang")) ? local : undefined)
   const cc = process.env.BLOOD_WASM_CC ?? process.env.BLOOD_CC ?? (sdk && join(sdk, "bin/clang"))
   const ld = process.env.BLOOD_WASM_LD ?? (sdk && join(sdk, "bin/wasm-ld"))
   compileBlood(
-    cwd,
+    project?.cwd ?? cwd,
     [
-      mod.namespace,
+      project?.name ?? mod.namespace,
+      ...(project ? ["--frozen"] : []),
       release ? "--release" : "--dev",
       "--target",
       "wasm32-unknown-unknown",
@@ -143,19 +184,21 @@ export function compileNative(
   source: string,
   asyncNames: ReadonlySet<string>,
   release: boolean,
+  project?: Project,
 ) {
   const headers = nodeHeaders()
-  prepare(cwd, mod, source, false)
+  prepare(cwd, mod, source, false, project)
   writeFileSync(join(cwd, "addon.c"), renderAddon(mod, asyncNames))
-  compileBlood(cwd, [
-    mod.namespace,
+  compileBlood(project?.cwd ?? cwd, [
+    project?.name ?? mod.namespace,
+    ...(project ? ["--frozen"] : []),
     release ? "--release" : "--dev",
     "--emit",
     "staticlib",
     "--emit-header",
-    "bridge.h",
+    join(cwd, "bridge.h"),
     "-o",
-    "libbridge.a",
+    join(cwd, "libbridge.a"),
   ])
   const linking =
     process.platform === "darwin"

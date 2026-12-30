@@ -10,9 +10,10 @@ import {
   watch,
   writeFileSync,
 } from "node:fs"
-import { basename, dirname, join, resolve } from "node:path"
+import { basename, dirname, join, resolve, sep } from "node:path"
 import { parseArgs } from "node:util"
 import { build, buildWasm, collectArtifacts, generateTypes } from "./index.js"
+import { findProject } from "./project.js"
 
 const help = `Compile Blood functions into a native Node.js addon.
 
@@ -22,12 +23,13 @@ const help = `Compile Blood functions into a native Node.js addon.
   blood-js types [entry.blood] [--watch] [--async <name>]
 
 The default entry is src/lib.blood. Only build sources you trust.
+A package.blood above the entry enables offline package and workspace resolution.
 
   -o, --out-dir <dir>  Write the addon, loaders and types here (default dist)
       --release        Build optimized code
       --wasm           Build a browser WebAssembly module instead of a Node addon
       --async <name>   Run one export on a worker and return a Promise (repeatable)
-      --watch          Rebuild on save. Restart Node to load the new binary.
+      --watch          Rebuild after source or dependency edits. Restart Node to reload.
   -h, --help           Show this help
   -v, --version        Print the CLI version
 
@@ -106,22 +108,29 @@ function report(error: unknown) {
 }
 
 // Watch the parent because editors often replace a file with a new inode on save.
-function watchEntry(entry: string, compile: () => void) {
+function watchEntry(entry: string, compile: () => void, buildProject: boolean) {
   const file = resolve(entry)
-  let last: string | undefined
-  function rebuild() {
+  const project = buildProject ? findProject(file) : undefined
+  const root = project?.root ?? dirname(file)
+  const last = new Map<string, string>()
+  function rebuild(changed = file) {
     try {
-      const stat = statSync(file, { bigint: true, throwIfNoEntry: false })
+      const stat = statSync(changed, { bigint: true, throwIfNoEntry: false })
       const revision = stat ? `${stat.ino}:${stat.mtimeNs}:${stat.size}` : "missing"
-      if (revision === last) return
-      last = revision
+      if (revision === last.get(changed)) return
+      last.set(changed, revision)
       compile()
     } catch (error) {
       report(error)
     }
   }
-  const watcher = watch(dirname(file), (_, name) => {
-    if (name === null || name === basename(file)) rebuild()
+  const watcher = watch(root, { recursive: !!project }, (_, name) => {
+    if (!project || !name) {
+      if (!name || name === basename(file)) rebuild()
+      return
+    }
+    if (name.split(sep).some((part) => part.startsWith(".") || part === "node_modules")) return
+    if (name.endsWith(".blood") || name === "package.lock") rebuild(resolve(root, name))
   })
   function close() {
     watcher.close()
@@ -207,7 +216,7 @@ function main(args: string[]) {
     const result = values.wasm ? buildWasm(options) : build({ ...options, async: values.async })
     console.log(`Built ${result.binary}`)
   }
-  if (values.watch) watchEntry(entry, compile)
+  if (values.watch) watchEntry(entry, compile, cmd === "build")
   else compile()
 }
 

@@ -14,11 +14,12 @@ import { BuildError, compileNative, compileWasm, platformTag } from "./compiler.
 import { renderDeclarations, renderLoaders, renderWasmLoaders } from "./loaders.js"
 import { exportedNames } from "./types.js"
 import { parseModule } from "./signatures.js"
+import { stageProject } from "./project.js"
 
 export { BuildError } from "./compiler.js"
 
 export interface WasmBuildOptions {
-  /** A standalone .blood file. Its public functions become the addon's exports. */
+  /** A .blood file in a package or on its own. Its public functions become the addon's exports. */
   entry: string
   /** A dedicated output directory. Defaults to dist in the current directory. */
   outDir?: string
@@ -32,6 +33,8 @@ export interface BuildOptions extends WasmBuildOptions {
 }
 
 export interface WasmBuildResult {
+  /** Absolute source and manifest paths that participated in this build. */
+  sources: string[]
   outDir: string
   binary: string
   esm: string
@@ -103,7 +106,7 @@ function readEntry(options: TypeOptions) {
         `Unknown async export '${name}'. Choose from ${names.join(", ")}.`,
       )
   }
-  return { source, mod, names, asyncNames }
+  return { entry, source, mod, names, asyncNames }
 }
 
 /** Create TypeScript declarations for direct .blood imports without compiling native code. */
@@ -153,7 +156,7 @@ export interface ArtifactOptions {
   outDir?: string
 }
 
-export interface ArtifactResult extends Omit<BuildResult, "binary"> {
+export interface ArtifactResult extends Omit<BuildResult, "binary" | "sources"> {
   /** Absolute binary path for each supported host included in the package. */
   binaries: Record<string, string>
 }
@@ -178,7 +181,7 @@ export function collectArtifacts(options: ArtifactOptions): ArtifactResult {
 }
 
 function compile(options: BuildOptions, wasm: boolean): WasmBuildResult {
-  const { source, mod, names, asyncNames } = readEntry(options)
+  const { entry, source, mod, names, asyncNames } = readEntry(options)
   const outDir = destination(options.outDir)
   if (options.release !== undefined && typeof options.release !== "boolean") {
     throw new BuildError("ERR_BLOOD_OPTION", "Pass true or false for release.")
@@ -191,19 +194,23 @@ function compile(options: BuildOptions, wasm: boolean): WasmBuildResult {
   }
   const binary = wasm ? `${mod.namespace}.wasm` : `${mod.namespace}.${platformTag()}.node`
   const loaders = wasm ? renderWasmLoaders(mod, binary) : renderLoaders(mod, asyncNames, binary)
+  let sources = [entry]
   stagePackage(outDir, binary, loaders, (work, stage) => {
+    const project = stageProject(work, entry, source, outDir)
+    if (project) sources = project.sources
     const target = join(stage, binary)
     const release = options.release ?? false
-    if (wasm) compileWasm(work, target, mod, source, release)
+    if (wasm) compileWasm(work, target, mod, source, release, project)
     else {
-      compileNative(work, target, mod, source, asyncNames, release)
+      compileNative(work, target, mod, source, asyncNames, release, project)
       loaders["package.json"] = renderLoaders(mod, asyncNames, binary, {
-        sourceHash: digest(source),
+        sourceHash: project?.sourceHash ?? digest(source),
         sha256: digest(readFileSync(target)),
       })["package.json"]!
     }
   })
   return {
+    sources,
     outDir,
     binary: join(outDir, binary),
     esm: join(outDir, "index.js"),

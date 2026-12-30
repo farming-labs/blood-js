@@ -80,6 +80,7 @@ export interface BloodFunction {
   typeArgs?: string[]
   docs?: string[]
   async?: boolean
+  tasks?: boolean
   params: Parameter[]
   result: BloodType
   error?: "result" | "fails"
@@ -113,6 +114,7 @@ export interface Binding {
   name: string
   bloodName?: string
   typeArgs?: string[]
+  tasks?: boolean
   params: { name: string; value: Shape }[]
   result: Shape
   error?: "result" | "fails"
@@ -178,6 +180,7 @@ export function binding(fn: BloodFunction): Binding {
     ...(fn.error && { error: fn.error }),
     ...(fn.bloodName && { bloodName: fn.bloodName }),
     ...(fn.typeArgs && { typeArgs: fn.typeArgs }),
+    ...(fn.tasks && { tasks: true }),
     params: fn.params.map(({ name, type }) => ({ name, value: shape(type) })),
     result: shape(fn.result),
   }

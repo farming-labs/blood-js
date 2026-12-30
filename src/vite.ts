@@ -46,6 +46,7 @@ export function blood(options: BloodPluginOptions = {}): Plugin {
           outDir,
           release: options.release ?? mode === "build",
         })
+        for (const file of result.sources) if (file !== id) this.addWatchFile(file)
         let loader = result.cjs
         if (mode === "build") {
           const source = readFileSync(result.binary)

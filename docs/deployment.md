@@ -106,13 +106,15 @@ Run `pnpm typecheck`, `pnpm lint`, `pnpm format:check` and `pnpm test`. Tests co
 
 ## Diagnose a failure
 
-| Code               | Action                                                                                                |
-| ------------------ | ----------------------------------------------------------------------------------------------------- |
-| `ERR_BLOOD_ENTRY`  | Check the source path and read permissions.                                                           |
-| `ERR_BLOOD_OUTPUT` | Use a dedicated output directory. The builder refuses unrelated files, links and mismatched binaries. |
-| `ERR_NODE_HEADERS` | Point `NODE_INCLUDE_DIR` at the directory containing `node_api.h`.                                    |
-| `ERR_BLOOD_TOOL`   | Check the executable paths for Blood and the C compiler.                                              |
-| `ERR_BLOOD_BUILD`  | Read the compiler diagnostics. `entry.blood` is the staged copy of the source.                        |
-| `ERR_BLOOD_BINARY` | Check the nested cause, copy all generated files and rebuild for the deployment host.                 |
-| `ERR_BLOOD_TRAP`   | Check the function's preconditions. For WebAssembly, create a fresh instance.                         |
-| `ERR_BLOOD_CLOSED` | Call `instantiate(bytes)` again after a trapped WebAssembly call.                                     |
+| Code                | Action                                                                                                |
+| ------------------- | ----------------------------------------------------------------------------------------------------- |
+| `ERR_BLOOD_ENTRY`   | Check the source path and read permissions.                                                           |
+| `ERR_BLOOD_OUTPUT`  | Use a dedicated output directory. The builder refuses unrelated files, links and mismatched binaries. |
+| `ERR_NODE_HEADERS`  | Point `NODE_INCLUDE_DIR` at the directory containing `node_api.h`.                                    |
+| `ERR_BLOOD_TOOL`    | Check the executable paths for Blood and the C compiler.                                              |
+| `ERR_BLOOD_PROJECT` | Check the workspace members, capabilities and lockfile in the [package guide](projects.md).           |
+| `ERR_BLOOD_VALUE`   | Use a `JSValue` from this invocation. Return the original value instead of saving its slot.           |
+| `ERR_BLOOD_BUILD`   | Read the compiler diagnostics. `entry.blood` is the staged copy of the source.                        |
+| `ERR_BLOOD_BINARY`  | Check the nested cause, copy all generated files and rebuild for the deployment host.                 |
+| `ERR_BLOOD_TRAP`    | Check the function's preconditions. For WebAssembly, create a fresh instance.                         |
+| `ERR_BLOOD_CLOSED`  | Call `instantiate(bytes)` again after a trapped WebAssembly call.                                     |

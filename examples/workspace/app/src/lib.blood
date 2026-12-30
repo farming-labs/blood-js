@@ -1,0 +1,5 @@
+namespace weather.api
+
+pub fn fahrenheit(celsius: i32) -> i32 {
+    weather.convert(celsius)
+}

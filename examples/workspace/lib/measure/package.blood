@@ -1,0 +1,5 @@
+Package {
+    name: "measure"
+    caps: []
+    deps: [Dep { name: "scale" }]
+}

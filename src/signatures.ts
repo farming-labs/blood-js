@@ -104,6 +104,7 @@ type Settings = {
   access?: Member["access"]
   async?: boolean
   awaited?: boolean
+  tasks?: boolean
   types?: Token
 }
 
@@ -124,6 +125,7 @@ function annotation(source: string, start: number, fail: Fail) {
       for (const word of words) {
         if (word === "async" && !settings.async) settings.async = true
         else if (word === "await" && !settings.awaited) settings.awaited = true
+        else if (word === "tasks" && !settings.tasks) settings.tasks = true
         else if ((word === "get" || word === "set") && !settings.access) settings.access = word
         else if (word.startsWith("name=") && !settings.alias && isExportName(word.slice(5)))
           settings.alias = word.slice(5)
@@ -139,7 +141,7 @@ function annotation(source: string, start: number, fail: Fail) {
         } else
           fail(
             begin,
-            "Use `/// @js async name=publicName` with a valid JS name. Use `await` for Promise callbacks, `types=` on generics, or `get` and `set` on properties. Specify each setting once.",
+            "Use `/// @js async name=publicName` with a valid JS name. Use `await` for Promise callbacks, `async tasks` for parallel work, `types=` on generics, or `get` and `set` on properties. Specify each setting once.",
           )
       }
       if (settings.types) bindings.unshift(settings)
@@ -447,11 +449,13 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
 
   function parseBinding(
     docs: string[],
-    { alias, access, async, awaited, types }: Settings,
+    { alias, access, async, awaited, tasks, types }: Settings,
     before: number,
   ) {
     const start = tokens[cursor]?.start ?? source.length
     const owner = name("function")
+    if (tasks && !async)
+      fail(start, "Use `@js async tasks` on a free function that needs `std.tasks.Tasks`.")
     let id = owner
     let member: Member | undefined
     if (take(".")) {
@@ -510,6 +514,8 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       expect(":")
       let input = type("parameter")
       if (take("->")) {
+        if (tasks)
+          fail(paramStart, "Remove the JS callback from this task export. Pass input data instead.")
         const args =
           input === "()"
             ? []
@@ -559,6 +565,17 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       expect(">")
       failure = "result"
     }
+    if (tasks) {
+      const hint = "Declare only `needs { std.tasks.Tasks }` on an `@js async tasks` export."
+      if (!take("needs") || peek() !== "{") error(hint)
+      const row = tokens[cursor++]!
+      inside(row, () => {
+        if (!take("std") || !take(".") || !take("tasks") || !take(".") || !take("Tasks"))
+          error(hint)
+        take(",")
+        if (peek() !== undefined) error(hint)
+      })
+    }
     if (take("fails")) {
       const row = tokens[cursor]
       if (member?.kind === "new") error("Use a constructor without fails.")
@@ -593,6 +610,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       ...(docs.length && { docs }),
       ...(typeArgs && { typeArgs }),
       ...((async || awaited) && { async: true }),
+      ...(tasks && { tasks: true }),
       params,
       result,
       ...(failure && { error: failure }),
