@@ -22,6 +22,17 @@ const reserved = new Set(
   ).split(" "),
 )
 
+const reservedExports = new Set(["then", "__proto__", "__esModule"])
+export function isExportName(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    /^[A-Za-z_]\w*$/.test(value) &&
+    value !== "_" &&
+    !reserved.has(value) &&
+    !reservedExports.has(value)
+  )
+}
+
 // Only the declaration tokens cross into binding generation. The compiler checks the bodies.
 function scan(source: string, fail: Fail): Token[] {
   const tokens: Token[] = []
@@ -118,7 +129,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     }
     if (
       (kind !== "namespace" && reserved.has(id)) ||
-      (kind === "function" && ["then", "__proto__", "__esModule"].includes(id))
+      (kind === "function" && reservedExports.has(id))
     ) {
       error(`Rename '${id}'. This name is reserved in JavaScript modules.`)
     }

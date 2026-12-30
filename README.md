@@ -70,6 +70,16 @@ console.log(raw.add === math.add) // true
 
 To use the CLI in another project, [install the local tarball](docs/deployment.md). Run `blood-js new math` to create a source file and a test. Inside that directory run `blood-js build --release`, then `node --test test.mjs`. The default entry is `src/lib.blood` and output is `dist`. Use a dedicated output directory. `--watch` rebuilds after saves and preserves the last successful build if compilation fails. Restart a running process to load new code.
 
+### Package several native targets
+
+Build once on each target using the same source and `--async` selections. Copy the complete build directories to one machine, then run the following.
+
+```sh
+node dist/cli.js artifacts builds/macos builds/linux-x64 builds/linux-arm64 -o .blood-js/combined
+```
+
+The [combined package](docs/deployment.md#combine-native-builds) selects a matching binary at load time. This step requires no compiler and does not publish anything.
+
 ### Use the build API
 
 ```js

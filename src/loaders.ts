@@ -28,12 +28,42 @@ export function renderLoaders(
   mod: BloodModule,
   asyncNames: ReadonlySet<string>,
   binaryName: string,
+  hashes?: { sourceHash: string; sha256: string },
 ): Record<string, string> {
   const names = exportedNames(mod)
   const declarations = renderDeclarations(mod, asyncNames, "export declare function ")
+  return renderNativePackage(mod.namespace, names, declarations, {
+    binary: binaryName,
+    ...(hashes && { ...hashes, exports: names }),
+  })
+}
 
+export function renderNativePackage(
+  namespace: string,
+  names: readonly string[],
+  declarations: string,
+  info:
+    | { binary: string; sourceHash?: string; sha256?: string; exports?: readonly string[] }
+    | { binaries: Record<string, string> },
+): Record<string, string> {
+  const single = "binary" in info
+  const binaries = single ? [info.binary] : Object.values(info.binaries)
+  const select = single
+    ? `const file = ${JSON.stringify(info.binary)}`
+    : `const binaries = ${JSON.stringify(info.binaries)}
+const libc = process.platform === "linux"
+  ? (process.report?.getReport?.().header.glibcVersionRuntime ? "-gnu" : "-unknown")
+  : ""
+const target = host + libc
+const file = Object.hasOwn(binaries, target) ? binaries[target] : undefined
+if (!file) {
+  const error = new Error("No native build for " + target + ". Available builds: " + Object.keys(binaries).join(", ") + ". Include this host with blood-js artifacts.")
+  error.code = "ERR_BLOOD_BINARY"
+  throw error
+}`
   const cjs = `"use strict"
-const file = ${JSON.stringify(binaryName)}
+const host = process.platform + "-" + process.arch
+${select}
 try {
   const path = require("node:path").join(__dirname, file)
   if (!require("node:fs").statSync(path).isFile()) throw new Error("Expected a native file.")
@@ -45,7 +75,6 @@ try {
     exports[name] = addon[name]
   }
 } catch (cause) {
-  const host = process.platform + "-" + process.arch
   const error = new Error("Cannot load " + file + " on " + host + ". Rebuild the addon for this host with blood-js build.", { cause })
   error.code = "ERR_BLOOD_BINARY"
   throw error
@@ -54,7 +83,7 @@ try {
 
   const esm = renderEsm(names)
   const manifest = {
-    name: packageName(mod.namespace),
+    name: packageName(namespace),
     version: "0.0.0",
     type: "module",
     main: "./index.cjs",
@@ -65,8 +94,8 @@ try {
         require: { types: "./index.d.cts", default: "./index.cjs" },
       },
     },
-    files: ["index.js", "index.cjs", "index.d.ts", "index.d.cts", binaryName],
-    bloodJs: { binary: binaryName },
+    files: ["index.js", "index.cjs", "index.d.ts", "index.d.cts", ...binaries],
+    bloodJs: info,
   }
   return {
     "index.js": esm,

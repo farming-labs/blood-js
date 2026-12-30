@@ -9,6 +9,7 @@ import {
   writeFileSync,
 } from "node:fs"
 import { dirname, join, resolve } from "node:path"
+import { digest, gather } from "./artifacts.js"
 import { BuildError, compileNative, compileWasm, platformTag } from "./compiler.js"
 import { renderDeclarations, renderLoaders, renderWasmLoaders } from "./loaders.js"
 import { exportedNames } from "./types.js"
@@ -42,7 +43,9 @@ export interface BuildResult extends WasmBuildResult {
   cjs: string
 }
 
-function checkDestination(outDir: string, binary: string, files: string[]) {
+type Targets = string | Record<string, string>
+
+function checkDestination(outDir: string, binary: Targets, files: string[]) {
   const stat = lstatSync(outDir, { throwIfNoEntry: false })
   if (stat === undefined) return
   const refuse = () =>
@@ -53,7 +56,7 @@ function checkDestination(outDir: string, binary: string, files: string[]) {
   if (!stat.isDirectory()) throw refuse()
   const entries = readdirSync(outDir, { withFileTypes: true })
   if (!entries.length) return
-  const allowed = new Set([...files, binary])
+  const allowed = new Set(files)
   if (entries.some((file) => !file.isFile() || !allowed.has(file.name))) throw refuse()
   if (!entries.some((file) => file.name === "package.json")) throw refuse()
   let manifest
@@ -62,7 +65,8 @@ function checkDestination(outDir: string, binary: string, files: string[]) {
   } catch (cause) {
     throw new BuildError("ERR_BLOOD_OUTPUT", refuse().message, { cause })
   }
-  if (manifest?.bloodJs?.binary !== binary) throw refuse()
+  const prior = typeof binary === "string" ? manifest?.bloodJs?.binary : manifest?.bloodJs?.binaries
+  if (JSON.stringify(prior) !== JSON.stringify(binary)) throw refuse()
 }
 
 export type TypeOptions = Pick<BuildOptions, "entry" | "async">
@@ -116,18 +120,77 @@ export function generateTypes(options: TypeOptions): string {
   return renderDeclarations(mod, asyncNames, "export declare function ")
 }
 
-function compile(options: BuildOptions, wasm: boolean): WasmBuildResult {
-  const { source, mod, names, asyncNames } = readEntry(options)
-  if (
-    options.outDir !== undefined &&
-    (typeof options.outDir !== "string" || !options.outDir.trim())
-  ) {
+function destination(path?: string) {
+  if (path !== undefined && (typeof path !== "string" || !path.trim())) {
     throw new BuildError("ERR_BLOOD_OUTPUT", "Pass a non-empty output directory.")
   }
+  return resolve(path ?? "dist")
+}
+
+function stagePackage(
+  outDir: string,
+  binary: Targets,
+  loaders: Record<string, string>,
+  buildFiles: (work: string, stage: string) => void,
+) {
+  const files = [
+    ...(typeof binary === "string" ? [binary] : Object.values(binary)),
+    ...Object.keys(loaders),
+  ]
+  checkDestination(outDir, binary, files)
+  mkdirSync(dirname(outDir), { recursive: true })
+  const work = mkdtempSync(join(dirname(outDir), ".blood-js-"))
+  try {
+    const stage = join(work, "output")
+    mkdirSync(stage)
+    buildFiles(work, stage)
+    for (const [name, content] of Object.entries(loaders)) writeFileSync(join(stage, name), content)
+    // Never truncate a mapped binary. Keep the last working build until compilation succeeds.
+    checkDestination(outDir, binary, files)
+    mkdirSync(outDir, { recursive: true })
+    for (const name of files) renameSync(join(stage, name), join(outDir, name))
+  } finally {
+    rmSync(work, { recursive: true, force: true })
+  }
+}
+
+export interface ArtifactOptions {
+  /** Native build directories from the same source, one per target. */
+  inputs: readonly string[]
+  /** A dedicated output directory, separate from each input. */
+  outDir?: string
+}
+
+export interface ArtifactResult extends Omit<BuildResult, "binary"> {
+  /** Absolute binary path for each supported host included in the package. */
+  binaries: Record<string, string>
+}
+
+/** Assemble a self-contained package without loading or compiling its native inputs. */
+export function collectArtifacts(options: ArtifactOptions): ArtifactResult {
+  const outDir = destination(options?.outDir)
+  const { binaries, files, names, loaders } = gather(options?.inputs)
+  stagePackage(outDir, binaries, loaders, (_, stage) => {
+    for (const [name, data] of Object.entries(files)) writeFileSync(join(stage, name), data)
+  })
+  return {
+    outDir,
+    binaries: Object.fromEntries(
+      Object.entries(binaries).map(([host, file]) => [host, join(outDir, file)]),
+    ),
+    esm: join(outDir, "index.js"),
+    cjs: join(outDir, "index.cjs"),
+    types: join(outDir, "index.d.ts"),
+    exports: names,
+  }
+}
+
+function compile(options: BuildOptions, wasm: boolean): WasmBuildResult {
+  const { source, mod, names, asyncNames } = readEntry(options)
+  const outDir = destination(options.outDir)
   if (options.release !== undefined && typeof options.release !== "boolean") {
     throw new BuildError("ERR_BLOOD_OPTION", "Pass true or false for release.")
   }
-  const outDir = resolve(options.outDir ?? "dist")
   if (wasm && options.async?.length) {
     throw new BuildError(
       "ERR_BLOOD_ASYNC",
@@ -136,25 +199,18 @@ function compile(options: BuildOptions, wasm: boolean): WasmBuildResult {
   }
   const binary = wasm ? `${mod.namespace}.wasm` : `${mod.namespace}.${platformTag()}.node`
   const loaders = wasm ? renderWasmLoaders(mod, binary) : renderLoaders(mod, asyncNames, binary)
-  checkDestination(outDir, binary, Object.keys(loaders))
-  mkdirSync(dirname(outDir), { recursive: true })
-  const work = mkdtempSync(join(dirname(outDir), ".blood-js-"))
-  try {
-    const stage = join(work, "output")
-    mkdirSync(stage)
+  stagePackage(outDir, binary, loaders, (work, stage) => {
     const target = join(stage, binary)
     const release = options.release ?? false
     if (wasm) compileWasm(work, target, mod, source, release)
-    else compileNative(work, target, mod, source, asyncNames, release)
-    for (const [name, content] of Object.entries(loaders)) writeFileSync(join(stage, name), content)
-    // Never truncate a mapped binary. Keep the last working build until compilation succeeds.
-    checkDestination(outDir, binary, Object.keys(loaders))
-    mkdirSync(outDir, { recursive: true })
-    for (const name of [binary, ...Object.keys(loaders)])
-      renameSync(join(stage, name), join(outDir, name))
-  } finally {
-    rmSync(work, { recursive: true, force: true })
-  }
+    else {
+      compileNative(work, target, mod, source, asyncNames, release)
+      loaders["package.json"] = renderLoaders(mod, asyncNames, binary, {
+        sourceHash: digest(source),
+        sha256: digest(readFileSync(target)),
+      })["package.json"]!
+    }
+  })
   return {
     outDir,
     binary: join(outDir, binary),

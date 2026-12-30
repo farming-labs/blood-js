@@ -40,7 +40,8 @@ test("the packed CLI builds an addon that installs and runs with Node alone", (t
   writeFileSync(
     join(builder, "app.mts"),
     `
-import { build, buildWasm } from "blood-js"
+import { build, buildWasm, collectArtifacts } from "blood-js"
+const files: Record<string,string> = collectArtifacts({inputs:["native"],outDir:"combined"}).binaries
 const native: string = build({ entry: "math.blood", async: ["add"] }).cjs
 const browser: string = buildWasm({ entry: "math.blood" }).binary
 `,
@@ -90,6 +91,27 @@ const browser: string = buildWasm({ entry: "math.blood" }).binary
       `,
     ],
     { cwd },
+  )
+
+  execFileSync(cli, ["artifacts", "async", "-o", "combined"], { cwd })
+  const combined = install(join(cwd, "combined"), "multi")
+  execFileSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `
+    import assert from "node:assert/strict"
+    import { createRequire } from "node:module"
+    import { add } from "math"
+    const require=createRequire(import.meta.url)
+    const {binaries}=require("./node_modules/math/package.json").bloodJs
+    assert.equal(Object.keys(binaries).length,1)
+    assert.equal(require("math").add,add)
+    assert.equal(await add(20,22),42)
+  `,
+    ],
+    { cwd: combined, env: { HOME: combined, PATH: "" } },
   )
 
   const consumer = install(join(cwd, "async"), "consumer")

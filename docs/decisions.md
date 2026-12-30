@@ -49,3 +49,11 @@
 **Contract.** Accept an optional final `AbortSignal` on each async export, including direct calls to the binary. Validate inputs on the JS thread. Reject an aborted call with `AbortError` and `ERR_BLOOD_CANCELLED`. Skip queueing if already aborted. Ask Node to cancel pending work and discard a running call's result. Never interrupt Blood execution or release live buffers. The completion callback owns cleanup after queueing.
 
 **Verification.** Exercise an already aborted signal, abort before JS completion, a stopped event, normal completion, errors, retained listeners, and worker teardown. Test strict types and confirm the loader still exposes the exact native function.
+
+## D006. Combine separately built native packages.
+
+**Problem.** An application using several hosts needs a different package per host. Installing one package should select the binary for the current process.
+
+**Scope.** Add `blood-js artifacts <dir>...` and `collectArtifacts({ inputs, outDir })`. Use the output of ordinary native builds. Record hashes of the source and binary and the export names in the build manifest. Require identical source, exports and declarations, distinct targets and matching binary headers. Regenerate the loaders without executing inputs. A hash catches accidental mix-ups. Accept builds only from trusted machines.
+
+**Acceptance.** Pack the combined package, install it offline, exercise both JS entry points, check selection without a compiler and reject missing targets. Reject incompatible, malformed or renamed inputs before replacing a working package. Test actual host execution separately from simulated target selection. Collection never publishes.

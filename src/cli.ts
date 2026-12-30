@@ -12,12 +12,13 @@ import {
 } from "node:fs"
 import { basename, dirname, join, resolve } from "node:path"
 import { parseArgs } from "node:util"
-import { build, buildWasm, generateTypes } from "./index.js"
+import { build, buildWasm, collectArtifacts, generateTypes } from "./index.js"
 
 const help = `Compile Blood functions into a native Node.js addon.
 
   blood-js new <dir>
   blood-js build [entry.blood] [options]
+  blood-js artifacts <build-dir>... [-o <dir>]
   blood-js types [entry.blood] [--watch] [--async <name>]
 
 The default entry is src/lib.blood. Only build sources you trust.
@@ -34,7 +35,8 @@ Examples
   blood-js new math
   blood-js build math/src/lib.blood --release -o math/dist
   blood-js build image.blood --async resize --async encode
-  blood-js types math/src/lib.blood`
+  blood-js types math/src/lib.blood
+  blood-js artifacts builds/macos builds/linux -o dist`
 
 class UsageError extends Error {}
 
@@ -154,6 +156,23 @@ function main(args: string[]) {
       throw new UsageError("Pass a new directory to `blood-js new <dir>`.")
     }
     return createProject(rest[0])
+  }
+  if (cmd === "artifacts") {
+    const { positionals, values } = parseArgs({
+      args: rest,
+      allowPositionals: true,
+      options: { "out-dir": { type: "string", short: "o" } },
+    })
+    if (!positionals.length || positionals.some((p) => !p.trim()))
+      throw new UsageError("Pass at least one native build directory to `blood-js artifacts`.")
+    if (values["out-dir"] !== undefined && !values["out-dir"].trim())
+      throw new UsageError("Pass a directory to `--out-dir`.")
+    const result = collectArtifacts({
+      inputs: positionals,
+      ...(values["out-dir"] && { outDir: values["out-dir"] }),
+    })
+    console.log(`Assembled ${result.outDir} for ${Object.keys(result.binaries).join(", ")}.`)
+    return
   }
   if (cmd !== "build" && cmd !== "types") throw new UsageError(`Unknown command "${cmd}".`)
 

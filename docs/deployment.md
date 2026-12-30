@@ -46,9 +46,33 @@ npm install /tmp/math-0.0.0.tgz
 node --input-type=module -e 'import { add } from "math"; console.log(add(20, 22))'
 ```
 
-The package name comes from the namespace. Its generated `0.0.0` version is for local builds. Each tarball contains a single host binary. The deployed app needs no Blood compiler, C compiler, development headers or build scripts. Smoke-test the actual deployment image before rolling it out. If your bundler strips native files, keep the package external or use the Vite server plugin and preserve the complete server output.
+The package name comes from the namespace. Its generated `0.0.0` version is for local builds. An ordinary build contains one host binary. The deployed app needs no Blood compiler, C compiler, development headers or build scripts. Smoke-test the actual deployment image before rolling it out. If your bundler strips native files, keep the package external or use the Vite server plugin and preserve the complete server output.
 
 A rebuild replaces files after compilation succeeds. An already running process keeps the version it loaded. To roll back, restore a complete previous package and restart the process. Remove a generated directory only after you have confirmed its ownership and stopped using it.
+
+## Combine native builds
+
+Run the same build command on each target. Keep the checkout, line endings, builder version and async options identical. Copy each complete output directory to a separate location such as `builds/macos` or `builds/linux-x64`. Use trusted inputs only.
+
+```sh
+blood-js artifacts builds/macos builds/linux-x64 -o combined
+cd combined
+npm pack --pack-destination /tmp
+```
+
+The same operation is available in JavaScript.
+
+```js
+import { collectArtifacts } from "blood-js"
+
+const result = collectArtifacts({
+  inputs: ["builds/macos", "builds/linux-x64"],
+  outDir: "combined",
+})
+console.log(result.binaries)
+```
+
+The collector checks source and binary hashes, file headers, exports, generated loaders and matching declarations without loading foreign code. Hashes detect mistakes and do not authenticate a build. Give it a fresh destination when changing the set of targets. The generated manifest lists paths under `bloodJs.binaries`. The loader selects the current platform and CPU, checks for glibc on Linux and throws `ERR_BLOOD_BINARY` if no target matches. Build and test on the actual target to confirm system library compatibility.
 
 ## Build for a browser
 
