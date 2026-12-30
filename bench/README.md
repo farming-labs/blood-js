@@ -57,3 +57,22 @@ Warm each case for eight batches per addon. Then run 31 rounds of 31 mirrored pa
 - For A/A, divide each round's larger same-addon median by the smaller and subtract one. Use the larger p95 spread of the two implementations. If the ratio's distance from parity, measured the same way, falls inside that spread, report **too unstable to attribute**. This repeatability check does not estimate a statistical confidence interval.
 
 No samples were discarded. Keep slow results and unstable cases in the report. Performance numbers inform decisions and never gate CI. A result describes the measured task, machine and runtime only.
+
+## Separate loop cost from addon cost
+
+The original 1 MiB byte sum was slower in Blood. Keep that comparison intact. To check how much the arithmetic matters, run `pnpm bench --sums`. This separate experiment keeps the borrowed offset view, `bigint` result, generic CPU and mirrored sampling schedule. It adds an 8 MiB block accumulator in each language and a Blood vector implementation. No library code rewrites the caller's loop.
+
+Check the outputs at block boundaries, at vector tails and beyond the largest all-255 sum that fits in 32 bits. Keep every batch. Report the comparisons against both the original Rust loop and the same block algorithm, including inconclusive or slower results.
+
+In the [measured comparison](sums.md), the [Blood block sum](../examples/sums.blood) beat the original Rust loop at all three sizes. Matching the algorithm on both sides changed the outcome. Blood was faster at 32 bytes. Rust was faster at 4 KiB and 1 MiB. At 1 MiB the batch medians were 89.88 µs for plain Blood, 48.91 µs for blocked Blood, 68.67 µs for plain Rust and 17.28 µs for blocked Rust. The explicit vector version showed no clear wall-time win over the ordinary Rust loop at either larger size.
+
+Each block contains at most 8,388,608 bytes. Its maximum sum is 2,139,095,040, which fits in a signed 32-bit integer. The private Blood helper checks this bound before using wrapping addition. Both block implementations widen the subtotal to 64 bits for the final sum. The vector implementation multiplies groups of bytes by ones and handles the remaining bytes separately.
+
+```js
+import { blocked, dot, sum } from "./examples/sums.blood"
+
+const bytes = Uint8Array.of(0, 20, 22, 0).subarray(1, 3)
+console.log(sum(bytes), blocked(bytes), dot(bytes)) // 42n 42n 42n
+```
+
+Run the example from the repository root with `node --import blood-js/register`. The Rust `sums` feature adds a second function only for `pnpm bench --sums`. That command writes `sums.json` and `sums.md` alongside the standard results. Repeated rows use identical samples when they share the same function at the same input size.

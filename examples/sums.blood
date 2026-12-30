@@ -1,0 +1,45 @@
+namespace sums
+
+pub fn sum(bytes: [u8]) -> u64 {
+    let total = 0u64
+    for byte in bytes { total += byte.to_u64() }
+    total
+}
+
+// Each byte is at most 255, so even a full block fits in a signed 32-bit sum.
+@overflow(wrap)
+priv fn subtotal(bytes: [u8]) -> u32 {
+    assert bytes.len() <= 8388608u64
+    let subtotal = 0u32
+    for byte in bytes { subtotal += byte.to_u32() }
+    subtotal
+}
+
+pub fn blocked(bytes: [u8]) -> u64 {
+    let total = 0u64
+    let offset = 0u64
+    while offset < bytes.len() {
+        let end = if bytes.len() - offset > 8388608u64 { offset + 8388608u64 } else { bytes.len() }
+        total += subtotal(bytes[offset..end]).to_u64()
+        offset = end
+    }
+    total
+}
+
+pub fn dot(bytes: [u8]) -> u64 {
+    let total = 0u64
+    let offset = 0u64
+    // Dotting with ones sums groups of four unsigned bytes in each lane.
+    let ones = std.simd.i8x32.splat(1i8)
+    while bytes.len() - offset >= 32u64 {
+        let end = if bytes.len() - offset > 8388608u64 { offset + 8388608u64 } else { bytes.len() }
+        let subtotal = std.simd.i32x8.splat(0i32)
+        while end - offset >= 32u64 {
+            subtotal = std.simd.u8x32.usdot(subtotal, std.simd.u8x32.load_slice(bytes, offset), ones)
+            offset += 32u64
+        }
+        total += std.simd.i32x8.reduce_add(subtotal).to_u64()
+    }
+    for byte in bytes[offset..] { total += byte.to_u64() }
+    total
+}

@@ -22,6 +22,16 @@ pub fn sum(bytes: &[u8]) -> BigInt {
     BigInt::from(bytes.iter().map(|&n| u64::from(n)).sum::<u64>())
 }
 
+#[cfg(feature = "sums")]
+#[napi]
+pub fn blocked(bytes: &[u8]) -> BigInt {
+    let total = bytes
+        .chunks(8 * 1024 * 1024)
+        .map(|block| u64::from(block.iter().map(|&byte| u32::from(byte)).sum::<u32>()))
+        .sum::<u64>();
+    BigInt::from(total)
+}
+
 #[napi]
 pub async fn async_add(a: i32, b: i32) -> i32 {
     a + b

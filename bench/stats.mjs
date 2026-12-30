@@ -56,7 +56,7 @@ function ns(n) {
   return n.toLocaleString("en-US", { maximumFractionDigits: 2 })
 }
 
-function metricTable(results, metric) {
+function metricTable(results, metric, sums) {
   const data = Object.entries(results).filter(([, r]) => r[metric])
   if (!data.length) return ""
   const baseline = !!data[0][1][metric].before
@@ -75,7 +75,9 @@ function metricTable(results, metric) {
   if (baseline) {
     rows.push(
       "",
-      "### Blood before and after the adapter changes",
+      sums
+        ? "### Plain Blood loop and optimized Blood loop"
+        : "### Blood before and after the adapter changes",
       "",
       "| Work | Before | After | Ratio | A/A p95 | Outcome |",
       "| --- | ---: | ---: | ---: | ---: | --- |",
@@ -91,9 +93,11 @@ function metricTable(results, metric) {
 }
 
 export function report({ environment: e, results }) {
-  const thread = metricTable(results, "cpu")
-  const workloads =
-    e.profile === "text"
+  const sums = e.profile === "sums"
+  const thread = metricTable(results, "cpu", sums)
+  const workloads = sums
+    ? "All five implementations sum offset views. Blocks compares the Blood block sum with the ordinary Rust loop. Matched uses 8 MiB blocks on both sides. Vector compares the Blood dot product with the ordinary Rust loop. Rows with the same function and size reuse its measurements. Before is the plain Blood loop."
+    : e.profile === "text"
       ? `Each input has ${e.bytes[0]} UTF-8 bytes. Only the character mix changes.`
       : `The greetings use ${e.bytes.join(" and ")} bytes of UTF-8. The sums read offset byte views of the indicated lengths. Async calls are awaited one at a time. The Rust asyncAdd uses Tokio and poolAdd uses Node’s worker pool. Blood uses its same worker-pool export in both cases.`
   return `# Native Node addon measurements
@@ -106,6 +110,6 @@ Each case warmed up for ${e.warmups} batches per addon before ${e.rounds} rounds
 
 ## Wall time
 
-${metricTable(results, "wall")}
+${metricTable(results, "wall", sums)}
 ${thread ? "\n## Calling thread CPU time\n\nThis diagnostic excludes time waiting to run. It covers synchronous calls only.\n\n" + thread + "\n" : ""}`
 }

@@ -1,5 +1,11 @@
 import assert from "node:assert/strict"
+import { mkdtempSync, rmSync } from "node:fs"
+import { createRequire } from "node:module"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import test from "node:test"
+import { build } from "blood-js"
+import { checkSums, sumAddons, sumPairs } from "../bench/sums.mjs"
 import { summarize, verdict } from "../bench/stats.mjs"
 
 test("paired benchmark keeps every sample and compares mirrored medians", () => {
@@ -27,4 +33,40 @@ test("a regression is reported and invalid timing data is rejected", () => {
   assert.equal(verdict(summarize(samples, size)), "Blood slower")
   assert.throws(() => summarize(samples, { ...size, batches: 2 }))
   assert.throws(() => summarize({ ...samples, blood: [0, NaN] }, size))
+})
+
+test("byte sum comparisons keep the original and matched Rust loops distinct", () => {
+  const rust = { sum: "ordinary", blocked: "rust blocks" }
+  const blood = { sum: "plain", blocked: "blood blocks", dot: "vectors" }
+  const calls = sumAddons(rust, blood)
+  const samples = Object.fromEntries(Object.entries(calls).map(([key, api]) => [key, [api.sum]]))
+  const { blocks, matched, vector } = sumPairs(samples)
+  assert.deepEqual(blocks, { rust: ["ordinary"], before: ["plain"], blood: ["blood blocks"] })
+  assert.deepEqual(matched, { rust: ["rust blocks"], before: ["plain"], blood: ["blood blocks"] })
+  assert.deepEqual(vector, { rust: ["ordinary"], before: ["plain"], blood: ["vectors"] })
+  assert.equal(matched.blood, blocks.blood)
+  assert.equal(blocks.rust, vector.rust)
+})
+
+test("a 32-bit result cannot pass the byte sum controls", () => {
+  const truncated = { sum: (bytes) => BigInt.asUintN(32, BigInt(bytes.length) * 255n) }
+  assert.throws(() => checkSums({ truncated }), /truncated at 20000000 bytes/)
+})
+
+test("the native byte sum examples agree across block boundaries and vector tails", (t) => {
+  const outDir = mkdtempSync(join(tmpdir(), "blood-js-sums-"))
+  t.after(() => rmSync(outDir, { recursive: true, force: true }))
+  const { binary } = build({
+    entry: join(import.meta.dirname, "../examples/sums.blood"),
+    outDir,
+    release: true,
+  })
+  const api = createRequire(import.meta.url)(binary)
+  checkSums({ plain: api, blocked: { sum: api.blocked }, vector: { sum: api.dot } })
+  const bytes = Uint8Array.from({ length: 4130 }, (_, i) => i % 251)
+  for (let n = 4096; n <= 4128; n++) {
+    const view = bytes.subarray(1, n + 1)
+    const expected = BigInt(view.reduce((total, byte) => total + byte, 0))
+    for (const sum of [api.sum, api.blocked, api.dot]) assert.equal(sum(view), expected)
+  }
 })
