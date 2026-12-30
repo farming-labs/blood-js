@@ -221,6 +221,19 @@ console.log(answer) // 42
 
 This Node-only export accepts an immediate value or a Promise. It runs Blood on a dedicated native thread so a callback can use Node's worker pool for I/O. Each outstanding call uses a thread. Limit concurrent calls and pass an `AbortSignal` as the last argument for work that might never settle. Aborting detaches a pending reply and suppresses later callbacks. Cancel any underlying JavaScript I/O separately. A rejected callback rejects the outer Promise with the same reason.
 
+### Process a stream
+
+Use [`blood-js/streams`](docs/streams.md) to map chunks with a synchronous or asynchronous export, pipe through a transform or consume a callback as a readable stream. The [working example](examples/streams.mjs) waits for demand before requesting more data.
+
+```js
+import { mapStream } from "blood-js/streams"
+import { sum } from "./examples/math.blood"
+
+for await (const total of mapStream({ source: [Uint8Array.of(20, 22)], map: sum })) {
+  console.log(total) // 42n
+}
+```
+
 ### Keep state in Blood
 
 A public struct with a public `Type.new` function returning that struct becomes a JavaScript class. A method takes an instance as its first argument. Use `mut` for a method that changes state. Other functions on that type become static methods. See [counter.blood](examples/counter.blood).

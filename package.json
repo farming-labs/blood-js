@@ -28,6 +28,10 @@
       "import": "./dist/register.js"
     },
     "./package.json": "./package.json",
+    "./streams": {
+      "types": "./dist/streams.d.ts",
+      "import": "./dist/streams.js"
+    },
     "./vite": {
       "types": "./dist/vite.d.ts",
       "import": "./dist/vite.js"
@@ -40,7 +44,7 @@
     "lint": "oxlint src test",
     "format:check": "oxfmt --check .",
     "prepack": "pnpm build",
-    "test:browser": "pnpm build && node --test test/browser.mjs"
+    "test:browser": "pnpm build && node --test --test-concurrency=1 test/browser.mjs test/streams-browser.mjs"
   },
   "devDependencies": {
     "@types/node": "22.20.8",
