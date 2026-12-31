@@ -8,7 +8,7 @@ import { join } from "node:path"
 import { after, before, test } from "node:test"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { Worker } from "node:worker_threads"
-import { build, buildWasm, generateTypes } from "blood-js"
+import { build, buildWasm, generateTypes } from "@farming-labs/blood-js"
 import { parseModule } from "../dist/signatures.js"
 
 const dir = mkdtempSync(join(tmpdir(), "blood-js-await-"))
@@ -198,7 +198,7 @@ test("source imports, declarations and WebAssembly validate the await contract",
   assert.equal(esm.applyTwice, addon.applyTwice)
   execFileSync(process.execPath, [
     "--import",
-    "blood-js/register",
+    "@farming-labs/blood-js/register",
     "--input-type=module",
     "-e",
     `

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 import { fileURLToPath, pathToFileURL } from "node:url"
-import { build, buildWasm, generateTypes } from "blood-js"
+import { build, buildWasm, generateTypes } from "@farming-labs/blood-js"
 import { parseModule } from "../dist/signatures.js"
 
 const example = fileURLToPath(new URL("../examples/generics.blood", import.meta.url))
@@ -165,7 +165,7 @@ test("async selection belongs to the specific JS export", async (t) => {
 test("direct source imports expose each concrete alias", () => {
   execFileSync(process.execPath, [
     "--import",
-    "blood-js/register",
+    "@farming-labs/blood-js/register",
     "--input-type=module",
     "-e",
     `

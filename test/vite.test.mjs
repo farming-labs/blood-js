@@ -15,7 +15,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
 import { build, createServer } from "vite"
-import { blood } from "blood-js/vite"
+import { blood } from "@farming-labs/blood-js/vite"
 
 const add = "namespace math\npub fn add(a: i32, b: i32) -> i32 { a + b }"
 const subtract = add.replace("a + b", "a - b")

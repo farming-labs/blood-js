@@ -18,7 +18,7 @@ function fixture(t) {
     run(entry = "app.mjs") {
       const output = execFileSync(
         process.execPath,
-        ["--import", "blood-js/register", join(dir, entry)],
+        ["--import", "@farming-labs/blood-js/register", join(dir, entry)],
         {
           cwd: new URL("../", import.meta.url),
           env: { ...process.env, TMPDIR: tmp },
@@ -105,7 +105,7 @@ test("a failed build can be retried and the hook can be removed", (t) => {
     assert.throws(() => require("./math.blood"), /generic/i)
     writeFileSync(new URL("./math.blood", import.meta.url), "namespace math\\npub fn answer() -> i32 { 42 }")
     console.log(require("./math.blood").answer())
-    const { unregister } = await import(${JSON.stringify(import.meta.resolve("blood-js/register"))})
+    const { unregister } = await import(${JSON.stringify(import.meta.resolve("@farming-labs/blood-js/register"))})
     unregister()
     await assert.rejects(import("./second.blood"), { code: "ERR_UNKNOWN_FILE_EXTENSION" })
   `,

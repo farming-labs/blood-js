@@ -20,8 +20,8 @@ import { createInterface } from "node:readline"
 import test from "node:test"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { createServer } from "vite"
-import { build, buildWasm } from "blood-js"
-import { blood } from "blood-js/vite"
+import { build, buildWasm } from "@farming-labs/blood-js"
+import { blood } from "@farming-labs/blood-js/vite"
 
 const require = createRequire(import.meta.url)
 const cli = fileURLToPath(new URL("../dist/cli.js", import.meta.url))
@@ -70,7 +70,7 @@ test("build packages offline without changing the original workspace or binding 
     process.execPath,
     [
       "--import",
-      "blood-js/register",
+      "@farming-labs/blood-js/register",
       "--input-type=module",
       "-e",
       `import {fahrenheit} from ${JSON.stringify(pathToFileURL(entry).href)}

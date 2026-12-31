@@ -4,7 +4,7 @@ import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
-import { build } from "blood-js"
+import { build } from "@farming-labs/blood-js"
 import { bufferAddons, checkSums, sumAddons, sumPairs } from "../bench/sums.mjs"
 import {
   checkIndependent,

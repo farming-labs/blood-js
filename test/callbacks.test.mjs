@@ -6,7 +6,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test, after, before } from "node:test"
 import { fileURLToPath, pathToFileURL } from "node:url"
-import { build, buildWasm, generateTypes } from "blood-js"
+import { build, buildWasm, generateTypes } from "@farming-labs/blood-js"
 
 const dir = mkdtempSync(join(tmpdir(), "blood-js-callback-"))
 const entry = fileURLToPath(new URL("../examples/callbacks.blood", import.meta.url))

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, before, test } from "node:test"
 import { pathToFileURL } from "node:url"
-import { build, buildWasm } from "blood-js"
+import { build, buildWasm } from "@farming-labs/blood-js"
 
 const arrays = {
   i8: Int8Array,

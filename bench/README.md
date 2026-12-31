@@ -75,7 +75,7 @@ const bytes = Uint8Array.of(0, 20, 22, 0).subarray(1, 3)
 console.log(sum(bytes), blocked(bytes), dot(bytes)) // 42n 42n 42n
 ```
 
-Run the example from the repository root with `node --import blood-js/register`. The Rust `sums` feature adds a second function for the two byte sum profiles. That command writes `sums.json` and `sums.md` alongside the standard results. Repeated rows use identical samples when they share the same function at the same input size.
+Run the example from the repository root with `node --import @farming-labs/blood-js/register`. The Rust `sums` feature adds a second function for the two byte sum profiles. That command writes `sums.json` and `sums.md` alongside the standard results. Repeated rows use identical samples when they share the same function at the same input size.
 
 ## Measure large Node buffers
 

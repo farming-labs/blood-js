@@ -4,7 +4,7 @@
 
 **Problem.** JS developers want native functions from a plain Blood source file. Source-level imports must preserve native execution. The first package should be useful without a framework.
 
-**API.** Run `blood-js build math.blood --release`. Expose public free functions from that entry file. Use `--async name` for work that should return a Promise. Register an explicit development hook via `node --import blood-js/register`.
+**API.** Run `blood-js build math.blood --release`. Expose public free functions from that entry file. Use `--async name` for work that should return a Promise. Register an explicit development hook via `node --import @farming-labs/blood-js/register`.
 
 **Design.** Generate a private Blood export wrapper and a Node-API adapter. Use the stock Blood compiler to check the wrapper and produce a static library. Link it into a single addon with the platform C compiler. Generate types and bindings from the same list of exports. Use exact integer ranges and JS bigint for 64-bit integers. Native code runs with the host's privileges. Compile only trusted source. No automatic compiler download or implicit fallback.
 

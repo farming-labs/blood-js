@@ -10,7 +10,7 @@ import { after, before, test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { Worker } from "node:worker_threads"
 
-import { build } from "blood-js"
+import { build } from "@farming-labs/blood-js"
 
 let dir, binary, addon
 

@@ -5,7 +5,7 @@ import { join } from "node:path"
 import test from "node:test"
 import { fileURLToPath } from "node:url"
 import { chromium } from "playwright-core"
-import { buildWasm } from "blood-js"
+import { buildWasm } from "@farming-labs/blood-js"
 
 test("Chrome streams compiled Blood output and cancels a pending transform", async (t) => {
   const outDir = mkdtempSync(join(tmpdir(), "blood-js-streams-browser-"))
@@ -16,7 +16,7 @@ test("Chrome streams compiled Blood output and cancels a pending transform", asy
   t.after(() => browser.close())
   const page = await browser.newPage()
   const files = new Map([
-    ["/streams.js", fileURLToPath(import.meta.resolve("blood-js/streams"))],
+    ["/streams.js", fileURLToPath(import.meta.resolve("@farming-labs/blood-js/streams"))],
     ["/index.js", web.esm],
     ["/runtime.js", join(outDir, "runtime.js")],
     ["/math.wasm", web.binary],

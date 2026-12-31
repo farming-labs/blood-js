@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
-import { collectArtifacts } from "blood-js"
+import { collectArtifacts } from "@farming-labs/blood-js"
 import { digest } from "../dist/artifacts.js"
 import { renderNativePackage } from "../dist/loaders.js"
 import { targetOf } from "../dist/targets.js"

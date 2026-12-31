@@ -6,7 +6,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, before, test } from "node:test"
 import { pathToFileURL } from "node:url"
-import { build, buildWasm, generateTypes } from "blood-js"
+import { build, buildWasm, generateTypes } from "@farming-labs/blood-js"
 
 const require = createRequire(import.meta.url)
 const dir = mkdtempSync(join(tmpdir(), "blood-text-"))

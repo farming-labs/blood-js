@@ -14,7 +14,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
 
-import { build } from "blood-js"
+import { build } from "@farming-labs/blood-js"
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), "blood-js-build-"))

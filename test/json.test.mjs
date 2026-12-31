@@ -6,7 +6,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, before, test } from "node:test"
 import { pathToFileURL } from "node:url"
-import { build, buildWasm } from "blood-js"
+import { build, buildWasm } from "@farming-labs/blood-js"
 
 const dir = mkdtempSync(join(tmpdir(), "blood-values-"))
 const entry = join(dir, "values.blood")

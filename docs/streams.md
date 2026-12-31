@@ -1,17 +1,17 @@
 # Stream Blood values
 
-**Apply a compiled function to one chunk at a time with `blood-js/streams`.**
+**Apply a compiled function to one chunk at a time with `@farming-labs/blood-js/streams`.**
 
 JavaScript owns the stream. A unary Blood function receives one value per read. A typed array counts as one chunk, so your code can process a large file without collecting it in memory. Both native addons and WebAssembly can transform chunks. A native producer can also wait for the reader to request the next item.
 
-Run `pnpm build` and then `node --import blood-js/register examples/streams.mjs` to try the [complete example](../examples/streams.mjs).
+Run `pnpm build` and then `node --import @farming-labs/blood-js/register examples/streams.mjs` to try the [complete example](../examples/streams.mjs).
 
 ## Map input
 
 Build the [math example](../examples/math.blood) with `node dist/cli.js build examples/math.blood --async sum -o .blood-js/math`.
 
 ```js
-import { mapStream } from "blood-js/streams"
+import { mapStream } from "@farming-labs/blood-js/streams"
 import { sum } from "./.blood-js/math/index.js"
 
 const source = [Uint8Array.of(40, 2), Uint8Array.of(1, 2)]
@@ -26,7 +26,7 @@ Use `map` for a one-argument function. Use `task` for an async export with a fin
 ## Pipe a transform
 
 ```js
-import { createTransformStream } from "blood-js/streams"
+import { createTransformStream } from "@farming-labs/blood-js/streams"
 import { greet } from "./.blood-js/math/index.js"
 
 const names = ReadableStream.from(["Ada", "Alex"])
@@ -50,7 +50,7 @@ pub fn visit(items: [i16], notify: i16 -> ()) {
 ```
 
 ```js
-import { createReadableStream } from "blood-js/streams"
+import { createReadableStream } from "@farming-labs/blood-js/streams"
 import { visit } from "./.blood-js/worker/index.js"
 
 const items = Int16Array.of(40, 41, 42)

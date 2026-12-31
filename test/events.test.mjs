@@ -6,7 +6,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { before, after, test } from "node:test"
 import { pathToFileURL } from "node:url"
-import { build, buildWasm } from "blood-js"
+import { build, buildWasm } from "@farming-labs/blood-js"
 
 const require = createRequire(import.meta.url)
 const dir = mkdtempSync(join(tmpdir(), "blood-js-events-"))

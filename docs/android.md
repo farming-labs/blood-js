@@ -17,7 +17,7 @@ The builder checks `ANDROID_NDK_HOME` first, then `ANDROID_NDK_ROOT`. If both ar
 You can also call the JavaScript API.
 
 ```js
-import { build } from "blood-js"
+import { build } from "@farming-labs/blood-js"
 
 const math = build({
   entry: "examples/math.blood",

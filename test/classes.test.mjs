@@ -8,7 +8,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, before, test } from "node:test"
 import { fileURLToPath, pathToFileURL } from "node:url"
-import { build, buildWasm, generateTypes } from "blood-js"
+import { build, buildWasm, generateTypes } from "@farming-labs/blood-js"
 
 const dir = mkdtempSync(join(tmpdir(), "blood-js-classes-"))
 const require = createRequire(import.meta.url)
@@ -114,7 +114,7 @@ test("raw addon, ESM, CJS and direct imports expose a class, never a handle", as
   assert.throws(() => generateTypes({ entry, async: ["Counter"] }), { code: "ERR_BLOOD_ASYNC" })
   execFileSync(process.execPath, [
     "--import",
-    "blood-js/register",
+    "@farming-labs/blood-js/register",
     "--input-type=module",
     "-e",
     `

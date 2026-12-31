@@ -47,6 +47,7 @@ test("the builder tarball includes every runtime file and excludes unrelated loc
     encoding: "utf8",
   })
   const [archive] = JSON.parse(packed)
+  assert.equal(archive.name, "@farming-labs/blood-js")
   assert.deepEqual(archive.files.map(({ path }) => path).sort(), files.sort())
 })
 
@@ -82,12 +83,12 @@ test("the packed CLI builds an addon that installs and runs with Node alone", (t
 
   const builder = install(new URL("../", import.meta.url), "builder")
   for (const name of ["android-arm64.sh", "darwin-x64.sh", "windows.sh", "windows-x64.h"]) {
-    accessSync(join(builder, "node_modules/blood-js/native", name))
+    accessSync(join(builder, "node_modules/@farming-labs/blood-js/native", name))
   }
   writeFileSync(
     join(builder, "app.mts"),
     `
-import { build, buildWasm, collectArtifacts, type NativeTarget } from "blood-js"
+import { build, buildWasm, collectArtifacts, type NativeTarget } from "@farming-labs/blood-js"
 const targets: NativeTarget[] = ["darwin-x64", "win32-arm64", "win32-x64", "android-arm64"]
 const target: NativeTarget = "linux-x64-musl"
 const linux: string = build({entry:"math.blood", target}).binary
@@ -136,12 +137,12 @@ const browser: string = buildWasm({ entry: "math.blood" }).binary
     process.execPath,
     [
       "--import",
-      "blood-js/register",
+      "@farming-labs/blood-js/register",
       "--input-type=module",
       "-e",
       `
         import assert from "node:assert/strict"
-        import { build } from "blood-js"
+        import { build } from "@farming-labs/blood-js"
         import { add, fill, copy } from "./src/lib.blood"
         const data = Buffer.alloc(2)
         const saved = copy(data)
@@ -232,7 +233,7 @@ const browser: string = buildWasm({ entry: "math.blood" }).binary
         controller.abort()
         await assert.rejects(pending, {name:"AbortError",code:"ERR_BLOOD_CANCELLED"})
         assert.equal(await add(21, 21), 42)
-        assert.throws(() => import.meta.resolve("blood-js"), { code: "ERR_MODULE_NOT_FOUND" })
+        assert.throws(() => import.meta.resolve("@farming-labs/blood-js"), { code: "ERR_MODULE_NOT_FOUND" })
       `,
     ],
     { cwd: consumer, env: { HOME: consumer, PATH: "" } },

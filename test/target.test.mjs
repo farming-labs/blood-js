@@ -5,7 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
 import { fileURLToPath } from "node:url"
-import { build, buildWasm, collectArtifacts } from "blood-js"
+import { build, buildWasm, collectArtifacts } from "@farming-labs/blood-js"
 import { platformTag } from "../dist/compiler.js"
 import { targetOf } from "../dist/targets.js"
 

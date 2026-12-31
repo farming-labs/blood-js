@@ -2,7 +2,11 @@ import assert from "node:assert/strict"
 import { getEventListeners } from "node:events"
 import { Readable } from "node:stream"
 import test from "node:test"
-import { createReadableStream, createTransformStream, mapStream } from "blood-js/streams"
+import {
+  createReadableStream,
+  createTransformStream,
+  mapStream,
+} from "@farming-labs/blood-js/streams"
 
 test("reading once starts one operation and cancelling releases the source", async () => {
   const log = []

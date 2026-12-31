@@ -14,7 +14,7 @@ pub fn escape_counts(xs: [f64], y: f64, limit: u32) -> Vec<u32> needs { std.task
 Try the example from the repository root after `pnpm build`. Set `BLOOD_THREADS` before starting Node so the Blood runtime sees the requested pool width.
 
 ```sh
-BLOOD_THREADS=2 node --import blood-js/register --input-type=module <<'JS'
+BLOOD_THREADS=2 node --import @farming-labs/blood-js/register --input-type=module <<'JS'
 import { escapeCounts } from "./examples/parallel.blood"
 const xs = Float64Array.of(-3, -1, 0, 2, 3)
 console.log(await escapeCounts(xs, 0, 42))

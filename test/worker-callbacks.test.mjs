@@ -6,7 +6,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test, before, after } from "node:test"
 import { threadId, Worker } from "node:worker_threads"
-import { build } from "blood-js"
+import { build } from "@farming-labs/blood-js"
 
 const dir = mkdtempSync(join(tmpdir(), "blood-js-workers-"))
 let addon, binary

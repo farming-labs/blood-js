@@ -6,7 +6,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 import { fileURLToPath, pathToFileURL } from "node:url"
-import { build, buildWasm, generateTypes } from "blood-js"
+import { build, buildWasm, generateTypes } from "@farming-labs/blood-js"
 import { parseModule } from "../dist/signatures.js"
 
 const entry = fileURLToPath(new URL("../examples/tasks.blood", import.meta.url))
@@ -36,7 +36,7 @@ test("a source annotation selects the same public name and worker in every Node 
   assert.throws(() => buildWasm({ entry, outDir: join(dir, "wasm") }), { code: "ERR_BLOOD_ASYNC" })
   execFileSync(process.execPath, [
     "--import",
-    "blood-js/register",
+    "@farming-labs/blood-js/register",
     "--input-type=module",
     "-e",
     `

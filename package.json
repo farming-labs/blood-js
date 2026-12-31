@@ -1,5 +1,5 @@
 {
-  "name": "blood-js",
+  "name": "@farming-labs/blood-js",
   "version": "0.2.0",
   "description": "Compile Blood functions into native Node.js addons with TypeScript declarations.",
   "license": "MIT",

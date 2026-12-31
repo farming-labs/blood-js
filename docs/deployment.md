@@ -13,29 +13,49 @@ Native builds use the Blood compiler's generic CPU selection unless you set `BLO
 
 ### Use the CLI in another project
 
-Use npm to install the builder from [GitHub Releases](https://github.com/farming-labs/blood-js/releases). The CLI runs inside your project.
+Install [@farming-labs/blood-js](https://www.npmjs.com/package/@farming-labs/blood-js) as a development dependency. The CLI is `blood-js`.
 
 ```sh
-npm install -D https://github.com/farming-labs/blood-js/releases/download/v0.2.0/blood-js-0.2.0.tgz
+npm install -D @farming-labs/blood-js
 npx blood-js new math
 npx blood-js build math/src/lib.blood --release -o math/dist
 node --test math/test.mjs
 ```
 
-To upgrade, install the tarball URL for the new version. To remove the builder, run `npm uninstall blood-js`. The generated addon continues to work on its own.
+To upgrade, run `npm install -D @farming-labs/blood-js@latest`. To remove the builder, run `npm uninstall @farming-labs/blood-js`. The generated addon continues to work on its own.
+
+### Switch from the GitHub tarball
+
+The original v0.2.0 GitHub tarball installs as `blood-js`. Both packages provide the same CLI. Remove the tarball dependency before installing the npm package.
+
+```sh
+npm uninstall blood-js
+npm install -D @farming-labs/blood-js
+```
+
+| GitHub tarball      | npm package                       |
+| ------------------- | --------------------------------- |
+| `blood-js`          | `@farming-labs/blood-js`          |
+| `blood-js/register` | `@farming-labs/blood-js/register` |
+| `blood-js/streams`  | `@farming-labs/blood-js/streams`  |
+| `blood-js/vite`     | `@farming-labs/blood-js/vite`     |
+
+Update imports and `node --import` commands. Existing generated addons keep their own names.
 
 ### Install a signed release
 
-Download `blood-js-0.2.0.tgz` and `SHA256SUMS` from [GitHub Releases](https://github.com/farming-labs/blood-js/releases) into your app directory. Verify the checksum before installing the builder as a development dependency.
+For the original unscoped package, download `blood-js-0.2.0.tgz` and `SHA256SUMS` from [GitHub Releases](https://github.com/farming-labs/blood-js/releases/tag/v0.2.0) into your app directory. Verify the checksum before installing the builder as a development dependency.
 
 ```sh
 grep '  blood-js-0\.2\.0\.tgz$' SHA256SUMS | shasum -a 256 -c - &&
   pnpm add -D ./blood-js-0.2.0.tgz
 ```
 
+### Build the CLI from source
+
 To try local changes, run `pnpm pack --pack-destination /tmp` in the builder repository and install the printed tarball path in the app. The builder includes compiled modules, declarations, native headers and build scripts. It excludes generated addons. When adding a module or native file, update `files` in [package.json](../package.json) and run the [tarball test](../test/pack.test.mjs).
 
-For pnpm upgrades, verify and install the new tarball. Run `pnpm remove blood-js` to uninstall.
+For pnpm upgrades, rebuild and install the new tarball. Run `pnpm remove @farming-labs/blood-js` to uninstall.
 
 ## Deploy just the addon
 
@@ -86,7 +106,7 @@ blood-js build examples/math.blood --release --async sum --target linux-arm64-gn
 ```
 
 ```js
-import { build } from "blood-js"
+import { build } from "@farming-labs/blood-js"
 
 const result = build({
   entry: "examples/math.blood",
@@ -113,7 +133,7 @@ npm pack --pack-destination /tmp
 The same operation is available in JavaScript.
 
 ```js
-import { collectArtifacts } from "blood-js"
+import { collectArtifacts } from "@farming-labs/blood-js"
 
 const result = collectArtifacts({
   inputs: ["builds/macos", "builds/linux-x64"],

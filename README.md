@@ -11,16 +11,16 @@ Import a `.blood` file during development. Ship a `.node` binary with ESM and Co
 
 Use Apple silicon or Linux with glibc on x64 or arm64. Install Node.js with headers (22.15+ on the 22.x line or 23.5+), Blood 0.0.27 and Clang 16+. See [toolchain setup](https://github.com/farming-labs/blood-js/blob/main/docs/deployment.md#set-up-the-builder).
 
-In a Node.js project, install the [GitHub release](https://github.com/farming-labs/blood-js/releases/tag/v0.2.0) with npm. Build the example and test that `add(20, 22)` returns `42`.
+In a Node.js project, install [@farming-labs/blood-js](https://www.npmjs.com/package/@farming-labs/blood-js), build a native addon and test that `add(20, 22)` returns `42`.
 
 ```sh
-npm install -D https://github.com/farming-labs/blood-js/releases/download/v0.2.0/blood-js-0.2.0.tgz
+npm install -D @farming-labs/blood-js
 npx blood-js new math
 npx blood-js build math/src/lib.blood --release -o math/dist
 node --test math/test.mjs
 ```
 
-To verify the download before installing, follow the [checksum instructions](https://github.com/farming-labs/blood-js/blob/main/docs/deployment.md#install-a-signed-release).
+The CLI is `blood-js`. If you installed the original GitHub tarball, see the [migration steps](https://github.com/farming-labs/blood-js/blob/main/docs/deployment.md#switch-from-the-github-tarball).
 
 ## Import Blood from JavaScript
 
@@ -40,7 +40,7 @@ import { add } from "./math.blood"
 console.log(add(20, 22)) // 42
 ```
 
-Run `node --import blood-js/register app.mjs`. The first import compiles the addon locally. Restart Node after editing the source. Only compile code you trust. A native addon runs with your process's privileges.
+Run `node --import @farming-labs/blood-js/register app.mjs`. The first import compiles the addon locally. Restart Node after editing the source. Only compile code you trust. A native addon runs with your process's privileges.
 
 ## Build for production
 
@@ -55,7 +55,7 @@ git clone https://github.com/farming-labs/blood-js.git
 cd blood-js
 pnpm install --frozen-lockfile
 pnpm build
-node --import blood-js/register examples/direct.mjs
+node --import @farming-labs/blood-js/register examples/direct.mjs
 node dist/cli.js build examples/math.blood --release --async sum -o .blood-js/math
 node examples/release.mjs
 ```

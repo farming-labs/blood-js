@@ -6,7 +6,7 @@ import { cpus, release } from "node:os"
 import { join, resolve } from "node:path"
 import { setImmediate as nextTurn } from "node:timers/promises"
 import { parseArgs, stripVTControlCharacters } from "node:util"
-import { build } from "blood-js"
+import { build } from "@farming-labs/blood-js"
 import { bufferAddons, bufferCases, checkSums, sumAddons, sumPairs } from "./sums.mjs"
 import {
   checkIndependent,

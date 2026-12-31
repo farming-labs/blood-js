@@ -7,8 +7,12 @@ import { join } from "node:path"
 import { Readable } from "node:stream"
 import { test, before, after } from "node:test"
 import { fileURLToPath, pathToFileURL } from "node:url"
-import { build, buildWasm } from "blood-js"
-import { createTransformStream, createReadableStream, mapStream } from "blood-js/streams"
+import { build, buildWasm } from "@farming-labs/blood-js"
+import {
+  createTransformStream,
+  createReadableStream,
+  mapStream,
+} from "@farming-labs/blood-js/streams"
 
 const dir = mkdtempSync(join(tmpdir(), "blood-js-streams-"))
 const require = createRequire(import.meta.url)
@@ -83,16 +87,16 @@ test("an awaited worker callback produces one item per read and cancellation sto
 })
 
 test("stream element types flow from generated native and browser declarations", () => {
-  mkdirSync(join(dir, "node_modules"))
+  mkdirSync(join(dir, "node_modules/@farming-labs"), { recursive: true })
   symlinkSync(
     fileURLToPath(new URL("../", import.meta.url)),
-    join(dir, "node_modules/blood-js"),
+    join(dir, "node_modules/@farming-labs/blood-js"),
     "dir",
   )
   writeFileSync(
     join(dir, "types.mts"),
     `
-import { createReadableStream, createTransformStream, mapStream } from "blood-js/streams"
+import { createReadableStream, createTransformStream, mapStream } from "@farming-labs/blood-js/streams"
 import { sum, greet } from "./native/index.js"
 import { visit } from "./producer/index.js"
 import { instantiate } from "./web/index.js"

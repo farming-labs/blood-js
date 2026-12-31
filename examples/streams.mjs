@@ -1,4 +1,8 @@
-import { createReadableStream, createTransformStream, mapStream } from "blood-js/streams"
+import {
+  createReadableStream,
+  createTransformStream,
+  mapStream,
+} from "@farming-labs/blood-js/streams"
 import { applyTwice, visit } from "./await.blood"
 import { greet } from "./math.blood"
 

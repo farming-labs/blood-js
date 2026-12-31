@@ -18,7 +18,7 @@ Use `name=` to give each specialization a distinct JS name. Omitting it keeps th
 Try the [example](../examples/generics.blood) from the repository root after `pnpm build`.
 
 ```sh
-node --import blood-js/register --input-type=module <<'JS'
+node --import @farming-labs/blood-js/register --input-type=module <<'JS'
 import { copyInt, copyText, swap, absent } from "./examples/generics.blood"
 console.log(copyInt(42), copyText("ok"))
 console.log(swap(42n, "value"))

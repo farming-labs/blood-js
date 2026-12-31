@@ -6,7 +6,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, before, test } from "node:test"
 import { fileURLToPath, pathToFileURL } from "node:url"
-import { build, buildWasm } from "blood-js"
+import { build, buildWasm } from "@farming-labs/blood-js"
 
 const cli = fileURLToPath(new URL("../dist/cli.js", import.meta.url))
 let root, entry, output, instantiate, bytes

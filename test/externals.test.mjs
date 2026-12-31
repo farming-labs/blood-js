@@ -9,7 +9,7 @@ import { after, before, test } from "node:test"
 import { pathToFileURL } from "node:url"
 import { types } from "node:util"
 import { Worker } from "node:worker_threads"
-import { build, buildWasm, generateTypes } from "blood-js"
+import { build, buildWasm, generateTypes } from "@farming-labs/blood-js"
 
 const dir = mkdtempSync(join(tmpdir(), "blood-js-external-"))
 const entry = join(dir, "entry.blood")
@@ -156,7 +156,7 @@ test("CommonJS, ESM and direct imports expose the same factory API", async () =>
     process.execPath,
     [
       "--import",
-      "blood-js/register",
+      "@farming-labs/blood-js/register",
       "--input-type=module",
       "-e",
       `

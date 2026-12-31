@@ -26,7 +26,7 @@ pub fn Counter.add(mut counter: Counter, amount: i32) -> i32 {
 }
 ```
 
-Build [the example](../examples/externals.blood) or import it with `node --import blood-js/register`. A factory call returns an opaque handle with no public fields or methods.
+Build [the example](../examples/externals.blood) or import it with `node --import @farming-labs/blood-js/register`. A factory call returns an opaque handle with no public fields or methods.
 
 ```js
 import assert from "node:assert/strict"

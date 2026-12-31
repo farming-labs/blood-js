@@ -14,7 +14,7 @@ node --input-type=module -e 'import { fahrenheit } from "./.blood-js/weather/ind
 This prints `50`. The generated package includes the host's `.node` file. Only the build machine needs Blood. To import the source during development, use the same entry with the Node hook.
 
 ```sh
-node --import blood-js/register --input-type=module -e 'import { fahrenheit } from "./examples/workspace/app/src/lib.blood"; console.log(fahrenheit(10))'
+node --import @farming-labs/blood-js/register --input-type=module -e 'import { fahrenheit } from "./examples/workspace/app/src/lib.blood"; console.log(fahrenheit(10))'
 ```
 
 ## Connect the packages
@@ -37,7 +37,7 @@ Package {
 ## Rebuild on save
 
 ```js
-import { build } from "blood-js"
+import { build } from "@farming-labs/blood-js"
 
 const result = build({
   entry: "examples/workspace/app/src/lib.blood",

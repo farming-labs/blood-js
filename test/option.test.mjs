@@ -6,7 +6,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, before, test } from "node:test"
 
-import { build } from "blood-js"
+import { build } from "@farming-labs/blood-js"
 
 const require = createRequire(import.meta.url)
 const cases = [

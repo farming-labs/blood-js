@@ -60,7 +60,7 @@ const raw = require("./.blood-js/math/" + binary)
 console.log(raw.add === math.add) // true
 ```
 
-To use the CLI in another project, [install the local tarball](deployment.md). Run `blood-js new math` to create a source file and a test. Inside that directory run `blood-js build --release`, then `node --test test.mjs`. The default entry is `src/lib.blood` and output is `dist`. Use a dedicated output directory. `--watch` rebuilds after saves and preserves the last successful build if compilation fails. Restart a running process to load new code.
+To use the CLI in another project, [install the builder](deployment.md#use-the-cli-in-another-project). Run `blood-js new math` to create a source file and a test. Inside that directory run `blood-js build --release`, then `node --test test.mjs`. The default entry is `src/lib.blood` and output is `dist`. Use a dedicated output directory. `--watch` rebuilds after saves and preserves the last successful build if compilation fails. Restart a running process to load new code.
 
 ### Package several native targets
 
@@ -75,7 +75,7 @@ The [combined package](deployment.md#combine-native-builds) selects a matching b
 ### Use the build API
 
 ```js
-import { build } from "blood-js"
+import { build } from "@farming-labs/blood-js"
 
 const result = build({
   entry: "examples/math.blood",
@@ -312,10 +312,10 @@ For a stricter contract, use [typed slots](typed-values.md) for symbols, arbitra
 
 ### Process a stream
 
-Use [`blood-js/streams`](streams.md) to map chunks with a synchronous or asynchronous export, pipe through a transform or consume a callback as a readable stream. The [working example](../examples/streams.mjs) waits for demand before requesting more data.
+Use [`@farming-labs/blood-js/streams`](streams.md) to map chunks with a synchronous or asynchronous export, pipe through a transform or consume a callback as a readable stream. The [working example](../examples/streams.mjs) waits for demand before requesting more data.
 
 ```js
-import { mapStream } from "blood-js/streams"
+import { mapStream } from "@farming-labs/blood-js/streams"
 import { sum } from "./examples/math.blood"
 
 for await (const total of mapStream({ source: [Uint8Array.of(20, 22)], map: sum })) {
@@ -341,7 +341,7 @@ try {
 }
 ```
 
-Use `node --import blood-js/register` for this source import. The raw addon, packaged loaders and browser bindings expose the same class. Private fields stay in Blood. Methods are synchronous and cannot reenter the same instance. A constructor must return its instance directly. Use a separate public record for data you pass between functions.
+Use `node --import @farming-labs/blood-js/register` for this source import. The raw addon, packaged loaders and browser bindings expose the same class. Private fields stay in Blood. Methods are synchronous and cannot reenter the same instance. A constructor must return its instance directly. Use a separate public record for data you pass between functions.
 
 Mark an instance method with `/// @js get name=current` to expose a property. The getter takes only its receiver and returns a value. Optionally pair it with `/// @js set name=current` on a method with a mutable receiver, one argument of the same type and no return value. A getter alone creates a read-only property. The methods in [counter.blood](../examples/counter.blood) implement `current` and `isZero`.
 
@@ -355,7 +355,7 @@ Install Vite 8.4.6 or a compatible 8.x release. Use the plugin in a Node SSR pro
 
 ```js
 import { defineConfig } from "vite"
-import { blood } from "blood-js/vite"
+import { blood } from "@farming-labs/blood-js/vite"
 
 export default defineConfig({ plugins: [blood()] })
 ```

@@ -7,7 +7,7 @@ import { join } from "node:path"
 import { after, before, test } from "node:test"
 import { pathToFileURL } from "node:url"
 import { runInNewContext } from "node:vm"
-import { build, buildWasm } from "blood-js"
+import { build, buildWasm } from "@farming-labs/blood-js"
 
 const dir = mkdtempSync(join(tmpdir(), "blood-arrays-"))
 const require = createRequire(import.meta.url)

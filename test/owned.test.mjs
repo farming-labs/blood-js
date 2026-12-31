@@ -7,7 +7,7 @@ import { join } from "node:path"
 import { test } from "node:test"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { isMarkedAsUntransferable, Worker } from "node:worker_threads"
-import { build, buildWasm, generateTypes } from "blood-js"
+import { build, buildWasm, generateTypes } from "@farming-labs/blood-js"
 import { renderBridge } from "../dist/bridge.js"
 import { renderAddon } from "../dist/addon.js"
 import { parseModule } from "../dist/signatures.js"
@@ -204,7 +204,7 @@ test("worker results survive collection, cancellation and environment shutdown",
     process.execPath,
     [
       "--import",
-      "blood-js/register",
+      "@farming-labs/blood-js/register",
       "--input-type=module",
       "-e",
       `
