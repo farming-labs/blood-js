@@ -235,10 +235,7 @@ static inline bool bj_borrow_array(napi_env env, napi_value value, const char *n
     return true;
 }
 
-static inline bool bj_read_array(napi_env env, napi_value value, const char *name, bj_bytes *out,
-                                 napi_typedarray_type expected, size_t width, const char *description) {
-    bj_bytes view;
-    if (!bj_borrow_array(env, value, name, &view, expected, width, description)) return false;
+static inline bool bj_copy_array(napi_env env, bj_bytes view, size_t width, bj_bytes *out) {
     void *copy = malloc(view.len ? view.len * width : 1);
     if (!copy) return bj_oom(env);
     if (view.len) memcpy(copy, view.data, view.len * width);
@@ -246,9 +243,46 @@ static inline bool bj_read_array(napi_env env, napi_value value, const char *nam
     return true;
 }
 
+static inline bool bj_read_array(napi_env env, napi_value value, const char *name, bj_bytes *out,
+                                 napi_typedarray_type expected, size_t width, const char *description) {
+    bj_bytes view;
+    if (!bj_borrow_array(env, value, name, &view, expected, width, description)) return false;
+    return bj_copy_array(env, view, width, out);
+}
+
+static inline bool bj_read_buffer(napi_env env, napi_value value, const char *name, bj_bytes *out,
+                                  bool dataview) {
+    bool valid, detached;
+    napi_value buffer = value;
+    bj_bytes bytes = {0};
+    if (dataview) {
+        if (!bj_ok(env, napi_is_dataview(env, value, &valid))) return false;
+        if (!valid) return bj_invalid(env, name, "a DataView", false);
+        if (!bj_ok(env, napi_get_dataview_info(env, value, &bytes.len, &bytes.data, &buffer, NULL)))
+            return false;
+    }
+    if (!bj_ok(env, napi_is_arraybuffer(env, buffer, &valid))) return false;
+    if (!valid) return bj_invalid(env, name, dataview ? "an unshared DataView" : "an ArrayBuffer", false);
+    if (!bj_ok(env, napi_is_detached_arraybuffer(env, buffer, &detached))) return false;
+    if (detached) return bj_invalid(env, name, "an attached buffer", false);
+    if (!dataview && !bj_ok(env, napi_get_arraybuffer_info(env, buffer, &bytes.data, &bytes.len)))
+        return false;
+    if (bytes.len && !bytes.data) return bj_invalid(env, name, "an attached buffer", false);
+    return bj_copy_array(env, bytes, 1, out);
+}
+
+static inline napi_value bj_make_buffer(napi_env env, bj_bytes x, bool dataview);
+static inline napi_value bj_make_array(napi_env env, bj_bytes x, napi_typedarray_type kind, size_t width);
+
 typedef struct {
     bool missing;
+    enum { BJ_OUTPUT_STAGED, BJ_OUTPUT_ARRAY, BJ_OUTPUT_BUFFER, BJ_OUTPUT_VIEW } destination;
     union {
+        struct {
+            napi_env env;
+            napi_typedarray_type kind;
+            napi_value result;
+        } js;
         bj_bytes bytes;
         int8_t i8;
         uint8_t u8;
@@ -272,7 +306,15 @@ void bj_none(uint64_t ctx) {
 static void bj_copy(uint64_t ctx, const void *data, size_t len, size_t width) {
     bj_slot *out = (bj_slot *)(uintptr_t)ctx;
     if (len > SIZE_MAX / width || (len && !data)) {
-        out->bytes.failed = true;
+        if (out->destination == BJ_OUTPUT_STAGED) out->bytes.failed = true;
+        else bj_oom(out->js.env);
+        return;
+    }
+    if (out->destination != BJ_OUTPUT_STAGED) {
+        bj_bytes view = { .data = (void *)data, .len = len };
+        out->js.result = out->destination == BJ_OUTPUT_ARRAY
+            ? bj_make_array(out->js.env, view, out->js.kind, width)
+            : bj_make_buffer(out->js.env, view, out->destination == BJ_OUTPUT_VIEW);
         return;
     }
     void *copy = len ? malloc(len * width) : NULL;
@@ -397,6 +439,20 @@ static inline napi_value bj_make_str(napi_env env, bj_bytes x) {
     return result;
 }
 
+static inline napi_value bj_make_buffer(napi_env env, bj_bytes x, bool dataview) {
+    if (x.failed) {
+        bj_oom(env);
+        return NULL;
+    }
+    napi_value buffer, result;
+    void *data;
+    if (!bj_ok(env, napi_create_arraybuffer(env, x.len, &data, &buffer))) return NULL;
+    if (x.len) memcpy(data, x.data, x.len);
+    if (!dataview) return buffer;
+    if (!bj_ok(env, napi_create_dataview(env, x.len, buffer, 0, &result))) return NULL;
+    return result;
+}
+
 static inline napi_value bj_make_array(napi_env env, bj_bytes x, napi_typedarray_type kind, size_t width) {
     if (x.failed) {
         bj_oom(env);
@@ -406,10 +462,9 @@ static inline napi_value bj_make_array(napi_env env, bj_bytes x, napi_typedarray
     if (kind == napi_uint8_array) {
         if (!bj_ok(env, napi_create_buffer_copy(env, x.len, x.len ? x.data : "", NULL, &result))) return NULL;
     } else {
-        napi_value buffer;
-        void *data;
-        if (!bj_ok(env, napi_create_arraybuffer(env, x.len * width, &data, &buffer))) return NULL;
-        if (x.len) memcpy(data, x.data, x.len * width);
+        bj_bytes bytes = { .data = x.data, .len = x.len * width };
+        napi_value buffer = bj_make_buffer(env, bytes, false);
+        if (!buffer) return NULL;
         if (!bj_ok(env, napi_create_typedarray(env, kind, x.len, buffer, 0, &result))) return NULL;
     }
     return result;

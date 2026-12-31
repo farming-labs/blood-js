@@ -5,6 +5,7 @@
 
 typedef struct {
     bool (*drop)(uint64_t);
+    bool external;
 } bj_class;
 
 typedef struct {
@@ -14,8 +15,11 @@ typedef struct {
 } bj_instance;
 
 // Each class in each mapped addon has a distinct address, including across rebuilds.
-static napi_type_tag bj_tag(const bj_class *type) {
-    return (napi_type_tag){ .lower = (uint64_t)(uintptr_t)type, .upper = 0x426c6f6f644a7301ULL };
+static napi_type_tag bj_tag(napi_env env, const bj_class *type) {
+    return (napi_type_tag){
+        .lower = (uint64_t)(uintptr_t)type,
+        .upper = type->external ? (uint64_t)(uintptr_t)env : 0x426c6f6f644a7301ULL
+    };
 }
 
 static bool bj_retire(bj_instance *instance) {
@@ -33,9 +37,15 @@ static void bj_finalize(napi_env env, void *data, void *hint) {
     free(instance);
 }
 
-static bool bj_new_target(napi_env env, napi_callback_info info, napi_value *receiver) {
+static bool bj_new_target(napi_env env, napi_callback_info info, napi_value *receiver, const bj_class *type) {
     napi_value target;
     if (!bj_ok(env, napi_get_new_target(env, info, &target))) return false;
+    if (type->external) {
+        *receiver = NULL;
+        if (!target) return true;
+        napi_throw_type_error(env, "ERR_BLOOD_CONSTRUCTOR", "Call the external factory without new.");
+        return false;
+    }
     if (!target) {
         napi_throw_type_error(env, "ERR_BLOOD_CONSTRUCTOR", "Use new to construct a Blood class.");
         return false;
@@ -52,7 +62,19 @@ static napi_value bj_attach(napi_env env, napi_value receiver, uint64_t handle, 
     }
     instance->handle = handle;
     instance->type = type;
-    napi_type_tag tag = bj_tag(type);
+    napi_type_tag tag = bj_tag(env, type);
+    if (type->external) {
+        if (!bj_ok(env, napi_create_external(env, instance, bj_finalize, NULL, &receiver))) {
+            bj_finalize(env, instance, NULL);
+            return NULL;
+        }
+        if (!bj_ok(env, napi_type_tag_object(env, receiver, &tag))) {
+            // Node owns the finalizer once the external exists.
+            bj_retire(instance);
+            return NULL;
+        }
+        return receiver;
+    }
     if (!bj_ok(env, napi_type_tag_object(env, receiver, &tag)) ||
         !bj_ok(env, napi_wrap(env, receiver, instance, bj_finalize, NULL, NULL))) {
         bj_finalize(env, instance, NULL);
@@ -61,21 +83,37 @@ static napi_value bj_attach(napi_env env, napi_value receiver, uint64_t handle, 
     return receiver;
 }
 
-static bj_instance *bj_receiver(napi_env env, napi_callback_info info, bool allow_closed) {
-    napi_value receiver;
+static bj_instance *bj_receiver(napi_env env, napi_callback_info info, bool closing) {
+    napi_value receiver, first;
+    size_t count = 1;
     void *data;
-    if (!bj_ok(env, napi_get_cb_info(env, info, NULL, NULL, &receiver, &data))) return NULL;
-    napi_type_tag tag = bj_tag(data);
-    bool valid;
-    if (!bj_ok(env, napi_check_object_type_tag(env, receiver, &tag, &valid))) return NULL;
+    if (!bj_ok(env, napi_get_cb_info(env, info, &count, &first, &receiver, &data))) return NULL;
+    const bj_class *type = data;
+    if (closing && !bj_args(env, info, type->external ? 1 : 0, &first)) return NULL;
+    if (type->external) {
+        if (!count) {
+            napi_throw_type_error(env, "ERR_INVALID_ARG_COUNT", "Pass an external handle as the first argument.");
+            return NULL;
+        }
+        receiver = first;
+    }
+    napi_type_tag tag = bj_tag(env, type);
+    bool valid = false;
+    napi_valuetype kind;
+    if (type->external && !bj_ok(env, napi_typeof(env, receiver, &kind))) return NULL;
+    if ((!type->external || kind == napi_external) &&
+        !bj_ok(env, napi_check_object_type_tag(env, receiver, &tag, &valid))) return NULL;
     if (!valid) {
-        napi_throw_type_error(env, "ERR_BLOOD_RECEIVER", "Call the method on its original Blood class.");
+        napi_throw_type_error(env, "ERR_BLOOD_RECEIVER", type->external
+            ? "Pass an external handle from this factory."
+            : "Call the method on its original Blood class.");
         return NULL;
     }
     void *wrapped;
-    if (!bj_ok(env, napi_unwrap(env, receiver, &wrapped))) return NULL;
+    if (!bj_ok(env, type->external ? napi_get_value_external(env, receiver, &wrapped)
+                                  : napi_unwrap(env, receiver, &wrapped))) return NULL;
     bj_instance *instance = wrapped;
-    if (!allow_closed && !instance->handle) {
+    if (!closing && !instance->handle) {
         napi_throw_error(env, "ERR_BLOOD_DISPOSED", "This instance is disposed. Create a new instance.");
         return NULL;
     }
@@ -87,8 +125,6 @@ static bj_instance *bj_receiver(napi_env env, napi_callback_info info, bool allo
 }
 
 static napi_value bj_close(napi_env env, napi_callback_info info) {
-    napi_value argv[1];
-    if (!bj_args(env, info, 0, argv)) return NULL;
     bj_instance *instance = bj_receiver(env, info, true);
     if (!instance) return NULL;
     if (!bj_retire(instance)) {
@@ -101,11 +137,16 @@ static napi_value bj_close(napi_env env, napi_callback_info info) {
 static bool bj_define_class(napi_env env, napi_value exports, const char *name, const bj_class *type,
                             napi_callback constructor, napi_property_descriptor *members, size_t count) {
     napi_value global, symbol, dispose, cls;
+    for (size_t i = 0; i < count; i++) members[i].data = (void *)type;
+    if (type->external) {
+        return bj_ok(env, napi_create_function(env, name, NAPI_AUTO_LENGTH, constructor, (void *)type, &cls)) &&
+               bj_ok(env, napi_define_properties(env, cls, count, members)) &&
+               bj_ok(env, napi_set_named_property(env, exports, name, cls));
+    }
     if (!bj_ok(env, napi_get_global(env, &global)) ||
         !bj_ok(env, napi_get_named_property(env, global, "Symbol", &symbol)) ||
         !bj_ok(env, napi_get_named_property(env, symbol, "dispose", &dispose))) return false;
     members[count - 1].name = dispose;
-    for (size_t i = 0; i < count; i++) members[i].data = (void *)type;
     return bj_ok(env, napi_define_class(env, name, NAPI_AUTO_LENGTH, constructor, NULL, count, members, &cls)) &&
            bj_ok(env, napi_set_named_property(env, exports, name, cls));
 }

@@ -1,0 +1,212 @@
+import type { Leaf, Numeric, Shape } from "./types.js"
+
+type Variant = Extract<Shape, { kind: "tagged" }>["variants"][number]
+
+export function variant(arm: Variant, field: (value: Shape) => string) {
+  const { name, payload, grouped } = arm
+  if (!payload) return name
+  if (!grouped) return name + "(" + field(payload) + ")"
+  if (payload.kind !== "tuple" && payload.kind !== "record")
+    throw new TypeError("Expected a grouped payload.")
+  if (payload.kind === "tuple")
+    return name + "(" + payload.fields.map((f) => field(f.value)).join(", ") + ")"
+  return name + " { " + payload.fields.map((f) => f.name + ": " + field(f.value)).join(", ") + " }"
+}
+
+function wrapper(v: Leaf) {
+  if (v.view) return v.view
+  if (v.encoding === "utf16") return "UTF16String"
+  if (v.encoding === "latin1") return "Latin1String"
+}
+
+export function listType(value: Shape, namespace: string): string {
+  if (value.kind === "tuple")
+    return "(" + value.fields.map((f) => listType(f.value, namespace)).join(", ") + ")"
+  if (value.kind !== "leaf") return namespace + "." + value.name
+  if (value.optional) return `Option<${listType({ ...value, optional: false }, namespace)}>`
+  if (value.reference) return namespace + ".JSReference"
+  const name = wrapper(value)
+  if (name) return namespace + "." + name
+  if (value.list) return `Vec<${listType(value.list, namespace)}>`
+  if (value.element) return `Vec<${value.element}>`
+  if (value.opaque) return namespace + "." + value.opaque
+  if (value.enumeration) return namespace + "." + value.enumeration.name
+  return value.json?.type ?? value.type
+}
+
+// Only the generated host can supply a wire slice. Read each field into a local
+// before constructing the record so declaration order determines cursor order.
+export function listHelper(name: string, value: Shape, namespace: string, decode: boolean): string {
+  let serial = 0
+  const local = () => (namespace.startsWith("bj_") ? "js_" : "bj_") + serial++
+  const bytes = local()
+  const cursor = local()
+  const lines: string[] = []
+  function bind(expression: string) {
+    const id = local()
+    lines.push(`let ${id} = ${expression}`)
+    return id
+  }
+  function number(kind: Numeric) {
+    const width = Number(kind.slice(1)) / 8
+    const tag = kind.replace("f", "u")
+    const raw =
+      width === 1 ? `${bytes}[${cursor}]` : `std.bytes.load_${tag}_le(${bytes}, ${cursor})`
+    const id = bind(
+      kind.startsWith("f")
+        ? `std.${kind}.from_bits(${raw})`
+        : kind === "i8"
+          ? raw + ".to_i8()"
+          : raw,
+    )
+    lines.push(`${cursor} += ${width}u64`)
+    return id
+  }
+  function read(v: Shape): string {
+    if (v.kind === "tagged") {
+      const tag = number("u32")
+      const arms = v.variants.map((arm, i) => {
+        const start = lines.length
+        const construct = namespace + "." + v.name + "." + variant(arm, read)
+        const body = lines.splice(start)
+        const last = i === v.variants.length - 1
+        if (last) body.unshift(`assert ${tag} == ${i}u32`)
+        body.push(construct)
+        return `${last ? "_" : i} => { ${body.join("\n")} }`
+      })
+      return bind(`match ${tag} { ${arms.join(", ")} }`)
+    }
+    if (v.kind !== "leaf") {
+      const fields = v.fields.map((f) => (v.kind === "tuple" ? "" : f.name + ": ") + read(f.value))
+      return bind(
+        v.kind === "tuple"
+          ? `(${fields.join(", ")})`
+          : `${namespace}.${v.name} { ${fields.join(", ")} }`,
+      )
+    }
+    if (v.optional) {
+      const present = number("u8")
+      const id = local()
+      lines.push(`let ${id}: ${listType(v, namespace)} = if ${present} != 0u8 {`)
+      const inner = read({ ...v, optional: false })
+      lines.push(`.Some(${inner})`, "} else { .None }")
+      return id
+    }
+    const name = wrapper(v)
+    if (name) {
+      const data = read({ kind: "leaf", type: "array", element: v.element!, optional: false })
+      return bind(`${namespace}.${name} { ${v.encoding === "utf16" ? "units" : "bytes"}: ${data} }`)
+    }
+    if (v.reference) return bind(`${namespace}.JSReference { slot: ${number("u64")} }`)
+    if (v.list || v.element || v.type === "str") {
+      const count = number("u64")
+      if (v.list || (v.element && v.element !== "u8")) {
+        const element = v.list ? listType(v.list, namespace) : v.element
+        const out = bind(`std.Vec.with_capacity<${element}>(${count})`)
+        const index = bind("0u64")
+        lines.push(`while ${index} < ${count} {`)
+        const item = v.list ? read(v.list) : number(v.element!)
+        lines.push(`${out}.push(move ${item})`, `${index} += 1u64`, "}")
+        return out
+      }
+      const end = bind(`${cursor} + ${count}`)
+      const data = `${bytes}[${cursor}..${end}]`
+      const empty = v.json?.depth
+        ? `std.Vec.new<${v.json.type.slice(4, -1)}>()`
+        : "std.json.Value.Null"
+      const result = bind(
+        v.json
+          ? `std.json.decode_bytes<${v.json.type}>(${data}) catch { _ => { assert false; ${empty} } }`
+          : v.element
+            ? `${data}.to_vec()`
+            : `std.bytes.to_str(${data}) catch { _ => { assert false; "" } }`,
+      )
+      lines.push(`${cursor} = ${end}`)
+      return result
+    }
+    if (v.enumeration) {
+      const index = number("u32")
+      const variants = v.enumeration.variants.map(
+        (variant, i) => `${i} => ${namespace}.${v.enumeration!.name}.${variant}`,
+      )
+      return bind(
+        `match ${index} { ${variants.join(", ")}, _ => { assert false; ${namespace}.${v.enumeration.name}.${v.enumeration.variants[0]} } }`,
+      )
+    }
+    if (v.opaque) return bind(`${namespace}.${v.opaque} { slot: ${number("u64")} }`)
+    if (v.type === "bool") return bind(number("u8") + " != 0u8")
+    if (v.type === "array" || v.type === "()") throw new TypeError("Expected a numeric field.")
+    return number(v.type)
+  }
+  function put(kind: Numeric, expr: string) {
+    const tag = "u" + kind.slice(1)
+    const bits = kind.startsWith("i")
+      ? expr + ".to_" + tag + "()"
+      : kind.startsWith("f")
+        ? expr + ".to_bits()"
+        : expr
+    lines.push(`${bytes}.${tag === "u8" ? "push_byte" : "push_" + tag + "_le"}(${bits})`)
+  }
+  function write(v: Shape, expr: string) {
+    if (v.kind === "tagged") {
+      lines.push(`match ${expr} {`)
+      for (const [i, arm] of v.variants.entries()) {
+        const children: [Shape, string][] = []
+        const pattern = variant(arm, (child) => {
+          const id = local()
+          children.push([child, id])
+          return id
+        })
+        lines.push(`.${pattern} => {`)
+        put("u32", i + "u32")
+        for (const [child, id] of children) write(child, id)
+        lines.push("},")
+      }
+      lines.push("}")
+    } else if (v.kind !== "leaf") {
+      for (const field of v.fields) write(field.value, expr + "." + field.name)
+    } else if (v.optional) {
+      const present = local()
+      lines.push(`if ${expr} is .Some(${present}) {`, `${bytes}.push_byte(1u8)`)
+      write({ ...v, optional: false }, present)
+      lines.push(`} else { ${bytes}.push_byte(0u8) }`)
+    } else if (wrapper(v)) {
+      write(
+        { kind: "leaf", type: "array", element: v.element!, optional: false },
+        expr + (v.encoding === "utf16" ? ".units" : ".bytes"),
+      )
+    } else if (v.element || v.list) {
+      put("u64", expr + ".len()")
+      if (v.element === "u8") lines.push(`${bytes}.push_bytes(${expr})`)
+      else {
+        const index = bind("0u64")
+        lines.push(`while ${index} < ${expr}.len() {`)
+        const item = `${expr}[${index}]`
+        if (v.list) write(v.list, item)
+        else put(v.element!, item)
+        lines.push(`${index} += 1u64`, "}")
+      }
+    } else if (v.type === "str") {
+      const text = v.json ? bind(`std.json.encode(${expr})`) : expr
+      put("u64", text + ".len")
+      lines.push(`${bytes}.push_str(${text})`)
+    } else if (v.enumeration) {
+      const cases = v.enumeration.variants.map((variant, i) => `.${variant} => ${i}u32`)
+      put("u32", `match ${expr} { ${cases.join(", ")} }`)
+    } else if (v.opaque || v.reference) put("u64", expr + ".slot")
+    else if (v.type === "bool") put("u8", `if ${expr} { 1u8 } else { 0u8 }`)
+    else if (v.type !== "array" && v.type !== "()") put(v.type, expr)
+  }
+  const type = listType(value, namespace)
+  if (decode) {
+    lines.push(`priv fn ${name}(${bytes}: [u8]) -> ${type} {`, `let ${cursor} = 0u64`)
+    const out = read(value)
+    lines.push(`assert ${cursor} == ${bytes}.len()`, out)
+  } else {
+    const arg = local()
+    lines.push(`priv fn ${name}(${arg}: ${type}) -> Vec<u8> {`, `let ${bytes} = std.Vec.new<u8>()`)
+    write(value, arg)
+    lines.push(bytes)
+  }
+  return lines.join("\n    ") + "\n}"
+}

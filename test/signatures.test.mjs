@@ -93,6 +93,28 @@ test("the parser checks vector depth after generic substitution", () => {
     () => parseModule("namespace sample\n/// @js types=" + type + "\npub fn f<T>(n: Vec<T>) {}"),
     /31 vector/,
   )
+  const typed = "Vec<".repeat(31) + "i64" + ">".repeat(31)
+  assert.throws(
+    () => parseModule("namespace sample\n/// @js types=" + typed + "\npub fn f<T>(n: Vec<T>) {}"),
+    /31 vector/,
+  )
+})
+
+test("record arrays reject recursive layouts and invalid fields at declaration time", () => {
+  for (const [source, error] of [
+    ["pub struct Row { pub child: Vec<Row> }", /Recursive/],
+    ["pub struct Row { priv id: u64 }", /pub/],
+    ["pub struct Row { pub values: [i32] }", /borrowed/],
+    ["pub enum State { Live([u8]) }\npub struct Row { pub state: State }", /borrowed/],
+    [
+      "/// @js reference\npub struct JSReference { pub slot: u64 }\npub struct Row { pub data: Option<JSReference> }",
+      /Option/,
+    ],
+  ])
+    assert.throws(
+      () => parseModule("namespace sample\n" + source + "\npub fn f(n: Vec<Row>) {}"),
+      error,
+    )
 })
 
 test("rejects unsupported or ambiguous entry points", () => {
@@ -105,7 +127,8 @@ test("rejects unsupported or ambiguous entry points", () => {
     ["pub fn dup(a: str, a: i32) {}", /duplicate.*a/i],
     ["pub fn Type.method() {}", /method/i],
     ["pub fn f<T>(value: T) -> T { value }", /generic/i],
-    ["pub fn f(n: Vec<Vec<u8>>) {}", /numeric element/],
+    ["pub fn f(n: Vec<Vec<[u8]>>) {}", /numeric element/],
+    ["pub fn f(n: " + "Vec<".repeat(32) + "u8" + ">".repeat(32) + ") {}", /31 vector/],
     ["pub fn f(n: " + "Vec<".repeat(32) + "str" + ">".repeat(32) + ") {}", /31 vector/],
     ["pub fn f(n: [str]) {}", /numeric element/],
     ["pub fn f(n: Option<std.json.Value>) {}", /Option/],
@@ -147,7 +170,7 @@ test("invalid records, tuple elements and fallible returns fail during declarati
       () => parseModule("namespace sample\n" + type + "\npub fn run(data: Data) {}"),
       message,
     )
-  for (const result of ["Result<i32,i32>", "(i32)", "Vec<Vec<i64>>", "[u32]"]) {
+  for (const result of ["Result<i32,i32>", "(i32)", "Vec<Vec<Option<[i64]>>>", "[u32]"]) {
     assert.throws(
       () => parseModule("namespace demo\npub fn run() -> " + result + " {}"),
       SyntaxError,

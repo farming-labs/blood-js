@@ -4,6 +4,8 @@ import { isBuiltin } from "node:module"
 import {
   binding,
   numeric,
+  isOpaque,
+  opaqueTypes,
   shape,
   classes,
   exportedNames,
@@ -108,12 +110,21 @@ try {
 }
 
 function declaration(type: BloodType): string {
-  if (type === "JSValue") return "unknown"
+  if (type === "JSReference") return "JSReference"
+  if (isOpaque(type)) return opaqueTypes[type]
   if (typeof type === "object") {
     if (type.kind === "callback") {
       const result = declaration(type.result)
       const reply = type.awaited ? `${result} | globalThis.Promise<${result}>` : result
       return `(${type.params.map((t, i) => `arg${i}: ${declaration(t)}`).join(", ")}) => ${reply}`
+    }
+    if (type.kind === "list") {
+      const item = declaration(type.element)
+      return (
+        (item.endsWith(" | null") ? "(" + item + ")" : item) +
+        "[]" +
+        (type.optional ? " | null" : "")
+      )
     }
     if (type.kind === "tuple")
       return "[" + type.fields.map((f) => declaration(f.type)).join(", ") + "]"
@@ -121,6 +132,7 @@ function declaration(type: BloodType): string {
   }
   const value = shape(type)
   if (value.kind !== "leaf") throw new TypeError("Expected a simple value.")
+  if (value.view) return "globalThis." + value.view
   if (value.encoding) return "string"
   const t = value.type
   const js = value.json
@@ -154,6 +166,8 @@ function signature(fn: BloodFunction, async = false) {
     (p) =>
       `${p.name}: ${p.type === "FilePath" ? "string | globalThis.Uint8Array | globalThis.URL" : declaration(p.type)}`,
   )
+  if (fn.member?.external && fn.member.kind === "method")
+    args.unshift("$handle: " + fn.member.owner)
   if (async) args.push("$signal?: globalThis.AbortSignal")
   return "(" + args.join(", ") + ")"
 }
@@ -162,8 +176,25 @@ function members(mod: BloodModule, owner: string) {
   return mod.functions.filter((fn) => fn.member?.owner === owner)
 }
 
+function externalFactory(methods: BloodFunction[], owner: string, indent: string) {
+  const pad = indent + "  "
+  const fields = methods.map((fn) => {
+    const member = fn.member!
+    const factory = member.kind === "new"
+    const name = factory ? "" : member.name
+    const result = factory ? owner : declaration(fn.result)
+    return `${documentation(fn, pad)}${pad}${name}${signature(fn)}: ${result}\n`
+  })
+  return `{\n${fields.join("")}${pad}dispose($handle: ${owner}): void\n${indent}}\n`
+}
+
 function declarations(mod: BloodModule, wasm = false) {
   const types = new Map<string, string>()
+  if (mod.references)
+    types.set(
+      "JSReference",
+      "declare const $reference: unique symbol\nexport interface JSReference<T = unknown> { readonly [$reference]: T }\n",
+    )
   function collect(type: BloodType) {
     if (typeof type === "string" && type.includes("std.json.Value"))
       types.set(
@@ -171,6 +202,10 @@ function declarations(mod: BloodModule, wasm = false) {
         "export type $JsonValue = null | boolean | number | string | $JsonValue[] | { [key: string]: $JsonValue }\n",
       )
     if (typeof type === "string" || type.kind === "callback") return
+    if (type.kind === "list") {
+      collect(type.element)
+      return
+    }
     if (type.kind === "tagged") {
       const cases = type.variants.map(({ name, named, fields }) => {
         const tag = "tag: " + JSON.stringify(name)
@@ -208,7 +243,17 @@ function declarations(mod: BloodModule, wasm = false) {
   }
   const owners = classes(mod)
   for (const owner of owners) {
-    const methods = members(mod, owner).flatMap((fn) => {
+    const group = members(mod, owner)
+    if (group[0]!.member!.external) {
+      const brand = `$external${owner}`
+      types.set(
+        owner,
+        `declare const ${brand}: unique symbol\nexport interface ${owner} { readonly [${brand}]: true }\n` +
+          (wasm ? "" : `export declare const ${owner}: ${externalFactory(group, owner, "")}`),
+      )
+      continue
+    }
+    const methods = group.flatMap((fn) => {
       const member = fn.member!
       if (member.access === "get")
         return [`${documentation(fn, "  ")}  get ${member.name}(): ${declaration(fn.result)}`]
@@ -230,9 +275,9 @@ function declarations(mod: BloodModule, wasm = false) {
       `export ${wasm ? "interface" : "declare class"} ${owner} {\n${methods.join("\n")}\n}\n`,
     )
   }
+  const disposable = mod.functions.some((fn) => fn.member && !fn.member.external)
   const text =
-    (owners.length ? '/// <reference lib="esnext.disposable" />\n' : "") +
-    [...types.values()].join("")
+    (disposable ? '/// <reference lib="esnext.disposable" />\n' : "") + [...types.values()].join("")
   return { text, types }
 }
 
@@ -242,7 +287,10 @@ export function renderDeclarations(
   prefix: string,
 ) {
   const constructors = classes(mod).map((owner) => {
-    const statics = members(mod, owner).flatMap((fn) => {
+    const group = members(mod, owner)
+    if (group[0]!.member!.external)
+      return `  readonly ${owner}: ${externalFactory(group, owner, "  ")}`
+    const statics = group.flatMap((fn) => {
       const member = fn.member!
       if (member.kind === "method") return []
       return [
@@ -257,6 +305,9 @@ export function renderDeclarations(
   const promise = declared?.types.has("Promise") ? "globalThis.Promise" : "Promise"
   return (
     (declared?.text ?? constructors.join("")) +
+    (mod.references
+      ? `${prefix}createReference<T>(value: T): JSReference<T>\n${prefix}getReference<T>(handle: JSReference<T>): T\n${prefix}disposeReference(handle: JSReference): void\n`
+      : "") +
     mod.functions
       .filter((fn) => !fn.member)
       .map((fn) => {
@@ -293,7 +344,7 @@ export function renderWasmLoaders(mod: BloodModule, binary: string): Record<stri
     "index.js": `import { instantiateModule } from "./runtime.js"
 export const url = new URL(${JSON.stringify("./" + binary)}, import.meta.url)
 export function instantiate(bytes) {
-  return instantiateModule(bytes, ${JSON.stringify(functions)})
+  return instantiateModule(bytes, ${JSON.stringify(functions)}${mod.references ? ", true" : ""})
 }
 `,
     "runtime.js": readFileSync(new URL("./browser.js", import.meta.url), "utf8"),

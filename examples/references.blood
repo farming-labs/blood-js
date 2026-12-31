@@ -1,0 +1,19 @@
+namespace references
+
+@derive(Copy)
+/// @js reference
+pub struct JSReference { pub slot: u64 }
+
+pub struct Bookmark { priv item: JSReference }
+
+pub fn Bookmark.new(item: JSReference) -> Bookmark {
+    Bookmark { item }
+}
+
+pub fn Bookmark.read(mark: Bookmark) -> JSReference {
+    mark.item
+}
+
+pub fn choose(first: JSReference, second: JSReference, use_first: bool) -> JSReference {
+    if use_first { first } else { second }
+}

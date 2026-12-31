@@ -98,6 +98,7 @@ function readEntry(options: TypeOptions) {
   const mod = parseModule(source, entry)
   const names = exportedNames(mod)
   const asyncNames = new Set(options.async)
+  const free = mod.functions.filter((fn) => !fn.member).map((fn) => fn.name)
   for (const fn of mod.functions) if (fn.async) asyncNames.add(fn.name)
   for (const name of asyncNames) {
     if (mod.functions.some((fn) => fn.member && (fn.member.owner === name || fn.name === name)))
@@ -105,10 +106,12 @@ function readEntry(options: TypeOptions) {
         "ERR_BLOOD_ASYNC",
         `Use a free function for async work. Class '${name}' stays on its owner thread.`,
       )
-    if (!names.includes(name))
+    if (!free.includes(name))
       throw new BuildError(
         "ERR_BLOOD_ASYNC",
-        `Unknown async export '${name}'. Choose from ${names.join(", ")}.`,
+        free.length
+          ? `Unknown async export '${name}'. Choose from ${free.join(", ")}.`
+          : `Unknown async export '${name}'. Export a free function to run it asynchronously.`,
       )
   }
   return { entry, source, mod, names, asyncNames }

@@ -1,0 +1,116 @@
+import assert from "node:assert/strict"
+import { execFileSync } from "node:child_process"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { createRequire } from "node:module"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { after, before, test } from "node:test"
+import { pathToFileURL } from "node:url"
+import { build, buildWasm, generateTypes } from "blood-js"
+
+const require = createRequire(import.meta.url)
+const dir = mkdtempSync(join(tmpdir(), "blood-views-"))
+const entry = join(import.meta.dirname, "../examples/views.blood")
+let native, web
+after(() => rmSync(dir, { recursive: true, force: true }))
+before(async () => {
+  native = require(
+    build({ entry, release: true, async: ["extract"], outDir: join(dir, "addon") }).binary,
+  )
+  const wasm = buildWasm({ entry, outDir: join(dir, "web") })
+  web = await (await import(pathToFileURL(wasm.esm))).instantiate(readFileSync(wasm.binary))
+})
+
+for (const runtime of ["native", "web"]) {
+  test(runtime + " preserves the container type and copies only visible bytes", async () => {
+    const api = runtime === "native" ? native : web
+    for (const n of [0, 3, 1_048_579]) {
+      const storage = new Uint8Array(n + 7)
+      storage.fill(219)
+      const data = storage.subarray(3, n + 3)
+      data.fill(23)
+      if (n) data[n - 1] = 255
+      const snapshot = data.slice()
+      const buffer = api.buffer(storage.buffer)
+      assert.ok(buffer instanceof ArrayBuffer)
+      assert.notEqual(buffer, storage.buffer)
+      assert.deepEqual(new Uint8Array(buffer), storage)
+      const input = new DataView(storage.buffer, 3, n)
+      const pixels = new Uint8ClampedArray(storage.buffer, 3, n)
+      for (const value of [input, pixels])
+        for (const name of ["byteLength", "buffer", "byteOffset", "length"])
+          Object.defineProperty(value, name, {
+            get() {
+              throw Error("unexpected getter")
+            },
+          })
+      const output = api.view(input)
+      const image = api.pixels(pixels)
+      const copied = api.extract(input)
+      storage.fill(0)
+      assert.ok(output instanceof DataView)
+      assert.ok(image instanceof Uint8ClampedArray)
+      assert.equal(output.byteOffset, 0)
+      assert.equal(image.byteOffset, 0)
+      assert.deepEqual(new Uint8Array(output.buffer), snapshot)
+      assert.deepEqual(new Uint8Array(image.buffer), snapshot)
+      assert.deepEqual(new Uint8Array(await copied), snapshot)
+    }
+  })
+  test(runtime + " rejects mismatched, shared and detached containers and remains usable", () => {
+    const api = runtime === "native" ? native : web
+    const detached = new ArrayBuffer(4)
+    const view = new DataView(detached, 1, 2)
+    const pixels = new Uint8ClampedArray(detached)
+    structuredClone(detached, { transfer: [detached] })
+    const shared = new SharedArrayBuffer(8)
+    const forged = Object.create(DataView.prototype)
+    for (const [fn, cases] of [
+      [api.buffer, [new Uint8Array(), {}, shared, detached]],
+      [api.view, [new ArrayBuffer(), new Uint8Array(), forged, new DataView(shared), view]],
+      [api.pixels, [Buffer.alloc(4), new Uint8Array(), new Uint8ClampedArray(shared), pixels]],
+    ])
+      for (const value of cases) assert.throws(() => fn(value), { code: "ERR_INVALID_ARG_TYPE" })
+    assert.equal(api.view(new DataView(Uint8Array.of(42).buffer)).getUint8(0), 42)
+  })
+}
+
+test("declarations preserve container types and require an explicit marker", () => {
+  writeFileSync(
+    join(dir, "app.mts"),
+    `
+import { buffer, view, pixels, extract } from "./addon/index.js"
+import { instantiate } from "./web/index.js"
+const input: ArrayBuffer = buffer(new ArrayBuffer(4))
+const v: DataView = view(new DataView(input))
+const copy: Promise<ArrayBuffer> = extract(v)
+const image: Uint8ClampedArray = pixels(new Uint8ClampedArray(input))
+const api = await instantiate(new Uint8Array())
+const bytes: ArrayBuffer = api.extract(v)
+// @ts-expect-error A typed array is not a DataView.
+api.view(new Uint8Array())
+// @ts-expect-error Blood's field is private to the adapter.
+pixels({bytes: image})
+`,
+  )
+  execFileSync(
+    process.execPath,
+    [
+      require.resolve("typescript/bin/tsc"),
+      "--strict",
+      "--noEmit",
+      "--module",
+      "nodenext",
+      "--target",
+      "es2022",
+      "app.mts",
+    ],
+    { cwd: dir, stdio: "inherit" },
+  )
+  const bad = join(dir, "wrong.blood")
+  writeFileSync(
+    bad,
+    "namespace invalid\n/// @js dataview\npub struct DataView { pub bytes: Vec<i8> }\npub fn read(value: DataView) {}",
+  )
+  assert.throws(() => generateTypes({ entry: bad }), /Vec<u8>/)
+})

@@ -1,0 +1,31 @@
+namespace slots
+
+@derive(Copy)
+/// @js symbol
+pub struct JSSymbol { pub slot: u64 }
+
+@derive(Copy)
+/// @js object
+pub struct JSObject { pub slot: u64 }
+
+@derive(Copy)
+/// @js global
+pub struct JSGlobal { pub slot: u64 }
+
+@derive(Copy)
+/// @js null
+pub struct JSNull { pub slot: u64 }
+
+@derive(Copy)
+/// @js undefined
+pub struct JSUndefined { pub slot: u64 }
+
+pub fn key(value: JSSymbol) -> JSSymbol { value }
+pub fn object_value(value: JSObject) -> JSObject { value }
+pub fn current(value: JSGlobal) -> JSGlobal { value }
+pub fn empty(value: JSNull) -> JSNull { value }
+pub fn missing(value: JSUndefined) -> JSUndefined { value }
+
+pub fn read(obj: JSObject, key: JSSymbol, get: (JSObject, JSSymbol) -> JSObject) -> JSObject {
+    get(obj, key)
+}

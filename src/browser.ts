@@ -1,4 +1,4 @@
-import type { Binding, Leaf, Numeric, Shape } from "./types.js"
+import type { Binding, Leaf, Numeric, OpaqueType, Shape } from "./types.js"
 
 type Scalar = number | bigint
 interface Runtime {
@@ -38,21 +38,54 @@ function invalid(path: string, expected: string, range = false): never {
 }
 
 type Bytes = { data: Uint8Array; length: number }
-function copyInput(value: unknown, name: string, kind: Numeric | "str"): Bytes {
+const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype)
+function viewBytes(value: unknown, name: string, kind: Numeric | "Uint8ClampedArray"): Bytes {
+  const ctor = kind === "Uint8ClampedArray" ? Uint8ClampedArray : views[kind]
+  // A view can shadow its offsets or borrow another typed array's prototype.
+  if (
+    !ArrayBuffer.isView(value) ||
+    Reflect.get(typedArrayPrototype, Symbol.toStringTag, value) !== ctor.name
+  )
+    invalid(name, "a " + ctor.name)
+  const buffer = Reflect.get(typedArrayPrototype, "buffer", value)
+  const offset = Reflect.get(typedArrayPrototype, "byteOffset", value)
+  const length = Reflect.get(typedArrayPrototype, "length", value)
+  try {
+    Reflect.get(ArrayBuffer.prototype, "byteLength", buffer)
+    return { data: new Uint8Array(buffer, offset, length * ctor.BYTES_PER_ELEMENT), length }
+  } catch {
+    invalid(name, "an attached, unshared " + ctor.name)
+  }
+}
+
+function copyBuffer(value: unknown, name: string, kind: "ArrayBuffer" | "DataView"): Bytes {
+  let view: Uint8Array
+  try {
+    const proto = DataView.prototype
+    const buffer = kind === "DataView" ? Reflect.get(proto, "buffer", value) : value
+    // The intrinsic brand check rejects SharedArrayBuffer and lookalikes, including across realms.
+    const size = Reflect.get(ArrayBuffer.prototype, "byteLength", buffer)
+    const offset = kind === "DataView" ? Reflect.get(proto, "byteOffset", value) : 0
+    const length = kind === "DataView" ? Reflect.get(proto, "byteLength", value) : size
+    view = new Uint8Array(buffer as ArrayBuffer, offset, length)
+  } catch {
+    invalid(name, "an attached, unshared " + kind)
+  }
+  return { data: view.slice(), length: view.length }
+}
+
+function copyInput(
+  value: unknown,
+  name: string,
+  kind: Numeric | "str" | "Uint8ClampedArray",
+): Bytes {
   if (kind === "str") {
     if (typeof value !== "string") invalid(name, "a string")
     const data = new TextEncoder().encode(value)
     return { data, length: data.length }
   }
-  const ctor = views[kind]
-  if (!(value instanceof ctor) || !(value.buffer instanceof ArrayBuffer))
-    invalid(name, "an unshared " + ctor.name)
-  try {
-    const data = new Uint8Array(value.buffer, value.byteOffset, value.byteLength).slice()
-    return { data, length: value.length }
-  } catch {
-    invalid(name, "an attached " + ctor.name)
-  }
+  const { data, length } = viewBytes(value, name, kind)
+  return { data: data.slice(), length }
 }
 
 type Input = Scalar | Bytes
@@ -70,21 +103,110 @@ function empty(spec: Shape, args: Input[]) {
   }
 }
 
-type Handles = { values?: Map<bigint, unknown> }
+function referenceError(): never {
+  throw Object.assign(new TypeError("Pass a live JSReference from this instance."), {
+    code: "ERR_BLOOD_REFERENCE",
+  })
+}
+
+function createReferences() {
+  const records = new WeakMap<object, { slot: bigint; value: unknown }>()
+  const live = new Map<bigint, WeakRef<object>>()
+  const cleanup = new FinalizationRegistry<bigint>((slot) => live.delete(slot))
+
+  function read(handle: unknown, disposed = false) {
+    const record = records.get(handle as object)
+    if (!record || (!disposed && !live.has(record.slot))) referenceError()
+    return record
+  }
+  function check(count: number) {
+    if (count !== 1)
+      throw Object.assign(new TypeError(`Expected 1 argument, received ${count}.`), {
+        code: "ERR_INVALID_ARG_COUNT",
+      })
+  }
+  return {
+    methods: {
+      createReference(value: unknown) {
+        check(arguments.length)
+        const handle: object = Object.freeze(Object.create(null))
+        const slot = nextSlot++
+        records.set(handle, { slot, value })
+        live.set(slot, new WeakRef(handle))
+        cleanup.register(handle, slot, handle)
+        return handle
+      },
+      getReference(handle: object) {
+        check(arguments.length)
+        return read(handle).value
+      },
+      disposeReference(handle: object) {
+        check(arguments.length)
+        const record = read(handle, true)
+        record.value = undefined
+        live.delete(record.slot)
+        cleanup.unregister(handle)
+      },
+    },
+    read,
+    resolve(slot: bigint) {
+      return live.get(BigInt.asUintN(64, slot))?.deref() ?? referenceError()
+    },
+  }
+}
+
+type Handles = { values?: Map<bigint, unknown>; references?: ReturnType<typeof createReferences> }
+const currentGlobal = globalThis
+const slotTypes: Record<OpaqueType, [string, (value: unknown) => boolean]> = {
+  JSValue: ["a JavaScript value", () => true],
+  JSSymbol: ["a symbol", (value) => typeof value === "symbol"],
+  JSObject: [
+    "an object or function",
+    (value) => (value !== null && typeof value === "object") || typeof value === "function",
+  ],
+  JSGlobal: ["the current globalThis", (value) => value === currentGlobal],
+  JSNull: ["null", (value) => value === null],
+  JSUndefined: ["undefined", (value) => value === undefined],
+}
+function isOpaque(type: string): type is OpaqueType {
+  return Object.hasOwn(slotTypes, type)
+}
+function checkOpaque(value: unknown, kind: OpaqueType, path?: string) {
+  if (kind === "JSValue") return
+  const [expected, accepts] = slotTypes[kind]
+  if (accepts(value)) return
+  if (path) invalid(path, expected)
+  throw Object.assign(
+    new Error(
+      `Blood returned the wrong JavaScript value. Return ${expected} from this invocation.`,
+    ),
+    {
+      code: "ERR_BLOOD_VALUE",
+    },
+  )
+}
 let nextSlot = 1n
-function retain(refs: Handles, value: unknown) {
+function retain(
+  refs: Handles,
+  value: unknown,
+  kind: OpaqueType = "JSValue",
+  path = "callback result",
+) {
+  checkOpaque(value, kind, path)
   const slot = nextSlot++
   refs.values ??= new Map()
   refs.values.set(slot, value)
   return slot
 }
-function lookup(refs: Handles, raw: bigint) {
+function lookup(refs: Handles, raw: bigint, kind: OpaqueType = "JSValue") {
   const slot = BigInt.asUintN(64, raw)
   if (!refs.values?.has(slot))
     throw Object.assign(new Error("Invalid JSValue. Use a value from the current invocation."), {
       code: "ERR_BLOOD_VALUE",
     })
-  return refs.values.get(slot)
+  const value = refs.values.get(slot)
+  checkOpaque(value, kind)
+  return value
 }
 function encodeJson(value: unknown, kind: NonNullable<Leaf["json"]>, name: string) {
   const items = kind.element === "bool" ? "boolean" : kind.element === "str" ? "string" : undefined
@@ -133,48 +255,75 @@ function pathText(value: unknown, name: string) {
   return value
 }
 
+function fields(
+  value: unknown,
+  spec: Extract<Shape, { kind: "tuple" | "record" }>,
+  name: string,
+  visit: (value: unknown, shape: Shape, path: string) => void,
+) {
+  if (
+    spec.kind === "tuple"
+      ? !Array.isArray(value) || value.length !== spec.fields.length
+      : !value || typeof value !== "object" || Array.isArray(value)
+  )
+    invalid(name, spec.kind === "tuple" ? "a tuple of the declared length" : "an object")
+  for (const field of spec.fields) {
+    const path = name + "." + field.name
+    if (!Object.hasOwn(value as object, field.name)) invalid(path, "an own property")
+    visit((value as Record<string, unknown>)[field.name], field.value, path)
+  }
+}
+
+function selectVariant(value: unknown, spec: Extract<Shape, { kind: "tagged" }>, name: string) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) invalid(name, "an object")
+  const data = value as Record<string, unknown>
+  if (!Object.hasOwn(data, "tag")) invalid(name + ".tag", "an own property")
+  const tag = data.tag
+  if (typeof tag !== "string") invalid(name + ".tag", "a string")
+  const index = spec.variants.findIndex((v) => v.name === tag)
+  if (index < 0) invalid(name + ".tag", "a declared enum variant", true)
+  const payload = spec.variants[index]!.payload
+  const hasValue = Object.hasOwn(data, "value")
+  if (payload && !hasValue) invalid(name + ".value", "an own property")
+  if (!payload && hasValue) invalid(name, "a variant without a value")
+  return { index, payload, value: payload ? data.value : undefined }
+}
+
 function input(value: unknown, spec: Shape, name: string, args: Input[], refs: Handles): void {
   if (spec.kind === "tagged") {
-    if (!value || typeof value !== "object" || Array.isArray(value)) invalid(name, "an object")
-    const data = value as Record<string, unknown>
-    if (!Object.hasOwn(data, "tag")) invalid(name + ".tag", "an own property")
-    const tag = data.tag
-    if (typeof tag !== "string") invalid(name + ".tag", "a string")
-    const index = spec.variants.findIndex((v) => v.name === tag)
-    if (index < 0) invalid(name + ".tag", "a declared enum variant", true)
-    args.push(index)
-    const hasValue = Object.hasOwn(data, "value")
+    const selected = selectVariant(value, spec, name)
+    args.push(selected.index)
     for (const [i, arm] of spec.variants.entries()) {
-      if (i !== index) {
-        if (arm.payload) empty(arm.payload, args)
-      } else if (arm.payload) {
-        if (!hasValue) invalid(name + ".value", "an own property")
-        input(data.value, arm.payload, name + ".value", args, refs)
-      } else if (hasValue) invalid(name, "a variant without a value")
+      if (!arm.payload) continue
+      if (i === selected.index) input(selected.value, arm.payload, name + ".value", args, refs)
+      else empty(arm.payload, args)
     }
     return
   }
   if (spec.kind !== "leaf") {
-    if (
-      spec.kind === "tuple"
-        ? !Array.isArray(value) || value.length !== spec.fields.length
-        : !value || typeof value !== "object" || Array.isArray(value)
-    )
-      invalid(name, spec.kind === "tuple" ? "a tuple of the declared length" : "an object")
-    for (const field of spec.fields) {
-      const path = name + "." + field.name
-      if (!Object.hasOwn(value as object, field.name)) invalid(path, "an own property")
-      input((value as Record<string, unknown>)[field.name], field.value, path, args, refs)
-    }
+    fields(value, spec, name, (item, field, path) => input(item, field, path, args, refs))
+    return
+  }
+  if (spec.reference) {
+    args.push(refs.references!.read(value).slot)
+    retain(refs, value)
     return
   }
   if (spec.opaque) {
-    args.push(retain(refs, value))
+    args.push(retain(refs, value, spec.opaque, name))
     return
   }
   if (spec.optional) {
     if (value === null) return empty(spec, args)
     args.push(1)
+  }
+  if (spec.view) {
+    args.push(
+      spec.view === "Uint8ClampedArray"
+        ? copyInput(value, name, spec.view)
+        : copyBuffer(value, name, spec.view),
+    )
+    return
   }
   if (spec.encoding === "path") value = pathText(value, name)
   else if (spec.encoding) {
@@ -187,6 +336,10 @@ function input(value: unknown, spec: Shape, name: string, args: Input[], refs: H
       units[i] = n
     }
     args.push({ data: new Uint8Array(units.buffer), length: units.length })
+    return
+  }
+  if (spec.list) {
+    args.push(encodeList(value, spec.list, name, refs))
     return
   }
   if (spec.json) value = encodeJson(value, spec.json, name)
@@ -221,6 +374,121 @@ function scalar(value: unknown, spec: Leaf, name: string): Scalar {
   return value
 }
 
+function encodeList(value: unknown, item: Shape, name: string, refs: Handles): Bytes {
+  let buffer = new Uint8Array(128)
+  let used = 0
+  function append(bytes: Uint8Array) {
+    const end = used + bytes.length
+    if (end > 0xffffffff) invalid(name, "a vector that fits WebAssembly memory", true)
+    if (end > buffer.length) {
+      const grown = new Uint8Array(Math.max(end, buffer.length * 2))
+      grown.set(buffer)
+      buffer = grown
+    }
+    buffer.set(bytes, used)
+    used = end
+  }
+  function number(type: Numeric, n: Scalar) {
+    const data = new views[type](1)
+    data[0] = n
+    append(new Uint8Array(data.buffer))
+  }
+  function rows(value: unknown, element: Shape, path: string) {
+    if (!Array.isArray(value)) invalid(path, "an array")
+    const count = value.length
+    if (!Number.isInteger(count) || count < 0 || count > 0xffffffff)
+      invalid(path, "a valid array length", true)
+    number("u64", BigInt(count))
+    for (let i = 0; i < count; i++) {
+      const key = path + "." + i
+      if (!Object.hasOwn(value, i)) invalid(key, "an own property")
+      write(value[i], element, key)
+    }
+  }
+  function write(value: unknown, spec: Shape, path: string): void {
+    if (spec.kind === "tagged") {
+      const selected = selectVariant(value, spec, path)
+      number("u32", selected.index)
+      if (selected.payload) write(selected.value, selected.payload, path + ".value")
+      return
+    }
+    if (spec.kind !== "leaf") return fields(value, spec, path, write)
+    if (spec.optional) {
+      number("u8", Number(value !== null))
+      if (value === null) return
+    }
+    if (spec.list) return rows(value, spec.list, path)
+    if (spec.reference || spec.encoding || spec.view) {
+      const single: Input[] = []
+      input(value, spec, path, single, refs)
+      const part = single[0]!
+      if (typeof part !== "object") return number("u64", part)
+      number("u64", BigInt(part.length))
+      append(part.data)
+      return
+    }
+    if (spec.opaque) return number("u64", retain(refs, value, spec.opaque, path))
+    if (spec.type === "str" || spec.element) {
+      if (spec.json) value = encodeJson(value, spec.json, path)
+      const { data, length } = spec.element
+        ? viewBytes(value, path, spec.element)
+        : copyInput(value, path, "str")
+      number("u64", BigInt(length))
+      append(data)
+    } else if (spec.type !== "array" && spec.type !== "()") {
+      number(spec.type === "bool" ? "u8" : spec.type, scalar(value, spec, path))
+    }
+  }
+  rows(value, item, name)
+  return { data: buffer.subarray(0, used), length: used }
+}
+
+function decodeList(data: Uint8Array, item: Shape, refs: Handles): unknown[] {
+  let offset = 0
+  function take(size: number) {
+    if (size > data.length - offset) throw new RangeError("Blood returned a truncated vector.")
+    offset += size
+    return data.subarray(offset - size, offset)
+  }
+  function count() {
+    const bytes = take(8)
+    const n = Number(new DataView(bytes.buffer, bytes.byteOffset, 8).getBigUint64(0, true))
+    if (n > data.length - offset) throw new RangeError("Blood returned an invalid vector length.")
+    return n
+  }
+  function rows(element: Shape): unknown[] {
+    return Array.from({ length: count() }, () => read(element))
+  }
+  function read(spec: Shape): unknown {
+    if (spec.kind === "tagged") {
+      const bytes = take(4)
+      const tag = new DataView(bytes.buffer, bytes.byteOffset, 4).getUint32(0, true)
+      const arm = spec.variants[tag]
+      if (!arm)
+        throw Object.assign(new Error("Blood returned an unknown enum variant."), {
+          code: "ERR_BLOOD_RESULT",
+        })
+      return arm.payload ? { tag: arm.name, value: read(arm.payload) } : { tag: arm.name }
+    }
+    if (spec.kind !== "leaf")
+      return spec.kind === "tuple"
+        ? spec.fields.map((f) => read(f.value))
+        : Object.fromEntries(spec.fields.map((f) => [f.name, read(f.value)]))
+    if (spec.optional && !take(1)[0]) return null
+    if (spec.list) return rows(spec.list)
+    if (spec.type === "str") return result(take(count()), spec)
+    const ctor = views[spec.element ?? (spec.type === "bool" ? "u8" : (spec.type as Numeric))]
+    const bytes = take((spec.element ? count() : 1) * ctor.BYTES_PER_ELEMENT)
+    const values = new ctor(bytes.slice().buffer)
+    if (spec.reference) return refs.references!.resolve(values[0] as bigint)
+    if (spec.opaque) return lookup(refs, values[0] as bigint, spec.opaque)
+    return result(spec.element ? values : values[0], spec)
+  }
+  const out = rows(item)
+  if (offset !== data.length) throw new RangeError("Blood returned extra vector bytes.")
+  return out
+}
+
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
 
 function result(value: unknown, spec: Leaf) {
@@ -229,6 +497,12 @@ function result(value: unknown, spec: Leaf) {
   if (spec.type === "str") {
     const text = decoder.decode(value as Uint8Array<ArrayBuffer>)
     return spec.json ? JSON.parse(text) : text
+  }
+  if (spec.view) {
+    const bytes = value as Uint8Array<ArrayBuffer>
+    if (spec.view === "DataView") return new DataView(bytes.buffer)
+    if (spec.view === "Uint8ClampedArray") return new Uint8ClampedArray(bytes.buffer)
+    return bytes.buffer
   }
   if (spec.encoding) {
     const units = value as Uint16Array | Uint8Array
@@ -251,7 +525,9 @@ function result(value: unknown, spec: Leaf) {
 export async function instantiateModule(
   bytes: ArrayBuffer | Uint8Array<ArrayBuffer>,
   functions: Binding[],
+  hasReferences = false,
 ) {
+  const references = hasReferences ? createReferences() : undefined
   let runtime: Runtime | undefined
   let outputs: unknown[] = []
   let handles: Handles | undefined
@@ -296,7 +572,7 @@ export async function instantiateModule(
           let index = 0
           const values = cb.params.map((t) => {
             const n = args[index++]!
-            if (t === "JSValue") return lookup(handles!, n as bigint)
+            if (isOpaque(t)) return lookup(handles!, n as bigint, t)
             if (t === "str" || t === "[u8]") {
               const len = args[index++] as number
               const data = new Uint8Array(runtime!.memory.buffer, (n as number) >>> 0, len >>> 0)
@@ -306,7 +582,7 @@ export async function instantiateModule(
           })
           const value = callbacks![Number(ctx)]!(...values)
           if (cb.result === "()") return
-          if (cb.result === "JSValue") return retain(handles!, value)
+          if (isOpaque(cb.result)) return retain(handles!, value, cb.result)
           if (cb.result === "str" || cb.result === "Vec<u8>") {
             reply = copyInput(value, "callback result", cb.result === "str" ? "str" : "u8").data
             return BigInt(reply.byteLength)
@@ -320,7 +596,7 @@ export async function instantiateModule(
           thrown = { cause }
           return cb.result === "i64" ||
             cb.result === "u64" ||
-            cb.result === "JSValue" ||
+            isOpaque(cb.result) ||
             cb.result === "str" ||
             cb.result === "Vec<u8>"
             ? 0n
@@ -366,8 +642,14 @@ export async function instantiateModule(
       }
       const i = contexts.length
       if (!direct) contexts.push(BigInt(i))
+      if (spec.list) {
+        const item = spec.list
+        return () =>
+          outputs[i] === null ? null : decodeList(outputs[i] as Uint8Array, item, handles!)
+      }
+      if (spec.reference) return () => references!.resolve(outputs[i] as bigint)
       return spec.opaque
-        ? () => lookup(handles!, outputs[i] as bigint)
+        ? () => lookup(handles!, outputs[i] as bigint, spec.opaque)
         : () => result(outputs[i], spec)
     }
     const read = reader(ret)
@@ -382,7 +664,7 @@ export async function instantiateModule(
       const checked: Input[] = []
       if (callbacks) throw new Error("Call a separate WebAssembly instance from a Blood callback.")
       const borrowed: Function[] = []
-      const refs: Handles = {}
+      const refs: Handles = references ? { references } : {}
       params.forEach((p, i) => {
         const value = values[i]
         if (p.value.kind === "leaf" && p.value.callback) {
@@ -437,14 +719,14 @@ export async function instantiateModule(
     }
   }
   const calls = functions.map(wrap)
-  const exports: Record<string, unknown> = {}
+  const exports: Record<string, unknown> = { ...references?.methods }
   for (const [index, fn] of functions.entries()) {
     if (!fn.member) {
       exports[fn.name] = calls[index]!.bind(null, undefined)
       continue
     }
     if (fn.member.kind !== "new") continue
-    const { owner } = fn.member
+    const { owner, external } = fn.member
     const drop = `bj_drop_${owner}` as const
     if (typeof runtime[drop] !== "function")
       throw new TypeError(`Missing WebAssembly destructor for ${owner}.`)
@@ -455,24 +737,52 @@ export async function instantiateModule(
     const busy = new WeakSet<object>()
     function receiver(instance: object) {
       const handle = handles.get(instance)
-      if (handle === undefined) throw new TypeError("Call the method on its original Blood class.")
+      if (handle === undefined)
+        throw Object.assign(
+          new TypeError(
+            external
+              ? "Pass an external handle from this factory."
+              : "Call the method on its original Blood class.",
+          ),
+          { code: "ERR_BLOOD_RECEIVER" },
+        )
       if (busy.has(instance))
         throw Object.assign(new Error("Finish this method before using the same instance."), {
           code: "ERR_BLOOD_BUSY",
         })
       return handle
     }
+    function attach(instance: object, args: unknown[]) {
+      const handle = calls[index]!(undefined, ...args) as bigint
+      handles.set(instance, handle)
+      finalizers.register(instance, handle, instance)
+      return instance
+    }
+    function explicit(method: (this: object, ...args: unknown[]) => unknown) {
+      return function (instance: object, ...args: unknown[]) {
+        if (!arguments.length)
+          throw Object.assign(new TypeError("Pass an external handle as the first argument."), {
+            code: "ERR_INVALID_ARG_COUNT",
+          })
+        return method.call(instance, ...args)
+      }
+    }
     class BloodClass {
       constructor(...args: unknown[]) {
-        const handle = calls[index]!(undefined, ...args) as bigint
-        handles.set(this, handle)
-        finalizers.register(this, handle, this)
+        attach(this, args)
       }
       dispose(...args: unknown[]) {
         if (args.length)
-          throw Object.assign(new TypeError("Call dispose() without arguments."), {
-            code: "ERR_INVALID_ARG_COUNT",
-          })
+          throw Object.assign(
+            new TypeError(
+              external
+                ? "Pass only the external handle to dispose()."
+                : "Call dispose() without arguments.",
+            ),
+            {
+              code: "ERR_INVALID_ARG_COUNT",
+            },
+          )
         const handle = receiver(this)
         if (!handle) return
         if (callbacks) throw new Error("Do not dispose an instance during a WebAssembly callback.")
@@ -487,7 +797,12 @@ export async function instantiateModule(
         this.dispose()
       }
     }
-    Object.defineProperty(BloodClass, "name", { value: owner })
+    const factory = external
+      ? (...args: unknown[]) => attach(Object.freeze(Object.create(null)), args)
+      : BloodClass
+    if (external)
+      Object.defineProperty(factory, "dispose", { value: explicit(BloodClass.prototype.dispose) })
+    Object.defineProperty(factory, "name", { value: owner })
     for (const [i, method] of functions.entries()) {
       if (method.member?.owner !== owner || method.member.kind === "new") continue
       const isStatic = method.member.kind === "static"
@@ -507,14 +822,18 @@ export async function instantiateModule(
             }
           }
       Object.defineProperty(
-        isStatic ? BloodClass : BloodClass.prototype,
+        isStatic || external ? factory : BloodClass.prototype,
         method.member.name,
         method.member.access
           ? { [method.member.access]: invoke, configurable: true }
-          : { value: invoke, configurable: true, writable: true },
+          : {
+              value: external && !isStatic ? explicit(invoke) : invoke,
+              configurable: true,
+              writable: true,
+            },
       )
     }
-    exports[owner] = BloodClass
+    exports[owner] = factory
   }
   return exports
 }

@@ -82,3 +82,45 @@ test("views honor offsets and snapshots survive reentrant detachment", async (t)
   assert.deepEqual(await pending, expected)
   assert.throws(() => api.copy(c), { code: "ERR_INVALID_ARG_TYPE" })
 })
+
+test("synchronous vector results go straight to host storage and workers stage a copy", () => {
+  const mod = parseModule("namespace views\n" + copy)
+  const sync = renderAddon(mod, new Set())
+  assert.match(sync, /BJ_OUTPUT_ARRAY/)
+  assert.doesNotMatch(sync, /free\(v\d+\.bytes\.data\)/)
+  const worker = renderAddon(mod, new Set(["copy"]))
+  assert.doesNotMatch(worker, /BJ_OUTPUT_ARRAY/)
+  assert.match(worker, /free\(call->v\d+\.bytes\.data\)/)
+})
+
+test("large synchronous buffers own their bytes across calls, absence and errors", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "blood-js-results-"))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const entry = join(dir, "copy.blood")
+  writeFileSync(
+    entry,
+    [
+      "namespace copies",
+      copy,
+      "pub fn maybe(data:[u8], ok:bool) -> Option<Vec<u8>> { if ok { .Some(data.to_vec()) } else { .None } }",
+      'pub fn checked(data:[u8], ok:bool) -> Result<Vec<u8>,str> { if ok { .Ok(data.to_vec()) } else { .Err("bad") } }',
+    ].join("\n"),
+  )
+  const api = createRequire(import.meta.url)(
+    build({ entry, outDir: join(dir, "out"), release: true }).binary,
+  )
+  const bytes = Buffer.alloc(1048591, 164).subarray(3, 1048588)
+  const output = api.copy(bytes)
+  assert.ok(Buffer.isBuffer(output))
+  assert.deepEqual(output, bytes)
+  bytes.fill(42)
+  assert.equal(api.maybe(bytes, false), null)
+  assert.throws(() => api.checked(bytes, false), { code: "ERR_BLOOD_RESULT" })
+  for (const f of [api.maybe, api.checked]) {
+    const value = f(bytes, true)
+    assert.deepEqual(value, bytes)
+    value.fill(100)
+    assert.equal(bytes[0], 42)
+    assert.equal(output[0], 164)
+  }
+})

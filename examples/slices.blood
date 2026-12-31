@@ -1,0 +1,11 @@
+namespace slices
+
+/// Return all bytes in a new buffer on the JavaScript side.
+pub fn copy(bytes: [u8]) -> [u8] { bytes }
+
+/// Select a half-open interval in Blood. The JavaScript result owns a copy.
+pub fn range(bytes: [u8], start: u64, end: u64) -> [u8] {
+    bytes[start..end]
+}
+
+pub fn tail(values: [i32], start: u64) -> [i32] { values[start..] }

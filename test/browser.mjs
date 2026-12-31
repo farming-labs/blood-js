@@ -120,3 +120,45 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
     record: { station: "ሰላም", unit: "Celsius", note: null, values: [1.25, -7.5] },
   })
 })
+
+test("Chrome keeps opaque handles and byte views distinct across Wasm calls", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "blood-views-web-"))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const entry = join(dir, "collections.blood")
+  const declarations = ["arrays", "typed-values", "views", "references", "externals"].map((name) =>
+    readFileSync(new URL(`../examples/${name}.blood`, import.meta.url), "utf8").replace(
+      /^namespace \w+\s*/,
+      "",
+    ),
+  )
+  writeFileSync(entry, "namespace collections\n" + declarations.join("\n"))
+  const page = await loadPage(t, entry)
+  const result = await page.evaluate(async () => {
+    const { instantiate, url } = await import("./index.js")
+    const api = await instantiate(await (await fetch(url)).arrayBuffer())
+    const value = { key: Symbol("id") }
+    const counter = api.Counter(20)
+    const ref = api.createReference(value)
+    const bookmark = new api.Bookmark(ref)
+    const row = api.rows([BigInt64Array.of(-1n, 2n ** 62n)])
+    const bytes = Uint8Array.of(255, 20, 22, 0)
+    const view = api.view(new DataView(bytes.buffer, 1, 2))
+    bytes.fill(0)
+    const [stored, sym] = api.values([value, value.key])
+    try {
+      return [
+        api.Counter.add(counter, 22),
+        api.getReference(bookmark.read()) === value,
+        api.key(sym) === value.key && stored === value,
+        api.current(globalThis) === globalThis,
+        Array.from(row[0]),
+        Array.from(new Uint8Array(view.buffer)),
+      ]
+    } finally {
+      bookmark.dispose()
+      api.disposeReference(ref)
+      api.Counter.dispose(counter)
+    }
+  })
+  assert.deepEqual(result, [42, true, true, true, [-1n, 2n ** 62n], [20, 22]])
+})

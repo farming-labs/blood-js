@@ -1,0 +1,19 @@
+namespace views
+
+/// @js arraybuffer
+pub struct ArrayBuffer { pub bytes: Vec<u8> }
+
+/// @js dataview
+pub struct DataView { pub bytes: Vec<u8> }
+
+/// @js clamped
+pub struct Uint8ClampedArray { pub bytes: Vec<u8> }
+
+pub fn buffer(input: ArrayBuffer) -> ArrayBuffer { input.clone() }
+pub fn view(input: DataView) -> DataView { input.clone() }
+pub fn pixels(input: Uint8ClampedArray) -> Uint8ClampedArray { input.clone() }
+
+/// Copy just the visible portion into its own ArrayBuffer.
+pub fn extract(input: DataView) -> ArrayBuffer {
+    ArrayBuffer { bytes: input.bytes.clone() }
+}

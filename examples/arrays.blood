@@ -1,0 +1,29 @@
+namespace arrays
+
+@derive(Copy)
+/// @js opaque
+pub struct JSValue { pub slot: u64 }
+
+pub fn values(items: Vec<JSValue>) -> Vec<JSValue> {
+    items.clone()
+}
+
+pub struct Reading {
+    pub id: u64
+    pub label: str
+    pub samples: Vec<i16>
+    pub note: Option<str>
+}
+
+pub fn readings(items: Vec<Reading>) -> Vec<Reading> {
+    items.clone()
+}
+
+pub fn rows(values: Vec<Vec<i64>>) -> Vec<Vec<i64>> {
+    values.clone()
+}
+
+pub fn row_length(values: Vec<Vec<i64>>, row: u64) -> Option<u64> {
+    if row >= values.len() { return .None }
+    .Some(values[row].len())
+}

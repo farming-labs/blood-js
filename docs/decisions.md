@@ -192,6 +192,30 @@
 
 **Problem.** A binding that consumes rows of strings or booleans currently has to accept an untyped JSON value. The declaration loses the row shape and a wrong row can reach Blood.
 
-**Scope.** Extend the existing JSON conversion to vectors of JSON values and nested vectors of text, booleans or JSON. Keep typed arrays for single numeric vectors. Keep rejecting nested numeric vectors until their element types and BigInt values can cross losslessly. Validate the serialized snapshot on the caller's thread before queueing or entering WebAssembly. Getters must run only once. Check the declared depth at build time.
+**Scope.** Extend the existing JSON conversion to vectors of JSON values and nested vectors of text, booleans or JSON. Keep typed arrays for single numeric vectors. The later [typed row binding](arrays.md) preserves nested numeric vectors and BigInt values through a separate binary representation. Validate the serialized snapshot on the caller's thread before queueing or entering WebAssembly. Getters must run only once. Check the declared depth at build time.
 
 **Acceptance.** Round-trip ragged and empty rows, tuples of vectors, heterogeneous JSON, generic instantiations and optional outer arrays in native and WebAssembly calls. Verify snapshots for workers, verify TypeScript errors, and exercise wrong depths, invalid elements, sparse rows, throwing accessors and the call after a failure.
+
+## D024. Preserve JavaScript byte container types.
+
+**Problem.** A raw buffer, a DataView and a clamped byte array carry different contracts. Converting them all to a Uint8Array at each call loses both the result type and the intended extent of an offset view.
+
+**Scope.** Mark a named Blood wrapper with a single owned `bytes: Vec<u8>` field. The adapter validates the JavaScript container with intrinsic operations, snapshots only the visible bytes and returns a fresh, independently owned container of the declared type. Keep ordinary byte slices and vectors unchanged. Reject shared and detached storage before entering Blood.
+
+**Acceptance.** Build a release addon and a WebAssembly module. Check offset, empty and large views, shadowed metadata, wrong types, detached and shared storage, mutation during worker calls, recovery after rejection and generated TypeScript declarations. Verify the packaged builder with a clean consumer.
+
+## D025. Write a synchronous vector result into its final JavaScript storage.
+
+**Problem.** A generated native call currently copies a returned byte slice into malloc storage on the way out of Blood and then copies the same data into a new JavaScript allocation. Large results pay for two copies after the function has finished its own work.
+
+**Scope.** Give a synchronous top-level numeric vector result a destination on the calling JS thread. Copy it into an ordinary Node Buffer, typed array, ArrayBuffer or DataView while Blood still owns the source. Keep worker results staged until completion on the JS thread. Keep the existing paths for strings, nested values, errors and callbacks. No JavaScript view can outlive borrowed Blood memory.
+
+**Acceptance.** Check generated ownership, large offset ranges, repeated mutation, empty buffers, all typed outputs, missing values and errors. Exercise sync, worker and WebAssembly cases with a packed consumer. Compare the same release fixture before and after the change, keeping every batch and checking results.
+
+## D026. Accept input-backed result slices.
+
+**Problem.** A Blood function that selects a range has to allocate a vector solely for export. The bridge already consumes each result while its source is alive.
+
+**Scope.** Accept a top-level numeric slice result when the function has a matching input slice. Blood's ownership checker verifies the origin. Keep rejecting borrowed fields, input-free slice results and borrowed callback replies. The JS result owns a copy, even if Blood returned the whole input. Native workers continue to snapshot input and stage results off the JS thread.
+
+**Acceptance.** Test offset and empty subslices, full copies, non-byte views, mutation and detachment, a worker call, generated declarations, ordinary error recovery and WebAssembly. Check that the compiler rejects a slice backed by a local allocation. Compare the same input and output contract to the owned return.

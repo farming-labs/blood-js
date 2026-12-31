@@ -1,0 +1,15 @@
+namespace events
+
+pub enum Level { Info, Error }
+
+pub enum Event {
+    Idle
+    Message(str)
+    Sample(u64, f64)
+    Batch { label: str, values: Vec<i16> }
+}
+
+pub fn events(items: Vec<Event>) -> Vec<Event> { items.clone() }
+pub fn levels(items: Vec<Level>) -> Vec<Level> { items.clone() }
+pub fn readings(items: Vec<Option<u64>>) -> Vec<Option<u64>> { items.clone() }
+pub fn pairs(items: Vec<(i32, str)>) -> Vec<(i32, str)> { items.clone() }

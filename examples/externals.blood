@@ -1,0 +1,15 @@
+namespace externals
+
+/// @js external
+pub struct Counter { priv total: i32 }
+
+pub fn Counter.new(initial: i32) -> Counter {
+    Counter { total: initial }
+}
+
+pub fn Counter.add(mut counter: Counter, amount: i32) -> i32 {
+    counter.total += amount
+    counter.total
+}
+
+pub fn Counter.read(counter: Counter) -> i32 { counter.total }

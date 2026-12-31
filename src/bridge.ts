@@ -1,12 +1,14 @@
 import {
   binding,
   direct,
+  isOpaque,
   classes,
   type Binding,
   type BloodModule,
   type Shape,
   type ScalarType,
 } from "./types.js"
+import { listHelper, listType, variant } from "./lists.js"
 
 type Imports = Map<string, string>
 
@@ -20,6 +22,7 @@ function wrapper(
   namespace: string,
   imports: Imports,
   callbacks: Imports,
+  lists: Map<string, { name: string; source: string }>,
 ): string {
   // Blood resolves locals before namespace-qualified names.
   const prefix = namespace.startsWith("bj_") ? "js_" : "bj_"
@@ -30,19 +33,15 @@ function wrapper(
     return prefix + label + serial++
   }
 
-  type Variant = Extract<Shape, { kind: "tagged" }>["variants"][number]
-
-  function variant(arm: Variant, field: (value: Shape) => string) {
-    const { name, payload, grouped } = arm
-    if (!payload) return name
-    if (!grouped) return name + "(" + field(payload) + ")"
-    if (payload.kind !== "tuple" && payload.kind !== "record")
-      throw new TypeError("Expected a grouped payload.")
-    if (payload.kind === "tuple")
-      return name + "(" + payload.fields.map((f) => field(f.value)).join(", ") + ")"
-    return (
-      name + " { " + payload.fields.map((f) => f.name + ": " + field(f.value)).join(", ") + " }"
-    )
+  function list(value: Extract<Shape, { kind: "leaf" }>, decode: boolean) {
+    const key = (decode ? "read" : "write") + listType({ ...value, optional: false }, namespace)
+    let helper = lists.get(key)
+    if (!helper) {
+      const name = "blood_js_list_" + lists.size
+      helper = { name, source: listHelper(name, { ...value, optional: false }, namespace, decode) }
+      lists.set(key, helper)
+    }
+    return helper.name
   }
 
   function input(value: Shape): string {
@@ -75,16 +74,16 @@ function wrapper(
       const args = [
         "context: u64",
         ...domain.map(
-          (t, i) => "arg" + i + ": " + (t === "str" ? "[u8]" : t === "JSValue" ? "u64" : t),
+          (t, i) => "arg" + i + ": " + (t === "str" ? "[u8]" : isOpaque(t) ? "u64" : t),
         ),
       ]
       const bytes = result === "str" || result === "Vec<u8>"
       callbacks.set(
         symbol,
-        `(${args.join(", ")})${result === "()" ? "" : " -> " + (bytes || result === "JSValue" ? "u64" : result)}`,
+        `(${args.join(", ")})${result === "()" ? "" : " -> " + (bytes || isOpaque(result) ? "u64" : result)}`,
       )
       const block = vars.join(", ")
-      const wire = vars.map((v, i) => (domain[i] === "JSValue" ? v + ".slot" : v))
+      const wire = vars.map((v, i) => (isOpaque(domain[i]) ? v + ".slot" : v))
       const invoke = `BloodJsInput.${symbol}(${[ctx, ...wire].join(", ")})`
       const verify = `assert BloodJsInput.ok(${ctx})`
       if (bytes) {
@@ -93,8 +92,8 @@ function wrapper(
           result === "str" ? 'std.bytes.to_str(reply) catch { _ => { assert false; "" } }' : "reply"
         return `{ ${block} => let size = ${invoke}; ${verify}; let reply = std.Vec.zeroed_u8(size); assert BloodJsInput.copy_reply(${ctx}, mut reply); ${value} }`
       }
-      if (result === "JSValue")
-        return `{ ${block} => let v = ${invoke}; ${verify}; ${namespace}.JSValue { slot: v } }`
+      if (isOpaque(result))
+        return `{ ${block} => let v = ${invoke}; ${verify}; ${namespace}.${result} { slot: v } }`
       return result === "()"
         ? `{ ${block} => ${invoke}; ${verify} }`
         : `{ ${block} => let v = ${invoke}; ${verify}; v }`
@@ -105,9 +104,12 @@ function wrapper(
     const { type, element, enumeration } = value
     const wireType = type === "str" ? "[u8]" : type === "array" ? `[${element}]` : type
     params.push(`${arg}: ${wireType}`)
-    if (value.opaque) return `${namespace}.JSValue { slot: ${arg} }`
+    if (value.reference) return `${namespace}.JSReference { slot: ${arg} }`
+    if (value.opaque) return `${namespace}.${value.opaque} { slot: ${arg} }`
     let expression = arg
-    if (value.json) {
+    if (value.list) {
+      expression = `${list(value, true)}(${arg})`
+    } else if (value.json) {
       const empty = value.json.depth === 0 ? "std.json.Value.Null" : "std.Vec.new()"
       expression = `std.json.decode_bytes<${value.json.type}>(${arg}) catch { _ => { assert false; ${empty} } }`
     } else if (type === "str") {
@@ -122,12 +124,13 @@ function wrapper(
       const variants = enumeration.variants.map((variant, i) => `${i} => ${name}.${variant}`)
       expression = `match ${arg} { ${variants.join(", ")}, _ => { assert false; ${name}.${enumeration.variants[0]} } }`
     }
+    if (value.view) return `${namespace}.${value.view} { bytes: ${expression} }`
     if (value.encoding === "path") return `${namespace}.FilePath { text: ${expression} }`
     if (value.encoding === "utf16") return `${namespace}.UTF16String { units: ${expression} }`
     if (value.encoding === "latin1") return `${namespace}.Latin1String { bytes: ${expression} }`
     if (value.optional) {
       const option = local("optional")
-      const inner = value.json?.type ?? (type === "array" ? `Vec<${element}>` : type)
+      const inner = listType({ ...value, optional: false }, namespace)
       prelude.push(
         `let ${option}: Option<${inner}> = if ${present} { .Some(${expression}) } else { .None }`,
       )
@@ -165,13 +168,17 @@ function wrapper(
     if (value.type === "()") return expression
     const ctx = context()
     const v = value.optional ? local("some") : expression
-    const data = value.encoding
-      ? v +
-        "." +
-        (value.encoding === "utf16" ? "units" : value.encoding === "latin1" ? "bytes" : "text")
-      : value.json
-        ? `std.json.encode(${v})`
-        : enumIndex(value, v)
+    const data = value.view
+      ? v + ".bytes"
+      : value.encoding
+        ? v +
+          "." +
+          (value.encoding === "utf16" ? "units" : value.encoding === "latin1" ? "bytes" : "text")
+        : value.list
+          ? `${list(value, false)}(${v})`
+          : value.json
+            ? `std.json.encode(${v})`
+            : enumIndex(value, v)
     const variable = value.type === "str" || value.type === "array"
     const op = variable ? "write_" + (value.element ?? "u8") : "put_" + value.type
     const t = variable ? `[${value.element ?? "u8"}]` : value.type
@@ -183,7 +190,7 @@ function wrapper(
   }
 
   function enumIndex(value: Shape, expr: string) {
-    if (value.kind === "leaf" && value.opaque) return expr + ".slot"
+    if (value.kind === "leaf" && (value.opaque || value.reference)) return expr + ".slot"
     if (value.kind !== "leaf" || !value.enumeration) return expr
     const arms = value.enumeration.variants.map((variant, i) => `.${variant} => ${i}u32`)
     return `match ${expr} { ${arms.join(", ")} }`
@@ -226,7 +233,11 @@ ${emit(fn.result, result)}
 }`
   } else if (
     unit ||
-    (scalar && fn.result.kind === "leaf" && !fn.result.enumeration && !fn.result.opaque)
+    (scalar &&
+      fn.result.kind === "leaf" &&
+      !fn.result.enumeration &&
+      !fn.result.opaque &&
+      !fn.result.reference)
   ) {
     body = call
   } else {
@@ -259,8 +270,9 @@ export function renderBridge(
 ): { manifest: string; bridge: string } {
   const imports: Imports = new Map()
   const callbacks: Imports = new Map()
+  const lists = new Map<string, { name: string; source: string }>()
   const wrappers = mod.functions.map((fn, i) =>
-    wrapper(binding(fn), i, mod.namespace, imports, callbacks),
+    wrapper(binding(fn), i, mod.namespace, imports, callbacks, lists),
   )
   const symbols = mod.functions.map((_, i) => `bj_fn_${i}`)
   const sections = [`namespace ${mod.namespace}.blood_js_bridge`]
@@ -308,6 +320,8 @@ export function renderBridge(
     ffi: Ffi { ${link}symbols: ${JSON.stringify(symbols)} }
 }
 `,
-    bridge: [...sections, ...wrappers].join("\n\n") + "\n",
+    bridge:
+      [...sections, ...Array.from(lists.values(), (h) => h.source), ...wrappers].join("\n\n") +
+      "\n",
   }
 }

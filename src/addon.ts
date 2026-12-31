@@ -3,6 +3,7 @@ import {
   classes,
   direct,
   numeric,
+  isOpaque,
   scalarCType,
   type Shape,
   type Leaf,
@@ -14,18 +15,54 @@ function strings(values: string[]) {
   return `(const char*[]){${values.map((x) => JSON.stringify(x)).join(", ")}}`
 }
 
+function jsonKind(element: string) {
+  return element === "str" ? "BJ_STRINGS" : element === "bool" ? "BJ_BOOLEANS" : "BJ_JSON"
+}
+
+function listSpec(value: Shape): string {
+  if (value.kind === "tagged") {
+    const names = strings(value.variants.map((v) => v.name))
+    const variants = value.variants.map((v) =>
+      v.payload ? listSpec(v.payload) : "{ .kind = BJ_L_empty }",
+    )
+    return `{ .kind = BJ_L_tagged, .count = ${variants.length}, .names = ${names}, .fields = (const bj_list_spec[]){${variants.join(", ")}} }`
+  }
+  if (value.kind !== "leaf") {
+    const fields = value.fields.map((f) => listSpec(f.value)).join(", ")
+    const names = strings(value.fields.map((f) => f.name))
+    return `{ .kind = BJ_L_${value.kind}, .count = ${value.fields.length}, .names = ${names}, .fields = (const bj_list_spec[]){${fields}} }`
+  }
+  const start = `{ .optional = ${value.optional}, .kind = BJ_L_`
+  if (value.reference) return start + "reference }"
+  if (value.view) return start + value.view + " }"
+  if (value.encoding) return start + value.encoding + " }"
+  if (value.opaque) return start + `opaque, .opaque = BJ_${value.opaque} }`
+  if (value.list) return start + `list, .fields = (const bj_list_spec[]){${listSpec(value.list)}} }`
+  if (value.enumeration) {
+    const names = value.enumeration.variants
+    return start + `enum, .count = ${names.length}, .names = ${strings(names)} }`
+  }
+  if (value.element) {
+    const [type, js, view] = numeric[value.element]
+    return start + `array, .view = ${view}, .width = sizeof(${type}), .description = "a ${js}" }`
+  }
+  if (value.json)
+    return start + `json, .json = ${jsonKind(value.json.element)}, .count = ${value.json.depth} }`
+  return start + value.type + " }"
+}
+
 function callbackBridge({ symbol, params, result }: NonNullable<Leaf["callback"]>) {
   const args = params.flatMap((t, i) =>
     t === "str" || t === "[u8]"
       ? [`const uint8_t *a${i}`, `size_t len${i}`]
-      : [`${t === "JSValue" ? "uint64_t" : scalarCType(t)} a${i}`],
+      : [`${isOpaque(t) ? "uint64_t" : scalarCType(t)} a${i}`],
   )
   const bytes = result === "str" || result === "Vec<u8>"
   const ret =
-    result === "()" ? "void" : bytes || result === "JSValue" ? "uint64_t" : scalarCType(result)
+    result === "()" ? "void" : bytes || isOpaque(result) ? "uint64_t" : scalarCType(result)
   const values = params.map((t, i) => {
     const view = `(bj_bytes){.data = (void *)frame->a${i}, .len = frame->len${i}}`
-    if (t === "JSValue") return `bj_lookup(env, cb->values, frame->a${i})`
+    if (isOpaque(t)) return `bj_make_opaque(env, cb->values, frame->a${i}, BJ_${t})`
     if (t === "str") return `bj_make_str(env, ${view})`
     if (t === "[u8]") return `bj_make_array(env, ${view}, napi_uint8_array, 1)`
     return `bj_make_${t}(env, frame->a${i})`
@@ -33,8 +70,8 @@ function callbackBridge({ symbol, params, result }: NonNullable<Leaf["callback"]
   const read =
     result === "()"
       ? "true"
-      : result === "JSValue"
-        ? "bj_retain(env, cb->values, out, &frame->result)"
+      : isOpaque(result)
+        ? `bj_read_opaque(env, out, "callback result", &frame->result, cb->values, BJ_${result})`
         : result === "Vec<u8>"
           ? 'bj_read_array(env, out, "callback result", &cb->reply, napi_uint8_array, 1, "a Uint8Array")'
           : `bj_read_${result}(env, out, "callback result", ${bytes ? "&cb->reply" : "&frame->result"})`
@@ -84,20 +121,34 @@ function renderFunction(
   index: number,
   async: boolean,
   bridges: Map<string, string>,
+  lists: Map<string, string>,
 ): string {
+  function list(value: Leaf) {
+    const spec = listSpec({ ...value, optional: false })
+    if (!lists.has(spec)) lists.set(spec, "bj_list_" + lists.size)
+    return "&" + lists.get(spec)
+  }
   // A later getter or callback can detach an earlier argument before Blood reads it.
   const canBorrow =
     !async &&
     !fn.member &&
     fn.params.every(
       ({ value }) =>
-        value.kind === "leaf" && !value.callback && !value.opaque && !value.json && !value.encoding,
+        value.kind === "leaf" &&
+        !value.callback &&
+        !value.reference &&
+        !value.opaque &&
+        !value.json &&
+        !value.encoding &&
+        !value.list,
     )
   const borrowed: string[] = []
   const prefix = async ? "call->" : ""
   const fields: string[] = []
   const handles: string[] = []
-  const checks = [`${async ? "bj_async_args" : "bj_args"}(env, info, ${fn.params.length}, argv)`]
+  const offset = fn.member?.external && fn.member.kind === "method" ? 1 : 0
+  const count = fn.params.length + offset
+  const checks = [`${async ? "bj_async_args" : "bj_args"}(env, info, ${count}, argv)`]
   const args: string[] = []
   const owner = fn.member?.owner
   const ctor = fn.member?.kind === "new"
@@ -110,9 +161,9 @@ function renderFunction(
     opaque = true
     return async ? "&call->task.values" : "&values"
   }
-  function field(type: string) {
+  function field(type: string, initial = "{0}") {
     const id = "v" + fields.length
-    fields.push(`${type} ${id}${async ? "" : " = {0}"};`)
+    fields.push(`${type} ${id}${async ? "" : " = " + initial};`)
     return prefix + id
   }
   function property(source: string, key: string, path: string) {
@@ -161,7 +212,7 @@ function renderFunction(
           ? `bj_worker_callback(env, ${source}, "${path}", &${ref}, &call->task.channel, ${!!value.callback.awaited})`
           : `bj_read_callback(env, ${source}, "${path}", &${ref})`,
       )
-      if (value.callback.params.includes("JSValue") || value.callback.result === "JSValue")
+      if (value.callback.params.some(isOpaque) || isOpaque(value.callback.result))
         checks.push(`((${ref}.values = ${table()}), true)`)
       args.push(`(uint64_t)(uintptr_t)&${ref}`)
       return
@@ -171,10 +222,12 @@ function renderFunction(
     const ref = field(bytes ? "bj_bytes" : scalarCType(type))
     const params = `env, ${source}, "${path}", &${ref}`
     let read = value.opaque
-      ? `bj_retain(env, ${table()}, ${source}, &${ref})`
+      ? `bj_read_opaque(${params}, ${table()}, BJ_${value.opaque})`
       : `bj_read_${type}(${params})`
+    if (value.reference) read = `bj_read_reference(env, ${source}, ${table()}, &${ref})`
     if (value.json)
-      read = `bj_read_json(${params}, ${value.json.element === "str" ? "BJ_STRINGS" : value.json.element === "bool" ? "BJ_BOOLEANS" : "BJ_JSON"}, ${value.json.depth})`
+      read = `bj_read_json(${params}, ${jsonKind(value.json.element)}, ${value.json.depth})`
+    if (value.list) read = `bj_read_list(${params}, ${list(value)}, ${table()})`
     const borrow = canBorrow && element && !value.owned
     // Bound local UTF-8 storage even for signatures with many strings.
     const local = canBorrow && type === "str" && !value.optional && localStrings < 2
@@ -187,6 +240,11 @@ function renderFunction(
       const [c, js, kind] = numeric[element]
       read = `bj_${borrow ? "borrow" : "read"}_array(${params}, ${kind}, sizeof(${c}), "a ${js}")`
     }
+    if (value.view)
+      read =
+        value.view === "Uint8ClampedArray"
+          ? `bj_read_array(${params}, napi_uint8_clamped_array, 1, "a Uint8ClampedArray")`
+          : `bj_read_buffer(${params}, ${value.view === "DataView"})`
     if (value.encoding)
       read =
         value.encoding === "path"
@@ -207,7 +265,8 @@ function renderFunction(
       args.push(ref + ".data", ref + ".len")
     } else args.push(ref)
   }
-  for (const [i, param] of fn.params.entries()) input(param.value, `argv[${i}]`, param.name)
+  for (const [i, param] of fn.params.entries())
+    input(param.value, `argv[${i + offset}]`, param.name)
   let directResult = ""
   function slot(bytes: boolean) {
     const ref = field("bj_slot")
@@ -232,19 +291,44 @@ function renderFunction(
     }
     const { type, element, enumeration } = value
     if (type === "()") return "bj_make_void(env)"
+    // The outer Blood wrapper writes a synchronous result before releasing the source vector.
+    if (root && !async && element && !value.encoding) {
+      const target =
+        value.view === "ArrayBuffer"
+          ? "BJ_OUTPUT_BUFFER"
+          : value.view === "DataView"
+            ? "BJ_OUTPUT_VIEW"
+            : "BJ_OUTPUT_ARRAY"
+      const kind =
+        value.view === "Uint8ClampedArray" ? "napi_uint8_clamped_array" : numeric[element][2]
+      const ref = field(
+        "bj_slot",
+        `{ .destination = ${target}, .js = { .env = env, .kind = ${kind} } }`,
+      )
+      args.push(`(uint64_t)(uintptr_t)&${ref}`)
+      const result = ref + ".js.result"
+      return value.optional ? `${ref}.missing ? bj_make_null(env) : ${result}` : result
+    }
     const bytes = type === "str" || type === "array"
     const simple = root && direct(value)
     const ref = simple ? field(scalarCType(value.type)) : slot(bytes)
     if (simple) directResult = ref
     const item = simple ? ref : ref + "." + (bytes ? "bytes" : type === "bool" ? "flag" : type)
     let result = value.opaque
-      ? `bj_lookup(env, ${table()}, ${item})`
+      ? `bj_make_opaque(env, ${table()}, ${item}, BJ_${value.opaque})`
       : `bj_make_${type}(env, ${item})`
+    if (value.reference) result = `bj_reference_value(env, ${item})`
     if (value.json) result = `bj_make_json(env, ${item})`
+    if (value.list) result = `bj_make_list(env, ${item}, ${list(value)}, ${table()})`
     if (element) {
       const [c, , kind] = numeric[element]
       result = `bj_make_array(env, ${item}, ${kind}, sizeof(${c}))`
     }
+    if (value.view)
+      result =
+        value.view === "Uint8ClampedArray"
+          ? `bj_make_array(env, ${item}, napi_uint8_clamped_array, 1)`
+          : `bj_make_buffer(env, ${item}, ${value.view === "DataView"})`
     if (value.encoding && value.encoding !== "path")
       result = `bj_make_units(env, ${item}, ${value.encoding === "utf16"})`
     if (enumeration)
@@ -258,7 +342,7 @@ function renderFunction(
     convert = `${error}.missing ? bj_throw_result(env, ${error}.bytes) : ${convert}`
   }
   const invoke = `${directResult ? directResult + " = " : ""}bj_fn_${index}(${args.join(", ")});`
-  const argv = `napi_value argv[${fn.params.length + 1}]${handles.length ? ", " + handles.join(", ") : ""};`
+  const argv = `napi_value argv[${count + 1}]${handles.length ? ", " + handles.join(", ") : ""};`
   if (async) checks.push(`bj_watch(env, argv[${fn.params.length}], &call->task.cancel)`)
   const read = checks.join(" &&\n        ")
   const id = `bj_call_${index}`
@@ -274,7 +358,7 @@ function renderFunction(
     ${argv}
     ${fields.join("\n    ")}
     napi_value value = NULL;
-    ${ctor ? "napi_value receiver; if (!bj_new_target(env, info, &receiver)) return NULL;" : method ? "bj_instance *instance = bj_receiver(env, info, false); if (!instance) return NULL; instance->busy = true;" : ""}
+    ${ctor ? `napi_value receiver; if (!bj_new_target(env, info, &receiver, &bj_type_${owner})) return NULL;` : method ? "bj_instance *instance = bj_receiver(env, info, false); if (!instance) return NULL; instance->busy = true;" : ""}
     if (${read}) {
         ${invoke}
         ${
@@ -335,11 +419,24 @@ ${callback} {
 }`
 }
 
-export function renderAddon(mod: BloodModule, asyncNames: ReadonlySet<string>): string {
+export function renderAddon(
+  mod: BloodModule,
+  asyncNames: ReadonlySet<string>,
+  mode: "addon" | "imports" = "addon",
+): string {
   const bridges = new Map<string, string>()
+  const lists = new Map<string, string>()
   const callbacks = mod.functions.map((fn, i) =>
-    renderFunction(binding(fn), i, asyncNames.has(fn.name), bridges),
+    renderFunction(binding(fn), i, asyncNames.has(fn.name), bridges, lists),
   )
+  // The Windows compiler needs Blood's imports at link time, before it emits bridge.h.
+  const imports = [...bridges.values()].join("\n\n")
+  if (mode === "imports")
+    return `#include "runtime.h"
+#include "opaque.h"
+#include "callback.h"
+${imports}
+`
   const descriptors = mod.functions.flatMap(({ name, member }, i) =>
     member
       ? []
@@ -347,6 +444,11 @@ export function renderAddon(mod: BloodModule, asyncNames: ReadonlySet<string>): 
           `{ .utf8name = "${name}", .method = bj_callback_${i}, .attributes = napi_default_jsproperty },`,
         ],
   )
+  if (mod.references)
+    for (const op of ["create", "get", "dispose"])
+      descriptors.push(
+        `{ .utf8name = "${op}Reference", .method = bj_${op}_reference, .attributes = napi_default_jsproperty },`,
+      )
   const owners = classes(mod)
   const objects = owners.map((owner) => {
     const ctor = mod.functions.findIndex(
@@ -365,13 +467,14 @@ export function renderAddon(mod: BloodModule, asyncNames: ReadonlySet<string>): 
         ]
       }
       return [
-        `{ .utf8name = "${member.name}", .method = bj_callback_${i}, .attributes = napi_default_method${member.kind === "static" ? " | napi_static" : ""} },`,
+        `{ .utf8name = "${member.name}", .method = bj_callback_${i}, .attributes = napi_default_method${member.kind === "static" && !member.external ? " | napi_static" : ""} },`,
       ]
     })
     methods.push(
       '{ .utf8name = "dispose", .method = bj_close, .attributes = napi_default_method },',
-      "{ .method = bj_close, .attributes = napi_default_method },",
     )
+    if (!mod.functions[ctor]!.member!.external)
+      methods.push("{ .method = bj_close, .attributes = napi_default_method },")
     return `napi_property_descriptor methods_${owner}[] = {
         ${methods.join("\n        ")}
     };
@@ -380,13 +483,17 @@ export function renderAddon(mod: BloodModule, asyncNames: ReadonlySet<string>): 
   return `#include "bridge.h"
 #include "runtime.h"
 #include "json.h"
+#include "opaque.h"
 #include "text.h"
+${mod.references ? '#include "reference.h"' : ""}
+${lists.size ? '#include "lists.h"' : ""}
+${Array.from(lists, ([spec, name]) => `static const bj_list_spec ${name} = ${spec};`).join("\n")}
 ${owners.length ? '#include "class.h"' : ""}
-${owners.map((owner) => `static const bj_class bj_type_${owner} = { .drop = bj_drop_${owner} };`).join("\n")}
+${mod.functions.flatMap(({ member }) => (member?.kind === "new" ? [`static const bj_class bj_type_${member.owner} = { .drop = bj_drop_${member.owner}, .external = ${!!member.external} };`] : [])).join("\n")}
 ${asyncNames.size ? '#include "async.h"' : ""}
 
 ${bridges.size ? '#include "callback.h"' : ""}
-${[...bridges.values()].join("\n\n")}
+${imports}
 ${callbacks.join("\n\n")}
 
 NAPI_MODULE_INIT() {

@@ -1,6 +1,8 @@
 import {
   isNumeric,
+  isOpaque,
   isScalar,
+  referenceNames,
   jsonVector,
   type RecordType,
   type EnumType,
@@ -197,11 +199,21 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
 
   const wrappers = {
     opaque: ["JSValue", "pub slot: u64"],
+    symbol: ["JSSymbol", "pub slot: u64"],
+    object: ["JSObject", "pub slot: u64"],
+    global: ["JSGlobal", "pub slot: u64"],
+    null: ["JSNull", "pub slot: u64"],
+    undefined: ["JSUndefined", "pub slot: u64"],
+    reference: ["JSReference", "pub slot: u64"],
     latin1: ["Latin1String", "pub bytes: Vec<u8>"],
     utf16: ["UTF16String", "pub units: Vec<u16>"],
     path: ["FilePath", "pub text: str"],
+    arraybuffer: ["ArrayBuffer", "pub bytes: Vec<u8>"],
+    dataview: ["DataView", "pub bytes: Vec<u8>"],
+    clamped: ["Uint8ClampedArray", "pub bytes: Vec<u8>"],
   } as const
   const marked = new Set<string>()
+  const externals = new Set<string>()
   const definitions = new Map<string, { kind: "record" | "enum"; body: Token }>()
   for (let i = 0; i < tokens.length; i++) {
     if (tokens[i]?.text !== "pub") continue
@@ -209,11 +221,13 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     const id = tokens[i + 2]?.text
     const body = tokens[i + 3]
     if ((kind === "struct" || kind === "enum") && id && body?.text === "{") {
-      const marker =
-        /(?:^|\n)[ \t]*\/\/\/[ \t]*@js[ \t]+(opaque|latin1|utf16|path)[ \t]*\r?\n[ \t]*$/.exec(
-          source.slice(0, tokens[i]!.start),
-        )?.[1]
-      if (marker) {
+      const marker = /(?:^|\n)[ \t]*\/\/\/[ \t]*@js[ \t]+(\w+)[ \t]*\r?\n[ \t]*$/.exec(
+        source.slice(0, tokens[i]!.start),
+      )?.[1]
+      if (marker === "external") {
+        if (kind !== "struct") fail(body.start, "Use `@js external` on a public struct.")
+        externals.add(id)
+      } else if (marker && Object.hasOwn(wrappers, marker)) {
         const [wrapper, field] = wrappers[marker as keyof typeof wrappers]
         if (
           id !== wrapper ||
@@ -262,6 +276,10 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       tokens[i + 4]?.text === "new"
     )
       classNames.add(tokens[i + 2]!.text)
+  }
+  for (const id of externals) {
+    if (!classNames.has(id))
+      fail(definitions.get(id)!.body.start, `Add a public ${id}.new constructor for this external.`)
   }
   function named(id: string, start: number): NamedType {
     if (classNames.has(id))
@@ -325,14 +343,24 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
   // At 32 nested vectors, Blood rejects even the generated decoder call.
   const maxVectorDepth = 31
   const substitutions = new Map<string, BloodType>()
-  function type(position: "parameter" | "return" | "field", depth = 0): BloodType {
+  function listDepth(element: BloodType) {
+    if (typeof element === "object") return element.kind === "list" ? element.depth + 1 : 1
+    if (marked.has(element) || element.startsWith("Option<"))
+      return 1 + (element.match(/Vec</g)?.length ?? 0)
+    return element.startsWith("Vec<") && isNumeric(element.slice(4, -1)) ? 2 : 0
+  }
+  function type(
+    position: "parameter" | "return" | "field",
+    depth = 0,
+    inputs?: Parameter[],
+  ): BloodType {
     const start = tokens[cursor]?.start ?? limit
     const word = peek()
     cursor++
     if (position !== "field" && word && substitutions.has(word)) return substitutions.get(word)!
     if (isScalar(word) || word === "str") return word
     if (word && marked.has(word)) {
-      if (word === "FilePath" && position === "field")
+      if (word === "FilePath" && (position === "field" || depth))
         fail(
           start,
           "Use FilePath as a function parameter or return type. Use str for a nested path.",
@@ -351,7 +379,11 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         expect("<")
         if (peek() === "Option" || peek() === "[")
           fail(start, "Use Option<T> with an owned scalar, string or vector.")
-        const inner = type(position)
+        const inner = type(position, depth)
+        if (typeof inner === "object" && inner.kind === "list" && !inner.optional) {
+          expect(">")
+          return { ...inner, optional: true }
+        }
         if (
           typeof inner !== "string" ||
           inner === "()" ||
@@ -368,31 +400,48 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         if (word === "Vec") expect("<")
         if (depth >= maxVectorDepth) fail(start, `Use at most ${maxVectorDepth} vector dimensions.`)
         const name = peek()
-        const nested = word === "Vec" && (name === "Vec" || name === "std")
-        const element = nested
-          ? type(position, depth + 1)
-          : position !== "field" && name
-            ? (substitutions.get(name) ?? name)
-            : name
+        const nested =
+          word === "Vec" &&
+          (name === "Vec" ||
+            name === "std" ||
+            name === "Option" ||
+            name === "(" ||
+            (name !== undefined && definitions.has(name)))
+        const parameter = position !== "field" && name ? substitutions.get(name) : undefined
+        const scalar = isScalar(name) || name === "str" ? name : undefined
+        const element = nested ? type(position, depth + 1) : (parameter ?? scalar)
+        if (!nested) cursor++
         if (word === "Vec" && typeof element === "string") {
           const vector = jsonVector(`Vec<${element}>`)
           if (vector) {
             if (vector.depth > maxVectorDepth)
               fail(start, `Use at most ${maxVectorDepth} vector dimensions.`)
-            if (!nested) cursor++
             expect(">")
             return vector.type as BloodType
           }
         }
+        const levels = word === "Vec" && element ? listDepth(element) : 0
+        if (levels && element) {
+          if (levels > maxVectorDepth)
+            fail(start, `Use at most ${maxVectorDepth} vector dimensions.`)
+          expect(">")
+          return { kind: "list", element, depth: levels }
+        }
         if (!isNumeric(element))
           return fail(
             start,
-            "Use a numeric element type in a slice or vector. Nested vectors need str, bool or std.json.Value elements.",
+            "Use a numeric element type in a slice. Vectors also accept text, booleans, JSON, typed values, tuples, enums, records and nested vectors.",
           )
-        cursor++
         expect(word === "[" ? "]" : ">")
-        if (word === "[" && position !== "parameter")
-          fail(start, `Return Vec<${element}> instead of a borrowed [${element}].`)
+        if (
+          word === "[" &&
+          (depth > 0 ||
+            (position !== "parameter" && !inputs?.some((p) => p.type === `[${element}]`)))
+        )
+          fail(
+            start,
+            `Use Vec<${element}> for owned data. A borrowed [${element}] result needs a matching input slice.`,
+          )
         return word === "[" ? `[${element}]` : `Vec<${element}>`
       }
       case "(": {
@@ -403,7 +452,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         }
         const fields: Parameter[] = []
         do {
-          fields.push({ name: String(fields.length), type: type(position) })
+          fields.push({ name: String(fields.length), type: type(position, depth) })
         } while (take(",") && peek() !== ")")
         expect(")")
         if (fields.length < 2) fail(start, "A tuple needs at least two fields.")
@@ -517,18 +566,25 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         )
       if (prop === "new" && alias) fail(start, "Remove the alias from this constructor.")
       const key = alias ?? prop
+      const external = externals.has(owner)
+      if (external && access)
+        fail(start, "Use a method for an external value. Remove the property accessor annotation.")
       if (["prototype", "constructor", "dispose", "caller"].includes(key))
         error(`Rename the reserved class member '${key}'.`)
       member = {
         owner,
         name: key,
         kind: prop === "new" ? "new" : "static",
+        ...(external && { external }),
         ...(access && { access }),
       }
       id += "." + prop
     } else if (classNames.has(alias ?? owner))
       fail(start, `Rename '${alias ?? owner}'. A class already uses this export.`)
     const publicName = member ? owner + "." + member.name : (alias ?? id)
+    const exported = member?.owner ?? publicName
+    if (marked.has("JSReference") && referenceNames.includes(exported))
+      fail(start, `Rename '${exported}'. The JSReference binding already exports this function.`)
     if (
       functions.some(
         (fn, i) =>
@@ -550,7 +606,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         if (peek() !== ")") expect(",")
       } else cursor = save
     }
-    if (member?.kind === "static" && ["name", "length"].includes(member.name))
+    if ((member?.kind === "static" || member?.external) && ["name", "length"].includes(member.name))
       error(`Rename the reserved static member '${member.name}'.`)
     while (!take(")")) {
       if (peek() === "move" || peek() === "mut")
@@ -571,7 +627,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
               ? input.fields.map((f) => f.type)
               : [input]
         const output = type("return")
-        if (!args.every((t) => t === "str" || t === "[u8]" || t === "JSValue" || isScalar(t)))
+        if (!args.every((t) => t === "str" || t === "[u8]" || isOpaque(t) || isScalar(t)))
           return fail(
             paramStart,
             "Use scalar, str, [u8] or JSValue arguments for a JavaScript callback.",
@@ -580,7 +636,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
           output !== "()" &&
           output !== "str" &&
           output !== "Vec<u8>" &&
-          output !== "JSValue" &&
+          !isOpaque(output) &&
           !isScalar(output)
         )
           return fail(
@@ -605,7 +661,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       if (!returns || resultType || !take(owner))
         error(`Return ${owner} directly from its constructor.`)
       result = "u64"
-    } else result = returns ? type("return") : "()"
+    } else result = returns ? type("return", 0, params) : "()"
     let failure: BloodFunction["error"]
     if (resultType) {
       expect(",")
@@ -672,5 +728,5 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       fail(start, `Define a getter for '${key}' with the same type as its setter.`)
   }
   if (!functions.length) fail(0, "Add at least one 'pub fn' to the entry file.")
-  return { namespace, functions }
+  return { namespace, functions, ...(marked.has("JSReference") && { references: true }) }
 }

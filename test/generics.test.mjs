@@ -28,7 +28,12 @@ pub struct Reading { pub label:str, pub count:u64 }
 /// @js types=Reading name=copyReading
 /// @js types=(str,bool) name=copyPair
 /// @js types=Option<Vec<u8>> name=copyOptional
+/// @js types=Vec<Vec<u8>> name=copyRows
 pub fn duplicate<T: Clone>(x:T) -> T { x.clone() }
+
+/// @js types=Vec<i32> name=copyColumns
+/// @js types=Option<Vec<i32>> name=copyNullableColumns
+pub fn columns<T: Clone>(items: Vec<T>) -> Vec<T> { items.clone() }
 
 /// @js types=i32 name=apply
 pub fn run<T>(x:T, f:T -> T) -> T { f(x) }
@@ -53,6 +58,9 @@ pub fn checked<T:Clone,E:Clone>(ok:bool, value:T, problem:E) -> Result<T,E> {
     "copyReading",
     "copyPair",
     "copyOptional",
+    "copyRows",
+    "copyColumns",
+    "copyNullableColumns",
     "apply",
     "checked",
   ])
@@ -70,6 +78,12 @@ pub fn checked<T:Clone,E:Clone>(ok:bool, value:T, problem:E) -> Result<T,E> {
     assert.deepEqual(m.copyPair(["", false]), ["", false])
     assert.deepEqual([...m.copyOptional(Uint8Array.of(255))], [255])
     assert.equal(m.copyOptional(null), null)
+    const [row] = m.copyRows([Uint8Array.of(0, 255)])
+    assert.deepEqual([...row], [0, 255])
+    const values = [Int32Array.of(42), new Int32Array()]
+    assert.deepEqual(m.copyColumns(values), values)
+    assert.deepEqual(m.copyNullableColumns([null, ...values]), [null, ...values])
+    assert.throws(() => m.copyColumns([null]), { code: "ERR_INVALID_ARG_TYPE" })
     assert.equal(
       m.apply(41, (n) => n + 1),
       42,
@@ -99,6 +113,9 @@ const value:Reading=copyReading({label:"count",count:42n})
 const bytes:Uint8Array|null=copyOptional(null)
 const web=await instantiate(new Uint8Array())
 const view:Int16Array=web.copySamples(Int16Array.of(0))
+const columns:(Int32Array|null)[]=web.copyNullableColumns([null,new Int32Array()])
+// @ts-expect-error A non-nullable column needs a typed array.
+web.copyColumns([null])
 // @ts-expect-error Concrete string specializations require strings.
 copyText(1)
 // @ts-expect-error The first parameter must be a bigint.
@@ -184,7 +201,7 @@ test("ambiguous and invalid generic declarations report the source location", ()
     "/// @js types=i32\npub fn f<T,U>(x:T) {}",
     "/// @js types=i32,str\npub fn f<T>(x:T) {}",
     "/// @js types=i32\npub fn f<T,T>(x:T) {}",
-    "/// @js types=Vec<Vec<u8>>\npub fn f<T>(x:T) {}",
+    "/// @js types=Vec<Vec<[u8]>>\npub fn f<T>(x:T) {}",
     "/// @js types=[u8]\npub fn f<T>(x:T) {}",
     "/// @js types=unknown\npub fn f<T>(x:T) {}",
     "/// @js types=i32//x\npub fn f<T>(x:T) {}",
@@ -192,7 +209,7 @@ test("ambiguous and invalid generic declarations report the source location", ()
     "/// @js types=i32\n/// @js types=str\npub fn f<T>(x:T) {}",
     "/// @js types=i32 name=one\n/// @js types=str name=one\npub fn f<T>(x:T) {}",
     "/// @js types=i32 name=one\npub fn f<T>(x:T) {}\npub fn one(){}",
-    "/// @js types=Vec<i32>\npub fn f<T>(x:Vec<T>) {}",
+    "/// @js types=Option<Vec<i32>>\npub fn f<T>(x:Option<T>) {}",
     "/// @js types=i32,bool\npub fn f<T,E>(x:T)->Result<T,E> {}",
     "/// @js types=i32 name=initial\npub fn f<T>(x:T){}\n/// @js types=str name=second\npub fn f<U>(x:U){}",
     "/// @js types=i32\n/// @js name=x\npub fn f<T>(x:T) {}",

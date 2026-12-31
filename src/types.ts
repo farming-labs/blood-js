@@ -30,14 +30,31 @@ export function jsonVector(type: string) {
 export type PlainType = ScalarType | "str" | Slice | Vector | "()"
 type OptionType = `Option<${Exclude<PlainType, "()">}>`
 export type AtomicType = PlainType | OptionType
+export const opaqueTypes = {
+  JSValue: "unknown",
+  JSSymbol: "symbol",
+  JSObject: "object",
+  JSGlobal: "typeof globalThis",
+  JSNull: "null",
+  JSUndefined: "undefined",
+} as const
+export type OpaqueType = keyof typeof opaqueTypes
+
+export function isOpaque(type: unknown): type is OpaqueType {
+  return typeof type === "string" && Object.hasOwn(opaqueTypes, type)
+}
+type ByteView = "ArrayBuffer" | "DataView" | "Uint8ClampedArray"
 export type BloodType =
+  | ByteView
   | AtomicType
-  | "JSValue"
+  | OpaqueType
+  | "JSReference"
   | "std.json.Value"
   | "Latin1String"
   | "UTF16String"
   | "FilePath"
   | RecordType
+  | ListType
   | EnumType
   | TaggedType
   | TupleType
@@ -46,14 +63,20 @@ export type BloodType =
 export interface CallbackType {
   awaited?: boolean
   kind: "callback"
-  params: (ScalarType | "str" | "[u8]" | "JSValue")[]
-  result: ScalarType | "()" | "str" | "Vec<u8>" | "JSValue"
+  params: (ScalarType | "str" | "[u8]" | OpaqueType)[]
+  result: ScalarType | "()" | "str" | "Vec<u8>" | OpaqueType
 }
 
 export interface RecordType {
   kind: "record"
   name: string
   fields: Parameter[]
+}
+export interface ListType {
+  kind: "list"
+  element: BloodType
+  depth: number
+  optional?: boolean
 }
 export interface EnumType {
   kind: "enum"
@@ -88,6 +111,7 @@ export interface Member {
   name: string
   kind: "new" | "method" | "static"
   mutable?: boolean
+  external?: boolean
   access?: "get" | "set"
 }
 
@@ -107,6 +131,7 @@ export interface BloodFunction {
 export interface BloodModule {
   namespace: string
   functions: BloodFunction[]
+  references?: boolean
 }
 
 export type Leaf = {
@@ -115,9 +140,12 @@ export type Leaf = {
   element?: Numeric
   owned?: boolean
   optional: boolean
-  opaque?: boolean
+  opaque?: OpaqueType
+  reference?: boolean
   encoding?: "latin1" | "utf16" | "path"
+  view?: ByteView
   json?: NonNullable<ReturnType<typeof jsonVector>>
+  list?: Shape
   enumeration?: EnumType
   callback?: CallbackType & { symbol: string }
 }
@@ -142,6 +170,8 @@ export interface Binding {
 
 export function shape(type: BloodType): Shape {
   if (typeof type === "object") {
+    if (type.kind === "list")
+      return { kind: "leaf", type: "str", list: shape(type.element), optional: !!type.optional }
     if (type.kind === "callback")
       return {
         kind: "leaf",
@@ -183,8 +213,11 @@ export function shape(type: BloodType): Shape {
       fields: type.fields.map((field) => ({ name: field.name, value: shape(field.type) })),
     }
   }
-  if (type === "JSValue") return { kind: "leaf", type: "u64", optional: false, opaque: true }
+  if (type === "JSReference") return { kind: "leaf", type: "u64", optional: false, reference: true }
+  if (isOpaque(type)) return { kind: "leaf", type: "u64", optional: false, opaque: type }
   if (type === "FilePath") return { kind: "leaf", type: "str", optional: false, encoding: "path" }
+  if (type === "ArrayBuffer" || type === "DataView" || type === "Uint8ClampedArray")
+    return { kind: "leaf", type: "array", element: "u8", view: type, owned: true, optional: false }
   if (type === "Latin1String" || type === "UTF16String")
     return {
       kind: "leaf",
@@ -225,8 +258,12 @@ export function scalarCType(type: ScalarType) {
   return type === "bool" ? "bool" : numeric[type][0]
 }
 
+export const referenceNames = ["createReference", "getReference", "disposeReference"]
+
 export function exportedNames(mod: BloodModule) {
-  return [...new Set(mod.functions.map((fn) => fn.member?.owner ?? fn.name))]
+  const names = [...new Set(mod.functions.map((fn) => fn.member?.owner ?? fn.name))]
+  if (mod.references) names.push(...referenceNames)
+  return names
 }
 export function classes(mod: BloodModule) {
   return [...new Set(mod.functions.flatMap((fn) => (fn.member ? [fn.member.owner] : [])))]
