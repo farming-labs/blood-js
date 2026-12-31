@@ -11,6 +11,7 @@ import {
   isOpaque,
   scalarCType,
   type Shape,
+  type UnionKind,
   type Leaf,
   type Binding,
   type BloodModule,
@@ -20,17 +21,23 @@ function strings(values: string[]) {
   return `(const char*[]){${values.map((x) => JSON.stringify(x)).join(", ")}}`
 }
 
+function unionKinds(kinds: UnionKind[]) {
+  return `(const napi_valuetype[]){${kinds.map((kind) => "napi_" + kind).join(", ")}}`
+}
+
 function jsonKind(element: string) {
   return element === "str" ? "BJ_STRINGS" : element === "bool" ? "BJ_BOOLEANS" : "BJ_JSON"
 }
 
 function listSpec(value: Shape): string {
   if (value.kind === "tagged") {
-    const names = strings(value.variants.map((v) => v.name))
+    const selector = value.union
+      ? ".kinds = " + unionKinds(value.union)
+      : ".names = " + strings(value.variants.map((v) => v.name))
     const variants = value.variants.map((v) =>
       v.payload ? listSpec(v.payload) : "{ .kind = BJ_L_empty }",
     )
-    return `{ .kind = BJ_L_tagged, .count = ${variants.length}, .names = ${names}, .fields = (const bj_list_spec[]){${variants.join(", ")}} }`
+    return `{ .kind = BJ_L_tagged, .count = ${variants.length}, ${selector}, .fields = (const bj_list_spec[]){${variants.join(", ")}} }`
   }
   if (value.kind !== "leaf") {
     const fields = value.fields.map((f) => listSpec(f.value)).join(", ")
@@ -179,15 +186,24 @@ function renderFunction(
     if (value.kind === "tagged") {
       const ref = field("uint32_t")
       args.push(ref)
-      checks.push(`bj_group(env, ${source}, "${path}", -1)`)
-      const tag = property(source, "tag", path)
-      const names = strings(value.variants.map((v) => v.name))
-      checks.push(
-        `bj_read_enum(env, ${tag}, "${path}.tag", &${ref}, ${names}, ${value.variants.length})`,
-      )
+      if (value.union) {
+        checks.push(
+          `bj_read_union(env, ${source}, "${path}", &${ref}, ${unionKinds(value.union)}, ${value.variants.length})`,
+        )
+      } else {
+        checks.push(`bj_group(env, ${source}, "${path}", -1)`)
+        const tag = property(source, "tag", path)
+        const names = strings(value.variants.map((v) => v.name))
+        checks.push(
+          `bj_read_enum(env, ${tag}, "${path}.tag", &${ref}, ${names}, ${value.variants.length})`,
+        )
+      }
       for (const [i, arm] of value.variants.entries()) {
         const start = checks.length
-        if (arm.payload) input(arm.payload, property(source, "value", path), path + ".value")
+        if (value.union) {
+          if (!arm.payload) continue
+          input(arm.payload, source, path)
+        } else if (arm.payload) input(arm.payload, property(source, "value", path), path + ".value")
         else checks.push(`bj_no_payload(env, ${source}, "${path}")`)
         const selected = checks.splice(start)
         checks.push(`(${ref} != ${i} || (${selected.join(" && ")}))`)
@@ -307,6 +323,14 @@ function renderFunction(
   function output(value: Shape, root = false): string {
     if (value.kind === "tagged") {
       const tag = slot(false) + ".u32"
+      if (value.union) {
+        const selected = value.variants
+          .map(
+            (v, i) => `${tag} == ${i} ? ${v.payload ? output(v.payload) : "bj_make_null(env)"} : `,
+          )
+          .join("")
+        return selected + "bj_bad_variant(env)"
+      }
       const names = strings(value.variants.map((v) => v.name))
       const flags = value.variants.map((v) => v.payload !== null)
       const selected = value.variants

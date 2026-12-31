@@ -8,12 +8,39 @@ import {
   type RecordType,
   type EnumType,
   type TaggedType,
+  type UnionKind,
   type BloodFunction,
   type BloodModule,
   type BloodType,
   type Parameter,
   type Member,
 } from "./types.js"
+
+function unionKind({ named, fields }: TaggedType["variants"][number]): UnionKind | undefined {
+  if (!fields.length) return "null"
+  if (named || fields.length > 1) return "object"
+  const type = fields[0]!.type
+  if (typeof type === "object") {
+    if (type.kind === "enum") return type.numeric ? "number" : "string"
+    if ((type.kind === "tagged" && type.union) || (type.kind === "list" && type.optional)) return
+    return "object"
+  }
+  if (type === "str" || type === "UTF16String" || type === "Latin1String") return "string"
+  if (type === "bool") return "boolean"
+  if (type === "i64" || type === "u64" || type === "JSBigInt") return "bigint"
+  if (isNumeric(type)) return "number"
+  if (type === "JSNull") return "null"
+  if (type === "JSUndefined") return "undefined"
+  if (type === "JSSymbol") return "symbol"
+  if (
+    type.startsWith("Vec<") ||
+    type === "ArrayBuffer" ||
+    type === "DataView" ||
+    type === "Uint8ClampedArray" ||
+    type === "JSDate"
+  )
+    return "object"
+}
 
 type Token = { text: string; start: number; end?: number }
 type Fail = (start: number, message: string) => never
@@ -233,6 +260,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
   } as const
   const marked = new Set<string>()
   const externals = new Set<string>()
+  const unions = new Map<string, number>()
   const enumExports = new Map<string, { start: number; numeric: boolean }>()
   const definitions = new Map<string, { kind: "record" | "enum"; body: Token }>()
   for (let i = 0; i < tokens.length; i++) {
@@ -245,7 +273,11 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         .exec(source.slice(0, tokens[i]!.start))?.[1]
         ?.trim()
         .replace(/\s+/g, " ")
-      if (marker === "enum" || marker?.startsWith("enum ")) {
+      if (marker === "union" || marker?.startsWith("union ")) {
+        if (kind !== "enum" || marker !== "union")
+          fail(body.start, "Use `@js union` on a public enum with distinct JavaScript types.")
+        unions.set(id, body.start)
+      } else if (marker === "enum" || marker?.startsWith("enum ")) {
         if (kind !== "enum" || (marker !== "enum" && marker !== "enum number"))
           fail(body.start, "Use `@js enum` or `@js enum number` on a public fieldless enum.")
         if (!isExportName(id))
@@ -357,6 +389,21 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         take(",")
       }
       if (!names.size) fail(start, `Use a nonempty type for '${id}'.`)
+      if (unions.has(id)) {
+        if (variants.length < 2)
+          fail(def.body.start, `Declare at least two variants for union '${id}'.`)
+        const union: UnionKind[] = []
+        for (const variant of variants) {
+          const kind = unionKind(variant)
+          if (!kind || union.includes(kind))
+            return fail(
+              def.body.start,
+              `Use a distinct JavaScript type for '${id}.${variant.name}' in this union. Remove \`@js union\` to keep explicit tags.`,
+            )
+          union.push(kind)
+        }
+        return { kind: "tagged", name: id, variants, union }
+      }
       if (variants.some((v) => v.fields.length)) return { kind: "tagged", name: id, variants }
       return def.kind === "enum"
         ? {
@@ -800,6 +847,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     if (!getter || JSON.stringify(getter.result) !== JSON.stringify(setter.params[0]!.type))
       fail(start, `Define a getter for '${key}' with the same type as its setter.`)
   }
+  for (const [id, start] of unions) named(id, start)
   const enums: EnumType[] = []
   for (const [id, { start }] of enumExports) {
     if (

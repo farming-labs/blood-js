@@ -1,0 +1,26 @@
+namespace choices
+
+/// @js union
+pub enum Input {
+    Text(str)
+    Count(u32)
+    Enabled(bool)
+    Empty
+}
+
+pub fn describeInput(input: Input) -> str {
+    match input {
+        .Text(text) => text.clone()
+        .Count(count) => "${count}"
+        .Enabled(enabled) => if enabled { "yes" } else { "no" }
+        .Empty => "empty"
+    }
+}
+
+pub fn toggle(input: Input) -> Input {
+    match input {
+        .Enabled(enabled) => .Enabled(!enabled)
+        .Empty => .Count(0)
+        _ => input.clone()
+    }
+}

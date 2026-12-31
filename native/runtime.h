@@ -393,11 +393,26 @@ static inline bool bj_read_enum(napi_env env, napi_value value, const char *name
     return bj_invalid(env, name, "a declared enum variant", true);
 }
 
-static inline napi_value bj_make_enum(napi_env env, uint32_t index, const char *const *choices, uint32_t count) {
-    if (index >= count) {
-        napi_throw_error(env, "ERR_BLOOD_RESULT", "Blood returned an unknown enum variant.");
-        return NULL;
+static inline bool bj_read_union(napi_env env, napi_value value, const char *name, uint32_t *out,
+                                 const napi_valuetype *kinds, uint32_t count) {
+    napi_valuetype type;
+    if (!bj_ok(env, napi_typeof(env, value, &type))) return false;
+    for (uint32_t i = 0; i < count; ++i) {
+        if (kinds[i] == type) {
+            *out = i;
+            return true;
+        }
     }
+    return bj_invalid(env, name, "a declared union member", false);
+}
+
+static inline napi_value bj_bad_variant(napi_env env) {
+    napi_throw_error(env, "ERR_BLOOD_RESULT", "Blood returned an unknown enum variant.");
+    return NULL;
+}
+
+static inline napi_value bj_make_enum(napi_env env, uint32_t index, const char *const *choices, uint32_t count) {
+    if (index >= count) return bj_bad_variant(env);
     napi_value result;
     if (!choices)
         return bj_ok(env, napi_create_uint32(env, index, &result)) ? result : NULL;

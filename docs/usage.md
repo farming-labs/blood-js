@@ -137,7 +137,7 @@ Use one namespace per standalone file. The binding generator exposes explicit to
 | `Vec<T>`                               | Typed array or array | Numeric elements use typed arrays. Node returns a `Buffer` for `Vec<u8>` |
 | Public struct                          | Object               | All fields must be public and supplied as own properties                 |
 | Fieldless enum                         | `string` or `number` | Exact names by default, zero-based ordinals with `@js enum number`       |
-| Enum with data                         | Tagged union         | The chosen variant determines the type of `value`                        |
+| Enum with data                         | Union                | Tagged by default. Use `@js union` for distinct JavaScript types         |
 | Tuple                                  | Tuple                | Array with matching length, order and types                              |
 | `Result<T, str>`                       | `T`                  | An error throws or rejects with `ERR_BLOOD_RESULT`                       |
 | `()`                                   | `undefined`          | Return only                                                              |
@@ -229,6 +229,20 @@ console.log(Priority.High, high(Priority.High)) // 2 true
 
 The generated TypeScript declarations use the same name for the object and its union of values. WebAssembly exposes the objects on the result of `instantiate()`. Values outside the declared choices throw. Reordering numeric variants changes their values. Unmarked fieldless enums still accept their exact names as strings. Each module needs at least one public function for Blood to compile.
 
+### Pass a union without tags
+
+Use `/// @js union` on a data enum when each variant accepts a distinct JavaScript type. The [example](../examples/unions.blood) maps `Text(str)`, `Count(u32)`, `Enabled(bool)` and `Empty` to `string | number | boolean | null`.
+
+```js
+import { describeInput, toggle } from "./examples/unions.blood"
+
+console.log(describeInput(42)) // "42"
+console.log(toggle(true)) // false
+console.log(toggle(null)) // 0
+```
+
+The binding checks the selected variant and preserves its normal range and shape checks. One fieldless case can represent `null`. A record, tuple, typed array or Date uses the object case. Keep explicit tags if two variants share a type, such as `i32` and `f64`, or if a case itself accepts several types. Ambiguous declarations fail before compilation.
+
 ### Pass a record
 
 Try [records.blood](../examples/records.blood) with the development hook.
@@ -247,7 +261,7 @@ console.log(divide(84, 2)) // 42
 console.log(summarize({ tag: "Update", value: reading })) // { tag: "Message", value: "Adama" }
 ```
 
-If any variant carries data, pass an object with its exact `tag`. For `Message(str)`, pass a string as `value`. For `Sample(u64, f64)`, pass a tuple such as `[1n, 24.5]`. Named fields use an object, as in `{ tag: "Batch", value: { label: "A", values: Int16Array.of(1, 2) } }`. Omit `value` for `{ tag: "Idle" }`. TypeScript narrows `value` when you check `tag`. Recursive declarations and borrowed payloads are unsupported.
+By default, if any variant carries data, pass an object with its exact `tag`. For `Message(str)`, pass a string as `value`. For `Sample(u64, f64)`, pass a tuple such as `[1n, 24.5]`. Named fields use an object, as in `{ tag: "Batch", value: { label: "A", values: Int16Array.of(1, 2) } }`. Omit `value` for `{ tag: "Idle" }`. TypeScript narrows `value` when you check `tag`. Recursive declarations and borrowed payloads are unsupported.
 
 Both `Result<T, str>` and a single `fails { Fault }` declaration propagate a JavaScript error. Declare `Fault` as a public struct or enum implementing `Show`. A declared error leaves a WebAssembly instance usable. A trap closes that instance.
 

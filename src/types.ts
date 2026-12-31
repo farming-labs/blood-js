@@ -93,9 +93,20 @@ export interface EnumType {
   variants: string[]
   numeric?: boolean
 }
+export type UnionKind =
+  | "null"
+  | "undefined"
+  | "boolean"
+  | "number"
+  | "bigint"
+  | "string"
+  | "symbol"
+  | "object"
+
 export interface TaggedType {
   kind: "tagged"
   name: string
+  union?: UnionKind[]
   variants: { name: string; named: boolean; fields: Parameter[] }[]
 }
 export interface TupleType {
@@ -175,6 +186,7 @@ export type Shape =
   | {
       kind: "tagged"
       name: string
+      union?: UnionKind[]
       variants: { name: string; payload: Shape | null; grouped: boolean }[]
     }
   | { kind: "record" | "tuple"; name?: string; fields: { name: string; value: Shape }[] }
@@ -214,6 +226,7 @@ export function shape(type: BloodType): Shape {
       return {
         kind: "tagged",
         name: type.name,
+        ...(type.union && { union: type.union }),
         variants: type.variants.map(({ name, named, fields }) => {
           const grouped = named || fields.length > 1
           const payload: Shape | null = grouped

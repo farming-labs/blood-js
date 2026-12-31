@@ -409,3 +409,11 @@
 **Decision.** Let a static method that takes and returns ordinary binding values use the existing worker, task or awaited callback paths. The CLI and build API use the qualified JavaScript name after aliasing. Keep constructors, factories that allocate owner state, properties and instance methods synchronous. An external handle follows the same rule. Never transfer a thread-local Blood box to another thread.
 
 **Verification.** Check release addons, type declarations, direct imports, callbacks, cancellation and errors. Check that the same method stays synchronous without selection and reject unsupported worker selections before building.
+
+## D050. Accept JavaScript values directly for disjoint enum variants.
+
+**Problem.** An API that takes a string or a number currently needs an object with a separate tag at every call site. A plain JavaScript union already carries the distinction.
+
+**Decision.** Opt in with `/// @js union` on a data enum. Choose exactly one variant by JavaScript type before reading any fields. A fieldless variant represents `null`. Only one variant may consume each type, including the object type. Reject ambiguous declarations and keep ordinary tagged enums unchanged. Reuse the existing Blood enum conversion, result storage and list encoding.
+
+**Verification.** Exercise mixed arguments and results, nested records and lists, invalid inputs, worker snapshots and strict TypeScript. Compare the raw addon, package loaders, source imports, WebAssembly and Chrome. Check that selecting a branch never reads a separate tag.

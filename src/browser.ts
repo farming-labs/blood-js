@@ -276,6 +276,12 @@ function fields(
 }
 
 function selectVariant(value: unknown, spec: Extract<Shape, { kind: "tagged" }>, name: string) {
+  if (spec.union) {
+    const kind = value === null ? "null" : typeof value
+    const index = spec.union.findIndex((type) => type === kind)
+    if (index < 0) invalid(name, "a declared union member")
+    return { index, payload: spec.variants[index]!.payload, value }
+  }
   if (!value || typeof value !== "object" || Array.isArray(value)) invalid(name, "an object")
   const data = value as Record<string, unknown>
   if (!Object.hasOwn(data, "tag")) invalid(name + ".tag", "an own property")
@@ -296,7 +302,8 @@ function input(value: unknown, spec: Shape, name: string, args: Input[], refs: H
     args.push(selected.index)
     for (const [i, arm] of spec.variants.entries()) {
       if (!arm.payload) continue
-      if (i === selected.index) input(selected.value, arm.payload, name + ".value", args, refs)
+      if (i === selected.index)
+        input(selected.value, arm.payload, spec.union ? name : name + ".value", args, refs)
       else empty(arm.payload, args)
     }
     return
@@ -428,7 +435,8 @@ function encodeList(value: unknown, item: Shape, name: string, refs: Handles): B
     if (spec.kind === "tagged") {
       const selected = selectVariant(value, spec, path)
       number("u32", selected.index)
-      if (selected.payload) write(selected.value, selected.payload, path + ".value")
+      if (selected.payload)
+        write(selected.value, selected.payload, spec.union ? path : path + ".value")
       return
     }
     if (spec.kind !== "leaf") return fields(value, spec, path, write)
@@ -487,6 +495,7 @@ function decodeList(data: Uint8Array, item: Shape, refs: Handles): unknown[] {
         throw Object.assign(new Error("Blood returned an unknown enum variant."), {
           code: "ERR_BLOOD_RESULT",
         })
+      if (spec.union) return arm.payload ? read(arm.payload) : null
       return arm.payload ? { tag: arm.name, value: read(arm.payload) } : { tag: arm.name }
     }
     if (spec.kind !== "leaf")
@@ -668,6 +677,7 @@ export async function instantiateModule(
             throw Object.assign(new Error("Blood returned an unknown enum variant."), {
               code: "ERR_BLOOD_RESULT",
             })
+          if (spec.union) return selected.read ? selected.read() : null
           return selected.read
             ? { tag: selected.tag, value: selected.read() }
             : { tag: selected.tag }
