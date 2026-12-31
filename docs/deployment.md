@@ -60,7 +60,7 @@ blood-js build examples/math.blood --release --async sum --target darwin-x64 -o 
 blood-js artifacts builds/darwin-arm64 builds/darwin-x64 -o combined
 ```
 
-The same combined package passed [the math consumer check](../test/target-host.mjs) on Apple silicon with native arm64 Node and x64 Node under Rosetta. Physical Intel hardware has not been tested. Check the minimum OS version in your binary with `otool -l builds/darwin-x64/math.darwin-x64.node` under `LC_BUILD_VERSION`. Blood 0.0.27 selected macOS 15.0 in the tested build.
+The same combined package passed [the math consumer check](../test/target-host.mjs) on Apple silicon with native arm64 Node and x64 Node under Rosetta. The [Intel macOS CI job](https://github.com/farming-labs/blood-js/actions/runs/52889824858) also installed and ran the desktop math package with Node 24. Check the minimum OS version in your binary with `otool -l builds/darwin-x64/math.darwin-x64.node` under `LC_BUILD_VERSION`. Blood 0.0.27 selected macOS 15.0 in the tested build.
 
 ### Why the Intel build uses Clang
 

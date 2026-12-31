@@ -159,7 +159,7 @@ jobs:
       - run: node test/hosts.mjs tasks-*.tgz
 
   desktop-build:
-    name: Cross-compile the desktop math package
+    name: Cross-compile the desktop packages
     runs-on: macos-15
     timeout-minutes: 15
     env:
@@ -183,15 +183,20 @@ jobs:
           trap 'rm -rf -- "$BLOOD_WINDOWS_SDK"' EXIT
           export PATH="$(dirname "$BLOOD_WASM_LD"):$PATH:$(dirname "$BLOOD_WASM_CC")"
           for target in darwin-x64 win32-x64 win32-arm64; do
-            node dist/cli.js build examples/math.blood --release --async sum --target "$target" -o "desktop-build/$target"
+            node dist/cli.js build examples/math.blood --release --async sum --target "$target" -o "desktop-build/math/$target"
+            node dist/cli.js build examples/owned.blood --release --target "$target" -o "desktop-build/owned/$target"
           done
-          node dist/cli.js artifacts desktop-build/* -o desktop-combined
-          archive="$(npm pack ./desktop-combined --silent --offline --ignore-scripts)"
-          mv "$archive" math.tgz
+          for package in math owned; do
+            node dist/cli.js artifacts "desktop-build/$package/"* -o "desktop-combined/$package"
+            archive="$(npm pack "./desktop-combined/$package" --silent --offline --ignore-scripts)"
+            mv "$archive" "$package.tgz"
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: desktop
-          path: math.tgz
+          path: |
+            math.tgz
+            owned.tgz
           if-no-files-found: error
           retention-days: 1
 
@@ -219,6 +224,7 @@ jobs:
         with:
           name: desktop
           path: desktop
-      - run: npm install --prefix . --offline --ignore-scripts --no-audit --no-fund ./math.tgz
+      - run: npm install --prefix . --offline --ignore-scripts --no-audit --no-fund ./math.tgz ./owned.tgz
         working-directory: desktop
       - run: node test/target-host.mjs ./desktop/node_modules/math ${{ matrix.target }}
+      - run: node --expose-gc test/owned-host.mjs ./desktop/node_modules/owned ${{ matrix.target }}

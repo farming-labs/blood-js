@@ -44,7 +44,7 @@ node target-host.mjs ./combined win32-x64
 node target-host.mjs ./combined win32-arm64
 ```
 
-The [desktop CI jobs](../.github/workflows/ci.yml) pack both Windows builds with the Intel Mac build. Each destination installs the same tarball offline and runs the consumer above. Check the individual jobs for your revision before relying on a target.
+The [desktop CI jobs](../.github/workflows/ci.yml) pack both Windows builds with the Intel Mac build. The [math consumer passed](https://github.com/farming-labs/blood-js/actions/runs/52889824858) on both Windows architectures with Node 24. Each destination now installs two tarballs offline and runs the consumer above plus [the owned vector check](../test/owned-host.mjs). That check keeps a subview of an 8 MiB + 13 byte result alive through garbage collection. Check the individual jobs for your revision before relying on a target.
 
 Release builds for math, byte sums, slices and collections linked on Apple silicon for both targets. The workspace example also built for both CPUs in development mode without changing its lockfile. The math package contains both Windows binaries.
 

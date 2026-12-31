@@ -114,24 +114,25 @@ See [Linux build options](docs/deployment.md#cross-compile-for-linux), [target c
 - [x] Assemble the same addon for [macOS arm64 and x64](docs/deployment.md#build-for-intel-macos), [four Linux targets](docs/deployment.md#cross-compile-for-linux), [experimental Windows x64 and arm64](docs/windows.md) and [Android arm64](docs/android.md). Check target metadata and the binary format before combining builds.
 - [x] Compare [sumBytes](examples/sums.blood) against both blocked loops. Keep the [three standard runs and extended run](bench/README.md#measure-large-node-buffers) separate. Include odd lengths, offset views and totals above 32 bits.
 - [x] Remove one intermediate allocation for synchronous top-level vector results. Compare [copying a vector and returning a slice](bench/copy.md) with the same Rust output contract.
+- [x] Let [owned byte vectors](examples/owned.blood) keep their allocation as an external Node Buffer. Check [live subviews, handle exhaustion, cancellation and teardown](test/owned.test.mjs).
 - [x] Accept [mutable numeric slices](examples/inplace.blood) for synchronous in-place operations. Check [overlap, offsets, errors and recovery](test/inplace.test.mjs).
 
 ## Remaining coverage
 
-The [CI matrix](.github/workflows/ci.yml) runs the full suite on macOS arm64 and glibc Linux x64 and arm64. A separate job builds the desktop math package on Apple silicon. Intel macOS and both Windows runners install the same tarball and run [the consumer](test/target-host.mjs). See the [per-revision results](https://github.com/farming-labs/blood-js/actions/workflows/ci.yml) for completed checks.
+The [CI matrix](.github/workflows/ci.yml) runs the full suite on macOS arm64 and glibc Linux x64 and arm64. The [first complete desktop run](https://github.com/farming-labs/blood-js/actions/runs/52889824858) passed the installed [math package](test/target-host.mjs) on Intel macOS, Windows x64 and Windows arm64 with Node 24. Those jobs now also install the [owned byte vector package](test/owned-host.mjs). See the [per-revision results](https://github.com/farming-labs/blood-js/actions/workflows/ci.yml) for completed checks.
 
 ### Native package checks
 
 The loader selects one binary for the Node process. A successful cross-build checks the file format and metadata. Run the consumer on the intended destination to check the system libraries and Node runtime.
 
-| Target              | Local evidence                                                                                           | Limits                                                                                  |
-| ------------------- | -------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| macOS arm64         | Math, byte sums, slices and collections ran on Apple silicon with Node 22, 24 and 26.                    | These runs used one Mac.                                                                |
-| macOS x64           | The same packages ran with Intel Node under Rosetta.                                                     | The local machine used Apple silicon.                                                   |
-| Linux arm64 and x64 | All four packages ran under both glibc and musl on each CPU.                                             | The checks used offline QEMU guests.                                                    |
-| Android arm64       | [Termux Node and AOSP Bionic](docs/android.md#verification-limits) loaded all 30 exports.                | The Linux guest used 4 KiB pages. Android devices and 16 KiB kernels remain unverified. |
-| Windows x64         | [Windows Node under Wine](docs/windows.md#build-and-check-the-package) ran all four addons and a worker. | Wine runs Windows user-space code on Linux.                                             |
-| Windows arm64       | The desktop packages cross-linked and passed PE checks.                                                  | Local checks stop before running Node on Windows arm64.                                 |
+| Target              | Package evidence                                                                                                                                       | Limits                                                                                  |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------- |
+| macOS arm64         | Math, byte sums, slices and collections ran on Apple silicon with Node 22, 24 and 26.                                                                  | These runs used one Mac.                                                                |
+| macOS x64           | The same packages ran under Rosetta. The math package also passed on the Intel runner.                                                                 | The Intel CI consumer covers a subset of the suite.                                     |
+| Linux arm64 and x64 | All four packages ran under both glibc and musl on each CPU.                                                                                           | The checks used offline QEMU guests.                                                    |
+| Android arm64       | [Termux Node and AOSP Bionic](docs/android.md#verification-limits) loaded all 30 exports.                                                              | The Linux guest used 4 KiB pages. Android devices and 16 KiB kernels remain unverified. |
+| Windows x64         | [Windows Node under Wine](docs/windows.md#build-and-check-the-package) ran all four addons and a worker. The math consumer also passed on Windows x64. | The full suite has not run on native Windows.                                           |
+| Windows arm64       | The math package passed with native arm64 Node on Windows 11.                                                                                          | The full suite has not run on native Windows.                                           |
 
 ### API boundaries
 
