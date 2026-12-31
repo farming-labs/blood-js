@@ -1,6 +1,6 @@
 {
   "name": "blood-js",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Compile Blood functions into native Node.js addons with TypeScript declarations.",
   "license": "MIT",
   "repository": {
