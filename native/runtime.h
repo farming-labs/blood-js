@@ -235,6 +235,15 @@ static inline bool bj_borrow_array(napi_env env, napi_value value, const char *n
     return true;
 }
 
+// Compare distances so neither endpoint requires pointer arithmetic across allocations.
+static inline bool bj_disjoint(napi_env env, bj_bytes a, size_t aw, bj_bytes b, size_t bw,
+                               const char *name) {
+    if (!a.len || !b.len) return true;
+    uintptr_t x = (uintptr_t)a.data, y = (uintptr_t)b.data;
+    if (x <= y ? y - x >= a.len * aw : x - y >= b.len * bw) return true;
+    return bj_invalid(env, name, "a view that does not overlap a mutable borrow", false);
+}
+
 static inline bool bj_copy_array(napi_env env, bj_bytes view, size_t width, bj_bytes *out) {
     void *copy = malloc(view.len ? view.len * width : 1);
     if (!copy) return bj_oom(env);

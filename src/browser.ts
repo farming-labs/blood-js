@@ -37,7 +37,7 @@ function invalid(path: string, expected: string, range = false): never {
   throw Object.assign(new TypeError(message), { code: "ERR_INVALID_ARG_TYPE" })
 }
 
-type Bytes = { data: Uint8Array; length: number }
+type Bytes = { data: Uint8Array; length: number; mutable?: boolean }
 const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype)
 function viewBytes(value: unknown, name: string, kind: Numeric | "Uint8ClampedArray"): Bytes {
   const ctor = kind === "Uint8ClampedArray" ? Uint8ClampedArray : views[kind]
@@ -610,6 +610,7 @@ export async function instantiateModule(
 
   function wrap({ name, params, result: ret, error: fallible }: Binding, index: number) {
     const symbol = `bj_fn_${index}` as const
+    const mutates = params.some((p) => p.mutable)
     if (typeof runtime?.[symbol] !== "function")
       throw new TypeError(`Missing WebAssembly export for ${name}. Load the matching .wasm file.`)
     const direct =
@@ -667,7 +668,24 @@ export async function instantiateModule(
       const refs: Handles = references ? { references } : {}
       params.forEach((p, i) => {
         const value = values[i]
-        if (p.value.kind === "leaf" && p.value.callback) {
+        if (mutates && p.value.kind === "leaf" && p.value.element) {
+          const view = viewBytes(value, p.name, p.value.element)
+          const bytes = view.data
+          if (bytes.byteLength) {
+            for (const other of checked) {
+              if (typeof other !== "object" || !(p.mutable || other.mutable)) continue
+              const prior = other.data
+              if (
+                prior.byteLength &&
+                bytes.buffer === prior.buffer &&
+                bytes.byteOffset < prior.byteOffset + prior.byteLength &&
+                prior.byteOffset < bytes.byteOffset + bytes.byteLength
+              )
+                invalid(p.name, "a view that does not overlap a mutable borrow")
+            }
+          }
+          checked.push({ ...view, ...(p.mutable && { mutable: true }) })
+        } else if (p.value.kind === "leaf" && p.value.callback) {
           if (typeof value !== "function") invalid(p.name, "a function")
           checked.push(BigInt(borrowed.length))
           borrowed.push(value)
@@ -676,7 +694,7 @@ export async function instantiateModule(
       handles = refs
       callbacks = borrowed
       const inputs: Scalar[] = handle === undefined ? [] : [handle]
-      const allocations: [number, number][] = []
+      const allocations: [number, number, Uint8Array | undefined][] = []
       failure = undefined
       try {
         for (const value of checked) {
@@ -688,13 +706,20 @@ export async function instantiateModule(
           const p = n ? runtime.blood_alloc(n, 16) >>> 0 : 0
           if (n && !p) throw new RangeError("Failed to allocate WebAssembly input.")
           if (p) {
-            allocations.push([p, n])
+            allocations.push([p, n, value.mutable ? value.data : undefined])
             new Uint8Array(runtime.memory.buffer, p, n).set(value.data)
           }
           inputs.push(p, value.length)
         }
-        const raw = runtime[symbol]!(...inputs, ...contexts)
-        if (direct) outputs[0] = raw
+        try {
+          const raw = runtime[symbol]!(...inputs, ...contexts)
+          if (direct) outputs[0] = raw
+        } finally {
+          // Blood may grow linear memory before returning or trapping.
+          if (mutates)
+            for (const [p, n, target] of allocations)
+              if (target) target.set(new Uint8Array(runtime.memory.buffer, p, n))
+        }
         for (const [p, n] of allocations) runtime.blood_free(p, n)
       } catch (cause) {
         // Even calling blood_free after a trap can re-enter a poisoned instance.

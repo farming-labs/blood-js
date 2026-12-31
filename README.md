@@ -171,6 +171,23 @@ bytes.fill(0)
 console.log([...part]) // [20, 22]
 ```
 
+### Reuse an output buffer
+
+Use a [mutable slice](examples/inplace.blood) such as `mut target: [u8]` when a caller can provide the destination. The native function writes directly into the selected bytes. WebAssembly copies changes back to the same view.
+
+```js
+import { copyInto, fill } from "./examples/inplace.blood"
+
+const output = Buffer.alloc(4)
+fill(output, 9)
+copyInto(Buffer.from([20, 22]), output.subarray(1, 3))
+console.log([...output]) // [9, 20, 22, 9]
+```
+
+Use synchronous free functions with only scalar and numeric slice arguments. The adapter rejects overlapping ranges if either range is mutable. Empty ranges and disjoint views of the same buffer are valid. Validation happens before any write. If Blood writes a value and then throws or traps, that write remains visible. See the [ownership decision](docs/decisions.md#d027-let-a-synchronous-function-write-to-a-callers-typed-array).
+
+### Pass a record
+
 Try [records.blood](examples/records.blood) with the development hook.
 
 ```js

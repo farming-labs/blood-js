@@ -104,6 +104,7 @@ export function isScalar(type: unknown): type is ScalarType {
 export interface Parameter {
   name: string
   type: BloodType
+  mutable?: boolean
 }
 
 export interface Member {
@@ -162,7 +163,7 @@ export interface Binding {
   bloodName?: string
   typeArgs?: string[]
   tasks?: boolean
-  params: { name: string; value: Shape }[]
+  params: { name: string; value: Shape; mutable?: boolean }[]
   result: Shape
   error?: "result" | "fails"
   member?: Member
@@ -245,7 +246,11 @@ export function binding(fn: BloodFunction): Binding {
     ...(fn.bloodName && { bloodName: fn.bloodName }),
     ...(fn.typeArgs && { typeArgs: fn.typeArgs }),
     ...(fn.tasks && { tasks: true }),
-    params: fn.params.map(({ name, type }) => ({ name, value: shape(type) })),
+    params: fn.params.map(({ name, type, mutable }) => ({
+      name,
+      value: shape(type),
+      ...(mutable && { mutable }),
+    })),
     result: shape(fn.result),
   }
 }

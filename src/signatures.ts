@@ -609,8 +609,8 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     if ((member?.kind === "static" || member?.external) && ["name", "length"].includes(member.name))
       error(`Rename the reserved static member '${member.name}'.`)
     while (!take(")")) {
-      if (peek() === "move" || peek() === "mut")
-        error(`Remove the ${peek()} modifier from the parameter.`)
+      if (peek() === "move") error("Remove the move modifier from the parameter.")
+      const mutable = take("mut")
       const paramStart = tokens[cursor]?.start ?? source.length
       const param = name("parameter")
       if (params.some((p) => p.name === param))
@@ -645,11 +645,23 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
           )
         input = { kind: "callback", params: args, result: output, ...(awaited && { awaited }) }
       }
-      params.push({ name: param, type: input })
+      if (mutable && !(typeof input === "string" && input.startsWith("[")))
+        fail(paramStart, "Use mut only on a numeric slice such as mut bytes: [u8].")
+      params.push({ name: param, type: input, ...(mutable && { mutable }) })
       if (!take(",")) {
         expect(")")
         break
       }
+    }
+    if (params.some((p) => p.mutable)) {
+      if (member || async || awaited || tasks)
+        fail(start, "Use mutable slices only on synchronous free functions.")
+      if (
+        !params.every(
+          ({ type }) => isScalar(type) || (typeof type === "string" && type.startsWith("[")),
+        )
+      )
+        fail(start, "Use only scalar and slice arguments alongside a mutable slice.")
     }
     if (awaited && !params.some((p) => typeof p.type === "object" && p.type.kind === "callback"))
       fail(start, "Use `@js await` only on a free function with callback parameters.")

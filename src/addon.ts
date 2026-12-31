@@ -172,7 +172,8 @@ function renderFunction(
     checks.push(`bj_get(env, ${source}, "${key}", "${path}.${key}", &${handle})`)
     return handle
   }
-  function input(value: Shape, source: string, path: string) {
+  const slices: { range: string; mutable: boolean }[] = []
+  function input(value: Shape, source: string, path: string, mutable = false) {
     if (value.kind === "tagged") {
       const ref = field("uint32_t")
       args.push(ref)
@@ -229,6 +230,7 @@ function renderFunction(
       read = `bj_read_json(${params}, ${jsonKind(value.json.element)}, ${value.json.depth})`
     if (value.list) read = `bj_read_list(${params}, ${list(value)}, ${table()})`
     const borrow = canBorrow && element && !value.owned
+    if (mutable && !borrow) throw new TypeError("Mutable slices require a synchronous borrow.")
     // Bound local UTF-8 storage even for signatures with many strings.
     const local = canBorrow && type === "str" && !value.optional && localStrings < 2
     if (local) {
@@ -259,6 +261,13 @@ function renderFunction(
       args.push(present)
     }
     checks.push(read)
+    if (borrow) {
+      const range = `${ref}, sizeof(${numeric[element][0]})`
+      for (const other of slices)
+        if (mutable || other.mutable)
+          checks.push(`bj_disjoint(env, ${other.range}, ${range}, "${path}")`)
+      slices.push({ range, mutable })
+    }
     if (bytes) {
       if (local) cleanup.push(`if (${ref}.data != ${ref}_utf8) free(${ref}.data);`)
       else if (!borrow) cleanup.push(`free(${ref}.data);`)
@@ -266,7 +275,7 @@ function renderFunction(
     } else args.push(ref)
   }
   for (const [i, param] of fn.params.entries())
-    input(param.value, `argv[${i + offset}]`, param.name)
+    input(param.value, `argv[${i + offset}]`, param.name, param.mutable)
   let directResult = ""
   function slot(bytes: boolean) {
     const ref = field("bj_slot")

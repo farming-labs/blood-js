@@ -125,7 +125,14 @@ test("Chrome keeps opaque handles and byte views distinct across Wasm calls", as
   const dir = mkdtempSync(join(tmpdir(), "blood-views-web-"))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const entry = join(dir, "collections.blood")
-  const declarations = ["arrays", "typed-values", "views", "references", "externals"].map((name) =>
+  const declarations = [
+    "arrays",
+    "typed-values",
+    "views",
+    "references",
+    "externals",
+    "inplace",
+  ].map((name) =>
     readFileSync(new URL(`../examples/${name}.blood`, import.meta.url), "utf8").replace(
       /^namespace \w+\s*/,
       "",
@@ -143,6 +150,9 @@ test("Chrome keeps opaque handles and byte views distinct across Wasm calls", as
     const row = api.rows([BigInt64Array.of(-1n, 2n ** 62n)])
     const bytes = Uint8Array.of(255, 20, 22, 0)
     const view = api.view(new DataView(bytes.buffer, 1, 2))
+    const destination = new Uint8Array(4)
+    api.fill(destination, 127)
+    api.copyInto(bytes.subarray(1, 3), destination.subarray(1, 3))
     bytes.fill(0)
     const [stored, sym] = api.values([value, value.key])
     try {
@@ -153,6 +163,7 @@ test("Chrome keeps opaque handles and byte views distinct across Wasm calls", as
         api.current(globalThis) === globalThis,
         Array.from(row[0]),
         Array.from(new Uint8Array(view.buffer)),
+        Array.from(destination),
       ]
     } finally {
       bookmark.dispose()
@@ -160,5 +171,5 @@ test("Chrome keeps opaque handles and byte views distinct across Wasm calls", as
       api.Counter.dispose(counter)
     }
   })
-  assert.deepEqual(result, [42, true, true, true, [-1n, 2n ** 62n], [20, 22]])
+  assert.deepEqual(result, [42, true, true, true, [-1n, 2n ** 62n], [20, 22], [127, 20, 22, 127]])
 })

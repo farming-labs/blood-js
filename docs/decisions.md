@@ -219,3 +219,11 @@
 **Scope.** Accept a top-level numeric slice result when the function has a matching input slice. Blood's ownership checker verifies the origin. Keep rejecting borrowed fields, input-free slice results and borrowed callback replies. The JS result owns a copy, even if Blood returned the whole input. Native workers continue to snapshot input and stage results off the JS thread.
 
 **Acceptance.** Test offset and empty subslices, full copies, non-byte views, mutation and detachment, a worker call, generated declarations, ordinary error recovery and WebAssembly. Check that the compiler rejects a slice backed by a local allocation. Compare the same input and output contract to the owned return.
+
+## D027. Let a synchronous function write to a caller's typed array.
+
+**Problem.** Repeatedly transforming a large buffer currently requires allocating a result for each call. Blood and the C ABI support mutable slices. The current parser rejects them.
+
+**Scope.** Accept `mut bytes: [T]` for numeric slices on synchronous free functions with only slice and scalar arguments. No JS callback, worker, object getter or receiver can run while native code borrows the bytes. Reject shared buffers, detached views, mismatched element types and overlapping ranges whenever either range is mutable. Read-only ranges may overlap. Node writes directly to the supplied view. WebAssembly checks the same constraints, then copies the selected bytes into linear memory and writes back on exit. As in Blood, a declared error or trap does not undo writes already made. Validation errors must leave all inputs untouched.
+
+**Acceptance.** Test a release build of a native addon and a browser build with offset and empty views, signed and byte data, two outputs, shared and transferred buffers, overlap across element sizes, a partial write followed by an error or trap, generated declarations and both async selection paths. Verify a packed builder and run the existing borrow and callback tests. Measure reused storage separately from a fresh result.

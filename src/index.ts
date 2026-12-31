@@ -106,6 +106,11 @@ function readEntry(options: TypeOptions) {
         "ERR_BLOOD_ASYNC",
         `Use a free function for async work. Class '${name}' stays on its owner thread.`,
       )
+    if (mod.functions.some((fn) => fn.name === name && fn.params.some((p) => p.mutable)))
+      throw new BuildError(
+        "ERR_BLOOD_ASYNC",
+        `Remove --async ${name}. A mutable slice needs a synchronous call.`,
+      )
     if (!free.includes(name))
       throw new BuildError(
         "ERR_BLOOD_ASYNC",

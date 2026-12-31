@@ -1,0 +1,13 @@
+namespace inplace
+
+/// Copy the source into the beginning of a caller-owned view.
+/// @js name=copyInto
+pub fn copy_into(source: [u8], mut target: [u8]) -> Result<u64, str> {
+    if target.len() < source.len() { return .Err("The target is too small.") }
+    .Ok(std.slice.copy_from(mut target, source))
+}
+
+/// Set every byte in the selected range.
+pub fn fill(mut bytes: [u8], value: u8) {
+    for i in 0u64..bytes.len() { bytes[i] = value }
+}

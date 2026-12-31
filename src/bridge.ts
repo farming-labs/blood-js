@@ -44,7 +44,7 @@ function wrapper(
     return helper.name
   }
 
-  function input(value: Shape): string {
+  function input(value: Shape, mutable = false): string {
     if (value.kind === "tagged") {
       const tag = local("tag")
       params.push(tag + ": u32")
@@ -103,7 +103,8 @@ function wrapper(
     const arg = local("arg")
     const { type, element, enumeration } = value
     const wireType = type === "str" ? "[u8]" : type === "array" ? `[${element}]` : type
-    params.push(`${arg}: ${wireType}`)
+    params.push(`${mutable ? "mut " : ""}${arg}: ${wireType}`)
+    if (mutable) return `mut ${arg}`
     if (value.reference) return `${namespace}.JSReference { slot: ${arg} }`
     if (value.opaque) return `${namespace}.${value.opaque} { slot: ${arg} }`
     let expression = arg
@@ -200,7 +201,7 @@ function wrapper(
   const receiver = local("receiver")
   const handle = local("handle")
   if (member?.kind === "method") params.push(handle + ": u64")
-  const args = fn.params.map(({ value }) => input(value))
+  const args = fn.params.map(({ value, mutable }) => input(value, mutable))
   if (member?.kind === "method") args.unshift((member.mutable ? "mut " : "") + receiver)
   const typeArgs = fn.typeArgs ? `<${fn.typeArgs.join(", ")}>` : ""
   let call = `${fn.error === "fails" ? "try " : ""}${namespace}.${fn.bloodName ?? fn.name}${typeArgs}(${args.join(", ")})`

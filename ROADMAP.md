@@ -114,6 +114,7 @@ See [Linux build options](docs/deployment.md#cross-compile-for-linux), [target c
 - [x] Assemble the same addon for [macOS arm64 and x64](docs/deployment.md#build-for-intel-macos), [four Linux targets](docs/deployment.md#cross-compile-for-linux) and [experimental Windows x64 and arm64](docs/windows.md). Check target metadata and the binary format before combining builds.
 - [x] Compare [sumBytes](examples/sums.blood) against both blocked loops. Keep the [three standard runs and extended run](bench/README.md#measure-large-node-buffers) separate. Include odd lengths, offset views and totals above 32 bits.
 - [x] Remove one intermediate allocation for synchronous top-level vector results. Compare [copying a vector and returning a slice](bench/copy.md) with the same Rust output contract.
+- [x] Accept [mutable numeric slices](examples/inplace.blood) for synchronous in-place operations. Check [overlap, offsets, errors and recovery](test/inplace.test.mjs).
 
 ## Remaining coverage
 

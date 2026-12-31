@@ -156,8 +156,10 @@ function declaration(type: BloodType): string {
 }
 
 function documentation(fn: BloodFunction, indent = "") {
-  if (!fn.docs?.length) return ""
-  const lines = fn.docs.map((line) => indent + " * " + line.replaceAll("*/", "*\\/"))
+  const docs = [...(fn.docs ?? [])]
+  for (const param of fn.params) if (param.mutable) docs.push(`Mutates ${param.name} in place.`)
+  if (!docs.length) return ""
+  const lines = docs.map((line) => indent + " * " + line.replaceAll("*/", "*\\/"))
   return indent + "/**\n" + lines.join("\n") + "\n" + indent + " */\n"
 }
 
