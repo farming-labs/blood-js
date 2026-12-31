@@ -1,0 +1,29 @@
+namespace accumulators
+
+/// @js portable
+pub struct Accumulator { priv total: i32 }
+
+pub fn Accumulator.new(initial: i32) -> Accumulator {
+    Accumulator { total: initial }
+}
+
+/// @js async
+pub fn Accumulator.load(initial: i32) -> Result<Accumulator, str> {
+    if initial < 0 { return .Err("Choose a nonnegative initial value.") }
+    .Ok(Accumulator.new(initial))
+}
+
+/// @js async
+pub fn Accumulator.add(mut acc: Accumulator, amount: i32) -> i32 {
+    acc.total += amount
+    acc.total
+}
+
+/// @js await
+pub fn Accumulator.update(mut acc: Accumulator, apply: i32 -> i32) -> i32 {
+    acc.total = apply(acc.total)
+    acc.total
+}
+
+/// @js get name=value
+pub fn Accumulator.read(acc: Accumulator) -> i32 { acc.total }

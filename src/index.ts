@@ -12,7 +12,7 @@ import { dirname, join, resolve } from "node:path"
 import { digest, gather } from "./artifacts.js"
 import { BuildError, compileNative, compileWasm, platformTag } from "./compiler.js"
 import { renderDeclarations, renderLoaders, renderWasmLoaders } from "./loaders.js"
-import { exportedNames, needsInstance } from "./types.js"
+import { exportedNames, requiresOwnerThread } from "./types.js"
 import { parseModule } from "./signatures.js"
 import { stageProject } from "./project.js"
 
@@ -33,7 +33,7 @@ export interface WasmBuildOptions {
 export interface BuildOptions extends WasmBuildOptions {
   /** Native destination. Defaults to the running host. Experimental Windows and Android builds need the destination SDK. */
   target?: NativeTarget
-  /** Function names or qualified static names such as Total.sumValues to run on a worker. */
+  /** Function names or qualified method names such as Total.sumValues to run on a worker. */
   async?: readonly string[]
 }
 
@@ -99,18 +99,18 @@ function readEntry(options: TypeOptions) {
   const names = exportedNames(mod)
   const asyncNames = new Set(options.async)
   const eligible = mod.functions
-    .filter((fn) => !needsInstance(fn.member) && !fn.params.some((p) => p.mutable))
+    .filter((fn) => !requiresOwnerThread(fn.member) && !fn.params.some((p) => p.mutable))
     .map((fn) => fn.name)
   for (const fn of mod.functions) if (fn.async) asyncNames.add(fn.name)
   for (const name of asyncNames) {
     if (
       mod.functions.some(
-        (fn) => fn.member?.owner === name || (fn.name === name && needsInstance(fn.member)),
+        (fn) => fn.member?.owner === name || (fn.name === name && requiresOwnerThread(fn.member)),
       )
     )
       throw new BuildError(
         "ERR_BLOOD_ASYNC",
-        `Keep '${name}' synchronous. Use a free function or a static method without class state.`,
+        `Keep '${name}' synchronous. Only portable classes can run instance methods and factories on a worker.`,
       )
     if (mod.functions.some((fn) => fn.name === name && fn.params.some((p) => p.mutable)))
       throw new BuildError(

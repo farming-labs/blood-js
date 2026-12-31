@@ -249,7 +249,7 @@ function wrapper(
   const result = local("result")
   const construct = member?.kind === "new" || member?.factory
   const success = construct
-    ? `std.hot.box_new<Option<${namespace}.${member.owner}>>(.Some(move ${result}))`
+    ? `std.hot.${member.portable && !wasm ? "box_new_shared" : "box_new"}<Option<${namespace}.${member.owner}>>(.Some(move ${result}))`
     : scalar
       ? wireValue(fn.result, result)
       : unit

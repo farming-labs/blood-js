@@ -136,12 +136,15 @@ export interface Member {
   kind: "new" | "method" | "static"
   mutable?: boolean
   external?: boolean
+  portable?: boolean
   factory?: boolean
   access?: "get" | "set"
 }
 
-export function needsInstance(member?: Member) {
-  return !!member && (member.kind !== "static" || !!member.factory)
+export function requiresOwnerThread(member?: Member) {
+  if (!member) return false
+  if (member.kind === "new" || member.access) return true
+  return !member.portable && (member.kind === "method" || !!member.factory)
 }
 
 export interface BloodFunction {

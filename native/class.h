@@ -38,6 +38,7 @@ typedef struct {
     uint64_t handle;
     const bj_class *type;
     bool busy;
+    bool finalized;
 } bj_instance;
 
 // Each class in each mapped addon has a distinct address, including across rebuilds.
@@ -59,8 +60,18 @@ static void bj_finalize(napi_env env, void *data, void *hint) {
     (void)env;
     (void)hint;
     bj_instance *instance = data;
+    // A queued method still owns the native state when the last JS reference disappears.
+    if (instance->busy) {
+        instance->finalized = true;
+        return;
+    }
     bj_retire(instance);
     free(instance);
+}
+
+static inline void bj_finish_instance(bj_instance *instance) {
+    instance->busy = false;
+    if (instance->finalized) bj_finalize(NULL, instance, NULL);
 }
 
 static bool bj_new_target(napi_env env, napi_callback_info info, napi_value *receiver, const bj_class *type, bool *empty) {
@@ -117,6 +128,20 @@ static napi_value bj_attach(napi_env env, napi_value receiver, uint64_t handle, 
     return receiver;
 }
 
+static inline bool bj_hold_factory(napi_env env, napi_callback_info info, napi_ref *ref) {
+    napi_value receiver;
+    return bj_factory_receiver(env, info, &receiver) &&
+           bj_ok(env, napi_create_reference(env, receiver, 1, ref));
+}
+
+static inline napi_value bj_attach_result(napi_env env, napi_ref ref, uint64_t *owner, const bj_class *type) {
+    napi_value receiver = NULL;
+    if (!type->external && !bj_ok(env, napi_get_reference_value(env, ref, &receiver))) return NULL;
+    uint64_t handle = *owner;
+    *owner = 0;
+    return bj_attach(env, receiver, handle, type);
+}
+
 static bj_instance *bj_receiver(napi_env env, napi_callback_info info, bool closing) {
     napi_value receiver, first;
     size_t count = 1;
@@ -156,6 +181,14 @@ static bj_instance *bj_receiver(napi_env env, napi_callback_info info, bool clos
         return NULL;
     }
     return instance;
+}
+
+static inline bool bj_reserve_instance(napi_env env, napi_callback_info info, bj_instance **out) {
+    bj_instance *instance = bj_receiver(env, info, false);
+    if (!instance) return false;
+    instance->busy = true;
+    *out = instance;
+    return true;
 }
 
 static napi_value bj_close(napi_env env, napi_callback_info info) {

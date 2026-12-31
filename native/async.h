@@ -12,9 +12,13 @@ typedef struct {
     pthread_t thread;
     void (*run)(void *);
     napi_value (*value)(napi_env, void *);
-    void (*release)(void *);
+    void (*release)(napi_env, void *);
     char *trap;
     bool trapped;
+#ifdef BLOOD_JS_CLASS_H
+    bj_instance *instance;
+    bool retired;
+#endif
     bj_values values;
     bj_cancel *cancel;
     bj_channel *channel;
@@ -40,6 +44,11 @@ static void bj_execute(napi_env env, void *data) {
             task->trap = malloc(size);
             if (task->trap) memcpy(task->trap, msg, size);
         }
+#ifdef BLOOD_JS_CLASS_H
+        // Only the thread that took the box can restore a lease interrupted by a trap.
+        const bj_instance *instance = task->instance;
+        if (instance) task->retired = instance->type->drop(instance->handle);
+#endif
     }
 }
 
@@ -47,7 +56,13 @@ static void bj_dispose(napi_env env, bj_task *task) {
     if (env && task->work) bj_ok(env, napi_delete_async_work(env, task->work));
     bj_close_channel(env, task->channel);
     bj_clear_values(env, &task->values);
-    if (task->release) task->release(task);
+#ifdef BLOOD_JS_CLASS_H
+    if (task->instance) {
+        if (task->retired) task->instance->handle = 0;
+        bj_finish_instance(task->instance);
+    }
+#endif
+    if (task->release) task->release(env, task);
     free(task->trap);
     free(task);
 }
@@ -124,7 +139,7 @@ static bool bj_start(napi_env env, bj_task *task, napi_value label, napi_value p
 static napi_value bj_schedule(napi_env env, napi_callback_info info, const char *name,
                               size_t size, bool (*read)(napi_env, napi_callback_info, void *),
                               void (*run)(void *), napi_value (*value)(napi_env, void *),
-                              void (*release)(void *)) {
+                              void (*release)(napi_env, void *)) {
     napi_deferred deferred;
     napi_value promise, label;
     if (!bj_ok(env, napi_create_promise(env, &deferred, &promise))) return NULL;

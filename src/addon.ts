@@ -157,8 +157,11 @@ function renderFunction(
   const ctor = fn.member?.kind === "new"
   const method = fn.member?.kind === "method"
   const factory = fn.member?.factory && !fn.member.external
-  if (method) args.push("instance->handle")
   const cleanup: string[] = []
+  if (method && async) {
+    checks.push("bj_reserve_instance(env, info, &call->task.instance)")
+    args.push("call->task.instance->handle")
+  } else if (method) args.push("instance->handle")
   let localStrings = 0
   let captureView = false
   let opaque = false
@@ -401,16 +404,27 @@ function renderFunction(
     return value.optional ? `${ref}.missing ? bj_make_null(env) : ${result}` : result
   }
   let convert = output(fn.result, true)
-  if (ctor || fn.member?.factory)
+  if (async && fn.member?.factory) {
+    if (factory) {
+      fields.push("napi_ref receiver;")
+      checks.push("bj_hold_factory(env, info, &call->receiver)")
+      cleanup.push(
+        "if (env && call->receiver) bj_ok(env, napi_delete_reference(env, call->receiver));",
+      )
+    }
+    convert = `bj_attach_result(env, ${factory ? "call->receiver" : "NULL"}, &${directResult}, &bj_type_${owner})`
+    cleanup.push(`if (${directResult}) bj_drop_${owner}(${directResult});`)
+  } else if (ctor || fn.member?.factory) {
     convert = `bj_attach(env, ${ctor || factory ? "receiver" : "NULL"}, ${directResult}, &bj_type_${owner})`
-  if (factory) checks.push("bj_factory_receiver(env, info, &receiver)")
+    if (factory) checks.push("bj_factory_receiver(env, info, &receiver)")
+  }
   if (fn.error) {
     const error = slot(true)
     convert = `${error}.missing ? bj_throw_result(env, ${error}.bytes) : ${convert}`
   }
   const invoke = `${directResult ? directResult + " = " : ""}bj_fn_${index}(${args.join(", ")});`
   const argv = `napi_value argv[${count + 1}]${handles.length ? ", " + handles.join(", ") : ""};`
-  if (async) checks.push(`bj_watch(env, argv[${fn.params.length}], &call->task.cancel)`)
+  if (async) checks.push(`bj_watch(env, argv[${count}], &call->task.cancel)`)
   const read = checks.join(" &&\n        ")
   const id = `bj_call_${index}`
   const callback = `static napi_value bj_callback_${index}(napi_env env, napi_callback_info info)`
@@ -446,14 +460,15 @@ function renderFunction(
         }
     }
     ${cleanup.join("\n    ")}
-    ${method ? "instance->busy = false;" : ""}
+    ${method ? "bj_finish_instance(instance);" : ""}
     return value;
 }`
   }
 
   const call = `${id} *call = data;`
   const release = cleanup.length
-    ? `static void ${id}_release(void *data) {
+    ? `static void ${id}_release(napi_env env, void *data) {
+    (void)env;
     ${call}
     ${cleanup.join("\n    ")}
 }`
@@ -472,7 +487,7 @@ static bool ${id}_read(napi_env env, napi_callback_info info, void *data) {
 }
 
 static void ${id}_run(void *data) {
-    ${fields.length ? call : "(void)data;"}
+    ${fields.length || method ? call : "(void)data;"}
     ${invoke}
 }
 

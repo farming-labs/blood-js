@@ -425,3 +425,11 @@
 **Decision.** Map a structured `Option<T>` to the same two cases as a disjoint union, using the built-in Blood `.None` and `.Some` constructors. Only read the payload when present. Keep fields required and use explicit `null` for absence. Keep untagged unions explicit about nullability with their own empty variant.
 
 **Verification.** Check nested options in arrays, records and tuples, optional string and number enums, worker snapshots and strict TypeScript. Exercise both runtimes and refuse missing fields, ambiguous cases and out-of-range payloads.
+
+## D052. Keep a portable class exclusive during a worker call.
+
+**Problem.** A worker cannot use a thread-pinned Blood box. Releasing the receiver while a job is queued would race the worker, even if JavaScript has already cancelled the Promise.
+
+**Decision.** An explicit `@js portable` or `@js external portable` selects `std.hot.box_new_shared` for native storage. Blood checks `std.Portable`. Keep the existing pinned storage for all other classes. Constructors and accessors stay synchronous. Reserve a receiver before reading method arguments and release it once the native job finishes, including on validation failure, abort or environment shutdown. Defer finalization while reserved. After a trap, save the error and retire the box on the worker that took it. Use a per-call reference for a new factory receiver and release any returned state that never reaches JavaScript. This extends D049 for opted-in classes only.
+
+**Verification.** Exercise held callbacks, overlap, separate instances, abort, failed conversions, declared errors, traps, independent factories, externals, GC and worker termination. Check TypeScript and source imports. Verify that unmarked classes cannot cross threads.

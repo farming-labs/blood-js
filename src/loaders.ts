@@ -312,7 +312,7 @@ function declarations(mod: BloodModule, wasm = false, asyncNames?: ReadonlySet<s
       if (member.access === "set")
         return [`${documentation(fn, "  ")}  set ${member.name}${signature(fn)}`]
       if (member.kind === "method")
-        return [`${documentation(fn, "  ")}  ${member.name}${signature(fn)}: ${memberResult(fn)}`]
+        return [`${documentation(fn, "  ")}  ${member.name}${memberSignature(fn, asyncNames)}`]
       if (wasm) return []
       if (member.kind === "new") return [`${documentation(fn, "  ")}  constructor${signature(fn)}`]
       return [`${documentation(fn, "  ")}  static ${member.name}${memberSignature(fn, asyncNames)}`]

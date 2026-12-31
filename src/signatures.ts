@@ -1,6 +1,6 @@
 import {
   isNumeric,
-  needsInstance,
+  requiresOwnerThread,
   isOpaque,
   isScalar,
   referenceNames,
@@ -265,6 +265,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
   } as const
   const marked = new Set<string>()
   const externals = new Set<string>()
+  const portable = new Set<string>()
   const unions = new Map<string, number>()
   const enumExports = new Map<string, { start: number; numeric: boolean }>()
   const definitions = new Map<string, { kind: "record" | "enum"; body: Token }>()
@@ -288,9 +289,19 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         if (!isExportName(id))
           fail(body.start, `Rename '${id}'. This enum needs a valid JS export name.`)
         enumExports.set(id, { start: body.start, numeric: marker === "enum number" })
-      } else if (marker === "external") {
-        if (kind !== "struct") fail(body.start, "Use `@js external` on a public struct.")
-        externals.add(id)
+      } else if (
+        marker === "portable" ||
+        marker?.startsWith("portable ") ||
+        marker === "external" ||
+        marker?.startsWith("external ")
+      ) {
+        if (kind !== "struct" || !["portable", "external", "external portable"].includes(marker))
+          fail(
+            body.start,
+            "Use `@js portable`, `@js external` or `@js external portable` on a public struct.",
+          )
+        if (marker.startsWith("external")) externals.add(id)
+        if (marker.endsWith("portable")) portable.add(id)
       } else if (marker && Object.hasOwn(wrappers, marker)) {
         const [wrapper, field] = wrappers[marker as keyof typeof wrappers]
         if (
@@ -341,9 +352,9 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     )
       classNames.add(tokens[i + 2]!.text)
   }
-  for (const id of externals) {
+  for (const id of new Set([...externals, ...portable])) {
     if (!classNames.has(id))
-      fail(definitions.get(id)!.body.start, `Add a public ${id}.new constructor for this external.`)
+      fail(definitions.get(id)!.body.start, `Add a public ${id}.new constructor for this binding.`)
   }
   function named(id: string, start: number): NamedType {
     if (classNames.has(id))
@@ -668,6 +679,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         name: key,
         kind: prop === "new" ? "new" : "static",
         ...(external && { external }),
+        ...(portable.has(owner) && { portable: true }),
         ...(access && { access }),
       }
       id += "." + prop
@@ -781,10 +793,10 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       member.factory = true
       result = "u64"
     } else result = returns ? type("return", 0, params) : "()"
-    if ((async || awaited) && needsInstance(member))
+    if ((async || awaited) && requiresOwnerThread(member))
       fail(
         start,
-        "Keep constructors, instance methods and factories synchronous. Use a static method without class state for worker calls.",
+        "Keep constructors and properties synchronous. Mark the struct with `@js portable` to run methods or factories on a worker.",
       )
     let failure: BloodFunction["error"]
     if (resultType) {
