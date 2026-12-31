@@ -16,26 +16,21 @@ const require = createRequire(import.meta.url)
 const example = fileURLToPath(new URL("../examples/owned.blood", import.meta.url))
 const source = readFileSync(example, "utf8")
 
-test("external vectors require an owned numeric result and preserve the public signature", () => {
+test("external results require a numeric vector or slice and preserve the public signature", () => {
   assert.match(
     generateTypes({ entry: example }),
     /copy\(bytes: globalThis.Uint8Array\): globalThis.Uint8Array/,
   )
-  for (const type of [
-    "[u8]",
-    "Vec<str>",
-    "Vec<bool>",
-    "Vec<Vec<i32>>",
-    "str",
-    "Option<Vec<u8>>",
-    "()",
-  ]) {
+  for (const type of ["Vec<str>", "Vec<bool>", "Vec<Vec<i32>>", "str", "Option<Vec<u8>>", "()"]) {
     assert.throws(
       () => parseModule(source.replace("-> Vec<u8>", "-> " + type)),
       /external.*Vec<u8>/,
     )
   }
   assert.doesNotThrow(() => parseModule(source.replaceAll("u8", "i32")))
+  assert.doesNotThrow(() =>
+    parseModule(source.replace("-> Vec<u8>", "-> [u8]").replace("bytes.to_vec()", "bytes")),
+  )
   assert.throws(() => parseModule(source.replace("@js external", "@js external external")), /once/)
 })
 

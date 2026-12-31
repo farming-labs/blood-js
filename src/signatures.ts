@@ -118,6 +118,12 @@ function vectorElement(type: BloodType) {
   return isNumeric(element) ? element : undefined
 }
 
+function sliceElement(type: BloodType) {
+  if (typeof type !== "string" || !type.startsWith("[")) return
+  const element = type.slice(1, -1)
+  return isNumeric(element) ? element : undefined
+}
+
 function annotation(source: string, start: number, fail: Fail) {
   const docs: string[] = []
   const ordinary: Settings = {}
@@ -735,11 +741,13 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         setters.set(publicName, start)
       }
     }
-    const externalElement = externalBuffer ? vectorElement(result) : undefined
+    const externalElement = externalBuffer
+      ? (vectorElement(result) ?? sliceElement(result))
+      : undefined
     if (externalBuffer && (member || !externalElement))
       fail(
         start,
-        "Use `@js external` on a free function returning a numeric vector, such as `Vec<u8>` or `Result<Vec<f64>, str>`.",
+        "Use `@js external` on a free function returning a numeric vector or input-backed slice, such as `Vec<u8>` or `[f64]`.",
       )
     functions.push({
       name: publicName,

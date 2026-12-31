@@ -1,0 +1,11 @@
+namespace snapshot
+
+/// Return an independent Buffer for inspecting a large input.
+/// @js external
+pub fn copy(bytes: [u8]) -> [u8] { bytes }
+
+/// Snapshot only the selected bytes.
+/// @js external
+pub fn range(bytes: [u8], start: u64, end: u64) -> [u8] {
+    bytes[start..end]
+}

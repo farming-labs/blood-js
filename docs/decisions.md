@@ -309,3 +309,13 @@
 **Scope.** Reuse the D033 snapshot for owned numeric inputs and byte containers whenever a native call cannot borrow its inputs for the whole validation step. Capture the visible range before the next argument. Drop an unconsumed owner on any failure. Preserve the native fallback when handles are exhausted, the C copy for borrowed slices, the direct path for plain calls and the WebAssembly ABI.
 
 **Verification.** Count full-size allocations in release addons before and after. Detach a view from a getter and a callback. Exercise missing and empty vectors, a later validation failure, nested calls, callback exceptions, traps, handle exhaustion and a packed consumer.
+
+## D038. Return independent external snapshots of numeric slices.
+
+**Problem.** A function that selects an input range can return a slice, but D026 always creates a transferable JS copy. D028 avoids the extra copy for a vector that already exists. Converting a borrowed range to a vector just for export still touches every byte before the caller can inspect the result.
+
+**Decision.** Extend `@js external` to numeric slices on free functions with a matching slice input. Let Blood compute and validate the range. While it is live, capture an independent snapshot in the adapter. On macOS, use `mach_vm_copy` for whole interior pages of selections at least 2 MiB long. Copy the partial edges explicitly so unrelated bytes never become part of the mapping. Small ranges, other platforms and unavailable VM copies use one private allocation and a byte copy. Reuse external vector publication, typed views, cleanup on failure and the backing store finalizer. A nonempty result is writable, has offset zero, and cannot be transferred. An empty result needs no owner.
+
+**Limits.** Snapshotting can defer work until a read or write. Prefer a vector for transforming data or an ordinary slice result when transferring the copy. Keep the D028 vector path, ordinary slices, worker input snapshots and WebAssembly behavior intact. Benchmark slice snapshots separately from the existing owned-vector comparison.
+
+**Verification.** Check offset ranges on both sides of the threshold, writes to the source and result, multiple live outputs, retained subviews, detachment, errors, aborts, collection and worker shutdown. Verify native and Wasm results and packed consumers. Compare the same independent Buffer contract with the Rust release addon for return, full read and overwrite.

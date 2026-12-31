@@ -167,6 +167,17 @@ For a large owned result, mark a free function with [`/// @js external`](example
 
 Node cannot transfer this backing store to a worker. Use a plain vector result if you need transfers. To transfer a copy, use the matching constructor, for example `const copy = new Float64Array(result)` for `Vec<f64>` or `const copy = new Uint8Array(result)` for `Vec<u8>`. Send it with `worker.postMessage(copy, [copy.buffer])`. If the host disallows external buffers, remove the annotation and rebuild to resolve `ERR_BLOOD_EXTERNAL_BUFFER`.
 
+For a read-heavy copy or range, [return an input-backed slice](examples/snapshot.blood) with `/// @js external`. The nonempty result owns a writable Buffer or typed array with offset zero and the exact selected length. Changes to either side stay private. Copy it before transferring it to a worker.
+
+```blood
+/// @js external
+pub fn range(bytes: [u8], start: u64, end: u64) -> [u8] {
+    bytes[start..end]
+}
+```
+
+On macOS a selection of at least 2 MiB can use copy-on-write for whole pages. Returning the Buffer can be much cheaper when JS only inspects part of it. A full scan or overwrite can pay the cost later. Smaller ranges and other platforms use an eager copy. Workers still snapshot their inputs on submission. WebAssembly always returns a new typed array.
+
 A [slice result](examples/slices.blood) can select a range of a matching input. The returned array owns its bytes. Synchronous native calls copy the result directly into JS storage. For other byte containers, the [view wrappers](examples/views.blood) map `/// @js arraybuffer`, `/// @js dataview` and `/// @js clamped` to `ArrayBuffer`, `DataView` and `Uint8ClampedArray`. Each wrapper has one public `bytes: Vec<u8>` field. The adapter uses only the visible range. It initializes the private vector directly on plain synchronous calls and uses the same snapshot rules as other vectors for workers and calls that can reenter JavaScript. Shared and detached inputs are rejected.
 
 ```js

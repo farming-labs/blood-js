@@ -299,8 +299,14 @@ export function snapshotElement(value: Leaf) {
   return value.owned && !value.encoding ? value.element : undefined
 }
 
-export function externalElements(mod: BloodModule) {
-  return new Set(mod.functions.flatMap((fn) => (fn.externalElement ? [fn.externalElement] : [])))
+export function externalElements(mod: BloodModule, kind: "vector" | "slice") {
+  const elements = new Set<Numeric>()
+  for (const { externalElement, result } of mod.functions) {
+    if (!externalElement) continue
+    const expected = kind === "slice" ? `[${externalElement}]` : `Vec<${externalElement}>`
+    if (result === expected) elements.add(externalElement)
+  }
+  return elements
 }
 
 export function classes(mod: BloodModule) {

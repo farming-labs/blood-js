@@ -180,8 +180,12 @@ function wrapper(
     }
     if (value.type === "()") return expression
     const ctx = context()
-    if (!wasm && fn.externalElement && value === fn.result)
-      return `blood_js_publish_${fn.externalElement}(${ctx}, move ${expression})`
+    if (!wasm && fn.externalElement && value === fn.result) {
+      if (value.owned) return `blood_js_publish_${fn.externalElement}(${ctx}, move ${expression})`
+      const op = "slice_" + fn.externalElement
+      imports.set(op, `context: u64, data: [${fn.externalElement}]`)
+      return `BloodJsOutput.${op}(${ctx}, ${expression})`
+    }
     const v = value.optional ? local("some") : expression
     const data = value.view
       ? v + ".bytes"
@@ -231,7 +235,8 @@ function wrapper(
     call = `std.hot.box_new<Option<${namespace}.${member.owner}>>(.Some(move ${receiver}))`
   }
   const scalar = direct(fn.result) ? fn.result.type : undefined
-  const nativeReturn = !wasm && fn.externalElement ? "u64" : scalar
+  const nativeReturn =
+    !wasm && fn.externalElement && fn.result.kind === "leaf" && fn.result.owned ? "u64" : scalar
   const unit = fn.result.kind === "leaf" && fn.result.type === "()"
   const result = local("result")
   const success = scalar
@@ -341,7 +346,7 @@ priv fn blood_js_take_${element}(fallback: [${element}], mut handle: u64) -> Vec
     }
 }`)
   }
-  const external = wasm ? new Set<Numeric>() : externalElements(mod)
+  const external = wasm ? new Set<Numeric>() : externalElements(mod, "vector")
   for (const element of new Set([...snapshots, ...external])) {
     symbols.push(`bj_vector_drop_${element}`)
     wrappers.push(`@export("bj_vector_drop_${element}")

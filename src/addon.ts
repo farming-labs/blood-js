@@ -306,9 +306,9 @@ function renderFunction(
     if (type === "()") return "bj_make_void(env)"
     if (root && fn.externalElement) {
       const [c, , kind] = numeric[fn.externalElement]
-      const finalize = "bj_finalize_" + fn.externalElement
+      const finalize = value.owned ? "bj_finalize_" + fn.externalElement : "bj_finalize_slice"
       const ref = field("bj_vector")
-      directResult = ref + ".owner"
+      if (value.owned) directResult = ref + ".owner"
       args.push(`(uint64_t)(uintptr_t)&${ref}`)
       cleanup.push(`bj_release_vector(&${ref}, ${finalize});`)
       return `bj_vector_result(env, &${ref}, ${kind}, sizeof(${c}), ${finalize})`
@@ -456,10 +456,16 @@ export function renderAddon(
   )
   // The Windows compiler needs Blood's imports at link time, before it emits bridge.h.
   const imports = [...bridges.values()].join("\n\n")
-  const vectors = [...externalElements(mod)].map(
+  const vectors = [...externalElements(mod, "vector")].map(
     (element) => `BJ_VECTOR(${element}, ${numeric[element][0]})`,
   )
-  const external = vectors.length ? '#include "vector.h"\n' + vectors.join("\n") : ""
+  const slices = [...externalElements(mod, "slice")].map(
+    (element) => `BJ_SLICE(${element}, ${numeric[element][0]})`,
+  )
+  const external = [
+    ...(vectors.length ? ['#include "vector.h"', ...vectors] : []),
+    ...(slices.length ? ['#include "snapshot.h"', ...slices] : []),
+  ].join("\n")
   if (mode === "imports")
     return `#include "runtime.h"
 #include "opaque.h"

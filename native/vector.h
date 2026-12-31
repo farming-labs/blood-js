@@ -8,6 +8,7 @@ typedef struct {
     bj_slot slot;
     // A trap or a full handle table leaves this view unowned and unusable.
     bj_bytes view;
+    // The finalizer receives a Blood handle or the byte size of a private mapping.
     uint64_t owner;
 } bj_vector;
 
@@ -31,7 +32,7 @@ _Static_assert(sizeof(uintptr_t) >= sizeof(uint64_t), "Blood vector handles need
     }
 
 static void bj_release_vector(bj_vector *result, napi_finalize finalize) {
-    if (result->owner) finalize(NULL, NULL, (void *)(uintptr_t)result->owner);
+    if (result->owner) finalize(NULL, result->view.data, (void *)(uintptr_t)result->owner);
     else if (result->slot.bytes.data) free(result->slot.bytes.data);
 }
 
