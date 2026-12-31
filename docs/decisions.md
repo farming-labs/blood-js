@@ -253,3 +253,11 @@
 **Scope.** Extend D028 to free functions returning a numeric `Vec<T>` directly or through `Result`. Keep a matching typed Blood owner and finalizer per element type. Pass element counts to Blood and byte counts to Node. Use the external Buffer backing store for every nonempty native result. Return the Buffer for `u8` and create the corresponding typed view for every other element. Node owns the backing store as soon as it accepts the Buffer, including if constructing the typed view fails. Ordinary results stay transferable. WebAssembly still copies. Borrowed slices, optional vectors and composite elements stay outside this contract.
 
 **Verification.** Check every numeric kind in release and WebAssembly builds, including offsets, bit patterns, empty results, independent views and generic exports. Require that nonempty native results reject transfers and that a subview survives collection. Exercise an async result, cancellation, a declared error, worker shutdown, exhausted handles and a packed consumer. Compare the byte path with the same Rust fixture.
+
+## D031. Build a numeric vector directly from the selected JS view.
+
+**Problem.** An ordinary `Vec<T>` argument on a plain synchronous call copies the selected range into a native staging allocation. Blood immediately makes another copy with `to_vec()`. The first allocation has no remaining consumer.
+
+**Scope.** Extend D018 to ordinary and optional numeric vectors using the same lifetime check as D029. The generated adapter can borrow the JS view until the Blood wrapper constructs its private vector. The Blood function still receives an owned vector. Keep copying for workers, JS callbacks, receivers and arguments that can run a getter. Preserve the separate conversion and release paths for encoded strings, byte containers and WebAssembly.
+
+**Verification.** Inspect generated native and Blood calls for a single vector initialization without staging. Test empty and offset inputs, absent optional vectors, independent results, shared and detached views, and detachment during a later getter or callback. Compare release builds from identical source before and after, then check a packed consumer.

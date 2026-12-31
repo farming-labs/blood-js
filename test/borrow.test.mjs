@@ -5,16 +5,18 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
 import { build } from "blood-js"
+import { renderBridge } from "../dist/bridge.js"
 import { renderAddon } from "../dist/addon.js"
 import { parseModule } from "../dist/signatures.js"
 
 const copy = "pub fn copy(data: [u8]) -> Vec<u8> { data.to_vec() }"
+const vector = "pub fn vector(data: Vec<u8>) -> Vec<u8> { data.clone() }"
 const callback =
   "pub fn after_call(data: [u8], notify: () -> bool) -> Vec<u8> { assert notify(); data.to_vec() }"
 const getter = `pub struct Check { pub ready: bool }
 pub fn after_read(data: [u8], check: Check) -> Vec<u8> { assert check.ready; data.to_vec() }`
 
-test("only plain synchronous input slices use the caller's storage", () => {
+test("only plain synchronous input views can skip staging", () => {
   const generate = (code, workers = []) =>
     renderAddon(parseModule("namespace views\n" + code), new Set(workers))
   assert.match(generate(copy), /bj_borrow_array\(env, argv\[0\]/)
@@ -24,10 +26,23 @@ test("only plain synchronous input slices use the caller's storage", () => {
     generate(copy, ["copy"]),
     generate(callback),
     generate(getter),
-    generate("pub fn f(data:Vec<u8>) {}"),
+    generate(vector, ["vector"]),
+    generate(callback.replace("[u8]", "Vec<u8>").replace("data.to_vec()", "data.clone()")),
+    generate(getter.replace("[u8]", "Vec<u8>").replace("data.to_vec()", "data.clone()")),
   ]) {
     assert.match(addon, /bj_read_array\(env, argv\[0\]/)
     assert.doesNotMatch(addon, /bj_borrow_array/)
+  }
+})
+
+test("Blood copies ordinary and optional vectors once from the selected numeric view", () => {
+  for (const type of ["Vec<u8>", "Vec<f64>", "Option<Vec<i64>>"]) {
+    const mod = parseModule("namespace views\npub fn f(data: " + type + ") {}")
+    const code = renderAddon(mod, new Set())
+    assert.match(code, /bj_borrow_array\(env, argv\[0\]/)
+    assert.doesNotMatch(code, /bj_read_array|free\(v0\.data\)/)
+    assert.equal(renderBridge(mod).bridge.match(/\.to_vec\(\)/g)?.length, 1)
+    assert.match(renderAddon(mod, new Set(["f"])), /bj_read_array\(env, argv\[0\]/)
   }
 })
 
@@ -37,7 +52,16 @@ test("views honor offsets and snapshots survive reentrant detachment", async (t)
   const entry = join(dir, "views.blood")
   writeFileSync(
     entry,
-    ["namespace views", copy, copy.replace("copy", "queued"), callback, getter].join("\n"),
+    [
+      "namespace views",
+      copy,
+      copy.replace("copy", "queued"),
+      callback,
+      getter,
+      vector,
+      "pub fn later(data: Vec<u8>, check: Check) -> Vec<u8> { assert check.ready; data.clone() }",
+      "pub fn notify(data: Vec<u8>, run: () -> bool) -> Vec<u8> { assert run(); data.clone() }",
+    ].join("\n"),
   )
   const api = createRequire(import.meta.url)(
     build({ entry, outDir: join(dir, "out"), release: true, async: ["queued"] }).binary,
@@ -46,7 +70,12 @@ test("views honor offsets and snapshots survive reentrant detachment", async (t)
   const expected = Buffer.from([20, 22])
   const bytes = view()
   const output = api.copy(bytes)
+  const independent = api.vector(bytes)
+  assert.deepEqual(api.vector(Buffer.alloc(0)), Buffer.alloc(0))
   bytes.fill(0)
+  assert.deepEqual(output, expected)
+  assert.deepEqual(independent, expected)
+  independent[0] = 1
   assert.deepEqual(output, expected)
   assert.deepEqual(api.copy(new Uint8Array()), Buffer.alloc(0))
   for (const bad of [
@@ -55,6 +84,7 @@ test("views honor offsets and snapshots survive reentrant detachment", async (t)
     null,
     new DataView(new ArrayBuffer(4)),
   ]) {
+    assert.throws(() => api.vector(bad), { code: "ERR_INVALID_ARG_TYPE" })
     assert.throws(() => api.copy(bad), { code: "ERR_INVALID_ARG_TYPE" })
   }
   function detach(v) {
@@ -77,6 +107,21 @@ test("views honor offsets and snapshots survive reentrant detachment", async (t)
     }),
     expected,
   )
+  const d = view(),
+    e = view()
+  assert.deepEqual(
+    api.notify(d, () => detach(d)),
+    expected,
+  )
+  assert.deepEqual(
+    api.later(e, {
+      get ready() {
+        return detach(e)
+      },
+    }),
+    expected,
+  )
+  assert.throws(() => api.vector(d), { code: "ERR_INVALID_ARG_TYPE" })
   const pending = api.queued(c)
   detach(c)
   assert.deepEqual(await pending, expected)

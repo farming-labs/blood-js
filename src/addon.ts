@@ -174,7 +174,7 @@ function renderFunction(
     return handle
   }
   const slices: { range: string; mutable: boolean }[] = []
-  function input(value: Shape, source: string, path: string, mutable = false, move = false) {
+  function input(value: Shape, source: string, path: string, mutable = false) {
     if (value.kind === "tagged") {
       const ref = field("uint32_t")
       args.push(ref)
@@ -230,8 +230,8 @@ function renderFunction(
     if (value.json)
       read = `bj_read_json(${params}, ${jsonKind(value.json.element)}, ${value.json.depth})`
     if (value.list) read = `bj_read_list(${params}, ${list(value)}, ${table()})`
-    // A move parameter constructs its private Blood vector before the user function runs.
-    const borrow = canBorrow && element && (!value.owned || move)
+    // Blood initializes each Vec from the slice. Byte wrappers use separate readers.
+    const borrow = canBorrow && element && !value.view
     if (mutable && !borrow) throw new TypeError("Mutable slices require a synchronous borrow.")
     // Bound local UTF-8 storage even for signatures with many strings.
     const local = canBorrow && type === "str" && !value.optional && localStrings < 2
@@ -277,7 +277,7 @@ function renderFunction(
     } else args.push(ref)
   }
   for (const [i, param] of fn.params.entries())
-    input(param.value, `argv[${i + offset}]`, param.name, param.mutable, param.move)
+    input(param.value, `argv[${i + offset}]`, param.name, param.mutable)
   let directResult = ""
   function slot(bytes: boolean) {
     const ref = field("bj_slot")
