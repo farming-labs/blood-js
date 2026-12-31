@@ -78,10 +78,14 @@ static void *bj_eager_bytes(void *dst, const void *src, size_t size) {
 #ifdef __APPLE__
     dispatch_apply_f(3, DISPATCH_APPLY_AUTO, &job, bj_copy_blocks);
 #else
+    // The host can change its thread defaults. Every helper must be joinable.
+    pthread_attr_t attr;
+    if (pthread_attr_init(&attr) != 0) return memcpy(dst, src, size);
     pthread_t helpers[2];
     size_t started = 0;
-    while (started < 2 && pthread_create(&helpers[started], NULL, bj_copy_worker, &job) == 0)
+    while (started < 2 && pthread_create(&helpers[started], &attr, bj_copy_worker, &job) == 0)
         ++started;
+    pthread_attr_destroy(&attr);
     bj_copy_blocks(&job, 0);
     while (started) pthread_join(helpers[--started], NULL);
 #endif

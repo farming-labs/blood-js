@@ -337,3 +337,11 @@
 **Cost.** Large copies can use up to three participants including the calling thread. They take disjoint blocks of the destination, finish before the source can expire and never call Node or Blood from a helper. This can trade more CPU time for lower elapsed time. Small copies and hosts without a parallel path use a single byte copy. A caller that already owns the destination can avoid allocation with a mutable slice.
 
 **Verification.** Count actual bytes copied and check that the eager path never requests a page snapshot. Cover offset ranges, odd lengths, non-byte slices, reentrant and worker inputs, allocation failure, collection, detachment and concurrent calls. Compare independent release buffers with the unchanged Rust implementation for the copy, a full read and a full overwrite. Report aggregate process CPU alongside elapsed time and the same-addon control.
+
+## D041. Keep the lifetime of copy helpers local to the call.
+
+**Problem.** D040 passes a stack job and borrowed storage to helper threads. A Linux process can [change its default thread attributes](https://man7.org/linux/man-pages/man3/pthread_setattr_default_np.3.html). Creating detached helpers would prevent the caller from joining them before the job and storage expire.
+
+**Decision.** Create Linux helpers with freshly initialized [joinable attributes](https://man7.org/linux/man-pages/man3/pthread_attr_setdetachstate.3.html). Destroy the attribute object after creation and join every started helper. If the attributes are unavailable, copy in the caller. If a thread cannot start, the remaining participants finish the same job. Keep the host's defaults intact.
+
+**Verification.** Check the attributes at thread creation and force a partial startup failure. Verify byte counts, output contents and ownership. Run the installed addon on Linux x64 and arm64.

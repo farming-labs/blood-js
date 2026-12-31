@@ -7,8 +7,22 @@
 #include <dispatch/dispatch.h>
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
-#elif defined(__linux__)
+#elif defined(__linux__) && !defined(__ANDROID__)
+#include <errno.h>
 #include <pthread.h>
+
+static int start_helper(pthread_t *thread, const pthread_attr_t *attr,
+                        void *(*work)(void *), void *job) {
+    static size_t attempts;
+    int state;
+    assert(attr && pthread_attr_getdetachstate(attr, &state) == 0);
+    assert(state == PTHREAD_CREATE_JOINABLE);
+    // Refuse the second helper to exercise the caller's share of the copy.
+    if (++attempts == 2) return EAGAIN;
+    return pthread_create(thread, attr, work, job);
+}
+
+#define pthread_create start_helper
 #endif
 
 static _Atomic size_t copied;
