@@ -285,3 +285,11 @@
 **Scope.** Split validation from copying for buffers and reuse the typed-array reader for clamped views. Apply D031 to plain synchronous calls and D033 to workers. A stack-local view in the worker argument reader must be consumed immediately, before another argument or the abort signal can run JavaScript. Preserve the staged reader for reentrant calls and list encoding. No borrowed JS address goes into a queued task.
 
 **Verification.** Check the generated calls, offset and empty views, overridden getters, shared and detached inputs, detachment during validation and the queued result. Run the native, WebAssembly and packed examples. Compare release builds on the same offset DataView.
+
+## D035. Read typed-array metadata once.
+
+**Problem.** Every typed-array input makes a separate type query before asking Node for the element kind, count, address and backing store. It also queries detachment for nonempty views even though detaching resets the element count.
+
+**Scope.** Use the metadata query to reject non-typed values. Preserve the public type error, check the exact element kind, reject shared backing stores at every length and reject a missing address on a nonempty view. Distinguish an attached empty view from a detached view through the explicit detachment query. No property access or callback may intervene.
+
+**Verification.** Count Node-API calls in the built adapter. Test ordinary and offset views, proxies, forged prototypes, shared and transferred storage, invalid arguments and empty views through each supported Node major. Repeat the unmodified owned-copy benchmark.

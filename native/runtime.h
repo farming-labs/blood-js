@@ -209,24 +209,24 @@ static inline bool bj_read_local_str(napi_env env, napi_value value, const char 
 // The caller must keep the view rooted and must not re-enter JavaScript while using it.
 static inline bool bj_borrow_array(napi_env env, napi_value value, const char *name, bj_bytes *out,
                                  napi_typedarray_type expected, size_t width, const char *description) {
-    bool typed;
-    if (!bj_ok(env, napi_is_typedarray(env, value, &typed))) return false;
-    if (!typed) return bj_invalid(env, name, description, false);
-
-    napi_typedarray_type kind;
+    napi_typedarray_type kind = (napi_typedarray_type)-1;
     size_t len;
     void *data;
     napi_value buffer;
-    if (!bj_ok(env, napi_get_typedarray_info(env, value, &kind, &len, &data, &buffer, NULL))) {
-        return false;
-    }
+    napi_status status = napi_get_typedarray_info(env, value, &kind, &len, &data, &buffer, NULL);
+    if (status == napi_invalid_arg) return bj_invalid(env, name, description, false);
+    if (!bj_ok(env, status)) return false;
     if (kind != expected) return bj_invalid(env, name, description, false);
 
-    bool ordinary, detached;
+    bool ordinary;
     if (!bj_ok(env, napi_is_arraybuffer(env, buffer, &ordinary))) return false;
     if (!ordinary) return bj_invalid(env, name, "an unshared typed array", false);
-    if (!bj_ok(env, napi_is_detached_arraybuffer(env, buffer, &detached))) return false;
-    if (detached || (len && !data)) {
+    // Detachment resets length to zero. An attached empty view may also have a null address.
+    if (!len) {
+        bool detached;
+        if (!bj_ok(env, napi_is_detached_arraybuffer(env, buffer, &detached))) return false;
+        if (detached) return bj_invalid(env, name, "an attached typed array", false);
+    } else if (!data) {
         return bj_invalid(env, name, "an attached typed array", false);
     }
 

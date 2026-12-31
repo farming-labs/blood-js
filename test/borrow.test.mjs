@@ -84,13 +84,23 @@ test("views honor offsets and snapshots survive reentrant detachment", async (t)
   assert.deepEqual(api.copy(new Uint8Array()), Buffer.alloc(0))
   for (const bad of [
     new Uint16Array(1),
+    new Uint8ClampedArray(2),
+    new Uint8Array(new SharedArrayBuffer(0)),
     new Uint8Array(new SharedArrayBuffer(2)),
+    Object.create(Uint8Array.prototype),
+    new Proxy(bytes, {}),
+    undefined,
     null,
     new DataView(new ArrayBuffer(4)),
   ]) {
     assert.throws(() => api.vector(bad), { code: "ERR_INVALID_ARG_TYPE" })
     assert.throws(() => api.copy(bad), { code: "ERR_INVALID_ARG_TYPE" })
   }
+  const empty = new Uint8Array(0)
+  assert.deepEqual(api.vector(empty), Buffer.alloc(0))
+  structuredClone(empty.buffer, { transfer: [empty.buffer] })
+  assert.throws(() => api.vector(empty), { code: "ERR_INVALID_ARG_TYPE" })
+  await assert.rejects(api.queued(empty), { code: "ERR_INVALID_ARG_TYPE" })
   function detach(v) {
     structuredClone(v.buffer, { transfer: [v.buffer] })
     assert.equal(v.length, 0)
