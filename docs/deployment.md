@@ -2,7 +2,7 @@
 
 ## Set up the builder
 
-Start on Apple silicon or Linux x64 or arm64 with glibc. You can also [cross-compile for Linux](#cross-compile-for-linux). Windows and Intel Macs are outside this build matrix. Check the [workflow](../.github/workflows/ci.yml) and its [results](https://github.com/farming-labs/blood-js/actions/workflows/ci.yml) before choosing an image.
+Start on Apple silicon or Linux x64 or arm64 with glibc. Build for [Intel macOS](#build-for-intel-macos) on a Mac. Cross-compile for [Linux](#cross-compile-for-linux) with Zig or try [experimental Windows x64 and ARM64 builds](windows.md) with a prepared SDK. Check the [workflow](../.github/workflows/ci.yml) and its [results](https://github.com/farming-labs/blood-js/actions/workflows/ci.yml) before choosing an image.
 
 1. Install Node.js with its development headers. Use Node 22.15 or newer on the 22.x line, or Node 23.5 or newer. Use pnpm 10.9 to work on this repository.
 2. Install [Blood 0.0.27](https://github.com/anomalyco/blood/releases/tag/v0.0.27) with its matching standard library. Check `blood --version`. The builder checks `BLOOD_BIN`, then `PATH`, then `~/.blood/bin/blood`.
@@ -49,6 +49,24 @@ node --input-type=module -e 'import { add } from "math"; console.log(add(20, 22)
 The package name comes from the namespace. Its generated `0.0.0` version is for local builds. An ordinary build contains one host binary. The deployed app needs no Blood compiler, C compiler, development headers or build scripts. Smoke-test the actual deployment image before rolling it out. If your bundler strips native files, keep the package external or use the Vite server plugin and preserve the complete server output.
 
 A rebuild replaces files after compilation succeeds. An already running process keeps the version it loaded. To roll back, restore a complete previous package and restart the process. Remove a generated directory only after you have confirmed its ownership and stopped using it.
+
+## Build for Intel macOS
+
+On a Mac with the Command Line Tools, build a separate bundle for each Node architecture. Use `darwin-x64` for x64 Node, including under Rosetta. Omitting `--target` selects the architecture of the running Node process. On Apple silicon, use arm64 Node to run both build commands.
+
+```sh
+blood-js build examples/math.blood --release --async sum --target darwin-arm64 -o builds/darwin-arm64
+blood-js build examples/math.blood --release --async sum --target darwin-x64 -o builds/darwin-x64
+blood-js artifacts builds/darwin-arm64 builds/darwin-x64 -o combined
+```
+
+The same combined package passed [the math consumer check](../test/target-host.mjs) on Apple silicon with native arm64 Node and x64 Node under Rosetta. Physical Intel hardware has not been tested. Check the minimum OS version in your binary with `otool -l builds/darwin-x64/math.darwin-x64.node` under `LC_BUILD_VERSION`. Blood 0.0.27 selected macOS 15.0 in the tested build.
+
+### Why the Intel build uses Clang
+
+Blood 0.0.27 can emit an Intel C library and header but rejects Intel static archives. The builder gives Blood a private [Clang driver](../native/darwin-x64.sh) for this build. At link time it combines Blood's object list into a relocatable object for the Node adapter. Both links use the exact macOS target that Blood selected. The driver delegates to `BLOOD_CC` or `clang`. The adapter uses `CC` or `cc`. No extra library ships with the addon.
+
+Blood forwards the final link through the selected driver with `--release --lto thin`. Without `blood-js build --release`, the Intel build also passes `--opt 0` to Blood and `-O0` to the adapter. If Blood changes its linker arguments or omits the target or object list, the build fails before the output is replaced.
 
 ## Cross-compile for Linux
 
@@ -142,6 +160,7 @@ Run `pnpm typecheck`, `pnpm lint`, `pnpm format:check` and `pnpm test`. Tests co
 | `ERR_BLOOD_ENTRY`   | Check the source path and read permissions.                                                           |
 | `ERR_BLOOD_OUTPUT`  | Use a dedicated output directory. The builder refuses unrelated files, links and mismatched binaries. |
 | `ERR_NODE_HEADERS`  | Point `NODE_INCLUDE_DIR` at the directory containing `node_api.h`.                                    |
+| `ERR_BLOOD_TARGET`  | Check `--target`, the builder OS and the destination SDK. For Windows, set `BLOOD_WINDOWS_SDK`.       |
 | `ERR_BLOOD_TOOL`    | Check the executable paths for Blood and the C compiler.                                              |
 | `ERR_BLOOD_PROJECT` | Check the workspace members, capabilities and lockfile in the [package guide](projects.md).           |
 | `ERR_BLOOD_VALUE`   | Use a `JSValue` from this invocation. Return the original value instead of saving its slot.           |

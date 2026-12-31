@@ -3,7 +3,7 @@ import { lstatSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { BuildError } from "./compiler.js"
 import { renderNativePackage } from "./loaders.js"
-import { targetOf } from "./targets.js"
+import { isNativeTarget, targetOf } from "./targets.js"
 import { isExportName } from "./signatures.js"
 
 export function digest(data: string | Buffer) {
@@ -29,11 +29,10 @@ function readArtifact(dir: string) {
     const { binary, sourceHash, sha256, exports: names } = info ?? {}
     const match =
       typeof binary === "string" &&
-      /^([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\.(darwin-arm64|linux-(?:x64|arm64)-(?:gnu|musl))\.node$/.exec(
-        binary,
-      )
+      /^([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\.([\w-]+)\.node$/.exec(binary)
     if (
       !match ||
+      !isNativeTarget(match[2]) ||
       typeof sourceHash !== "string" ||
       !/^[0-9a-f]{64}$/.test(sourceHash) ||
       !Array.isArray(names) ||
@@ -43,7 +42,7 @@ function readArtifact(dir: string) {
     )
       throw fail("Expected a single native build with its original manifest.")
     const namespace = match[1]!,
-      target = match[2]!
+      target = match[2]
     const data = read(binary)
     if (targetOf(data) !== target || digest(data) !== sha256)
       throw fail("The native file does not match the target or checksum.")

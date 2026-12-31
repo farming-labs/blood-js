@@ -131,6 +131,24 @@ function elf(machine, libc) {
   return data
 }
 
+test("Mach-O selection distinguishes Intel and Apple silicon bundles from other file types", () => {
+  const data = Buffer.alloc(32)
+  data.writeUInt32LE(0xfeedfacf)
+  data.writeUInt32LE(8, 12)
+  data.writeUInt32LE(0x01000007, 4)
+  assert.equal(targetOf(data), "darwin-x64")
+  data.writeUInt32LE(0x0100000c, 4)
+  assert.equal(targetOf(data), "darwin-arm64")
+  assert.equal(targetOf(data.subarray(0, 31)), undefined)
+  data.writeUInt32LE(7, 4)
+  assert.equal(targetOf(data), undefined)
+  data.writeUInt32LE(0x01000007, 4)
+  for (const kind of [1, 2, 6]) {
+    data.writeUInt32LE(kind, 12)
+    assert.equal(targetOf(data), undefined)
+  }
+})
+
 test("ELF selection checks the dynamic dependency and rejects ambiguous or truncated files", () => {
   for (const [machine, arch] of [
     [62, "x64"],
@@ -194,6 +212,9 @@ test("a foreign header fixture tests packaging order and never executes as an ad
 test("the combined loader selects precisely one matching target or fails closed", () => {
   const binaries = {
     "darwin-arm64": "math.darwin-arm64.node",
+    "darwin-x64": "math.darwin-x64.node",
+    "win32-arm64": "math.win32-arm64.node",
+    "win32-x64": "math.win32-x64.node",
     "linux-x64-gnu": "math.linux-x64-gnu.node",
     "linux-arm64-gnu": "math.linux-arm64-gnu.node",
     "linux-arm64-musl": "math.linux-arm64-musl.node",
@@ -207,8 +228,11 @@ test("the combined loader selects precisely one matching target or fails closed"
     ["linux", "x64", undefined, "linux-x64-musl", ["/lib/ld-musl-x86_64.so.1"]],
     ["linux", "arm64", undefined, "linux-arm64-musl", ["/lib/libc.musl-aarch64.so.1"]],
     ["linux", "x64"],
-    ["darwin", "x64"],
-    ["win32", "x64"],
+    ["darwin", "x64", undefined, "darwin-x64"],
+    ["darwin", "ia32"],
+    ["win32", "x64", undefined, "win32-x64"],
+    ["win32", "arm64", undefined, "win32-arm64"],
+    ["win32", "ia32"],
   ]) {
     const loaded = []
     const sandbox = {

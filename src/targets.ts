@@ -1,5 +1,8 @@
 export const targets = [
   "darwin-arm64",
+  "darwin-x64",
+  "win32-x64",
+  "win32-arm64",
   "linux-x64-gnu",
   "linux-arm64-gnu",
   "linux-x64-musl",
@@ -69,15 +72,106 @@ function dependencies(data: Buffer) {
   return result
 }
 
+// Inspect the on-disk PE tables without loading a binary built for another host.
+function windowsTarget(data: Buffer): NativeTarget | undefined {
+  if (data.length < 64) return
+  const pe = data.readUInt32LE(60)
+  const opt = pe + 24
+  if (pe < 64 || opt + 128 > data.length || data.readUInt32LE(pe) !== 0x4550) return
+  const cpu = data.readUInt16LE(pe + 4)
+  if (cpu !== 0x8664 && cpu !== 0xaa64) return
+  if ((data.readUInt16LE(pe + 22) & 0x2002) !== 0x2002 || data.readUInt16LE(opt) !== 0x20b) return
+  const table = opt + data.readUInt16LE(pe + 20)
+  const count = data.readUInt16LE(pe + 6)
+  const directories = data.readUInt32LE(opt + 108)
+  const headerEnd = table + count * 40
+  if (
+    directories < 2 ||
+    opt + 112 + directories * 8 > table ||
+    !count ||
+    count > 96 ||
+    headerEnd > data.length
+  )
+    return
+  const sections: { address: number; size: number; offset: number; executable: boolean }[] = []
+  for (let i = 0; i < count; i++) {
+    const p = table + i * 40
+    const address = data.readUInt32LE(p + 12)
+    const raw = data.readUInt32LE(p + 16)
+    const offset = data.readUInt32LE(p + 20)
+    if (!raw) continue
+    if (offset < headerEnd || offset + raw > data.length) return
+    const size = Math.min(raw, data.readUInt32LE(p + 8) || raw)
+    const executable = (data.readUInt32LE(p + 36) & 0x20000000) !== 0
+    sections.push({ address, size, offset, executable })
+  }
+  function locate(address: number, bytes: number, code = false) {
+    if (!address || !bytes) return
+    for (const section of sections) {
+      if (code && !section.executable) continue
+      const rel = address - section.address
+      if (rel >= 0 && rel + bytes <= section.size) return section.offset + rel
+    }
+  }
+  function matches(address: number, name: string) {
+    const p = locate(address, name.length + 1)
+    return (
+      p !== undefined &&
+      data[p + name.length] === 0 &&
+      data.toString("latin1", p, p + name.length) === name
+    )
+  }
+  const exportRva = data.readUInt32LE(opt + 112)
+  const exportSize = data.readUInt32LE(opt + 116)
+  const importSize = data.readUInt32LE(opt + 124)
+  const exports = locate(exportRva, exportSize)
+  const imports = locate(data.readUInt32LE(opt + 120), importSize)
+  if (exports === undefined || imports === undefined || exportSize < 40 || importSize < 40) return
+  let node = false
+  for (let p = imports; p + 20 <= imports + importSize; p += 20) {
+    const name = data.readUInt32LE(p + 12)
+    if (!name) break
+    if (matches(name, "node.exe")) {
+      const firstThunk = locate(data.readUInt32LE(p + 16), 8)
+      node = firstThunk !== undefined && data.readBigUInt64LE(firstThunk) !== 0n
+      break
+    }
+  }
+  if (!node) return
+  const functions = data.readUInt32LE(exports + 20)
+  const length = data.readUInt32LE(exports + 24)
+  const entries = locate(data.readUInt32LE(exports + 28), functions * 4)
+  const names = locate(data.readUInt32LE(exports + 32), length * 4)
+  const ordinals = locate(data.readUInt32LE(exports + 36), length * 2)
+  if (entries === undefined || names === undefined || ordinals === undefined || length > functions)
+    return
+  const required = new Set(["napi_register_module_v1", "node_api_module_get_api_version_v1"])
+  for (let i = 0; i < length && required.size; i++) {
+    const address = data.readUInt32LE(names + i * 4)
+    for (const name of required) {
+      if (!matches(address, name)) continue
+      const ordinal = data.readUInt16LE(ordinals + i * 2)
+      if (ordinal >= functions) return
+      const fn = data.readUInt32LE(entries + ordinal * 4)
+      // An address inside the export directory forwards to a different DLL.
+      if ((fn >= exportRva && fn < exportRva + exportSize) || locate(fn, 1, true) === undefined)
+        return
+      required.delete(name)
+    }
+  }
+  if (!required.size) return cpu === 0x8664 ? "win32-x64" : "win32-arm64"
+}
+
 export function targetOf(bytes: Uint8Array): NativeTarget | undefined {
   const data = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   if (data.length < 32) return
-  if (
-    data.readUInt32LE(0) === 0xfeedfacf &&
-    data.readUInt32LE(4) === 0x0100000c &&
-    data.readUInt32LE(12) === 8
-  )
-    return "darwin-arm64"
+  if (data.readUInt16LE(0) === 0x5a4d) return windowsTarget(data)
+  if (data.readUInt32LE(0) === 0xfeedfacf && data.readUInt32LE(12) === 8) {
+    const cpu = data.readUInt32LE(4)
+    if (cpu === 0x0100000c) return "darwin-arm64"
+    if (cpu === 0x01000007) return "darwin-x64"
+    return
+  }
   if (
     data.readUInt32BE(0) !== 0x7f454c46 ||
     data[4] !== 2 ||

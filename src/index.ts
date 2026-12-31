@@ -31,7 +31,7 @@ export interface WasmBuildOptions {
 }
 
 export interface BuildOptions extends WasmBuildOptions {
-  /** Native destination. Defaults to the running host. Cross-build Linux with Zig. */
+  /** Native destination. Defaults to the running host. Experimental Windows builds require BLOOD_WINDOWS_SDK. */
   target?: NativeTarget
   /** Functions to run on Node's worker pool and expose as Promises. */
   async?: readonly string[]
