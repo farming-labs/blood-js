@@ -2,6 +2,9 @@
 
 **Compile [Blood](https://github.com/anomalyco/blood) functions into native Node.js addons with TypeScript declarations.**
 
+> [!WARNING]
+> The API and generated package format may change before 1.0.
+
 Import a `.blood` file during development. Ship a `.node` binary with ESM and CommonJS entry points. Your app runs the compiled code without the Blood toolchain or a JavaScript fallback.
 
 ```blood
@@ -32,7 +35,7 @@ node --import blood-js/register examples/direct.mjs
 
 The first import compiles [math.blood](https://github.com/farming-labs/blood-js/blob/main/examples/math.blood) locally. The example prints `42`, `Hello, JS!` and `6n`. Restart Node after editing the source. Only compile code you trust. A native addon runs with your process's privileges.
 
-To use the CLI in another project, [pack and install the local builder](https://github.com/farming-labs/blood-js/blob/main/docs/deployment.md#use-the-cli-in-another-project).
+For an existing project, download the builder from [GitHub Releases](https://github.com/farming-labs/blood-js/releases) and [verify and install the tarball](https://github.com/farming-labs/blood-js/blob/main/docs/deployment.md#use-the-cli-in-another-project).
 
 ## Build for production
 
@@ -62,7 +65,28 @@ Ship the whole output directory for the target OS, CPU and system libraries. Che
 | Return an owned vector         | [An external vector](https://github.com/farming-labs/blood-js/blob/main/examples/owned.blood)            |
 | Select a range for reading     | [An external slice](https://github.com/farming-labs/blood-js/blob/main/examples/snapshot.blood)          |
 
-External results keep their own storage. Use a [plain slice result](https://github.com/farming-labs/blood-js/blob/main/examples/slices.blood) when you need to transfer the buffer to another worker. The [benchmarks](https://github.com/farming-labs/blood-js/blob/main/bench/README.md) compare release addons with napi-rs and include full reads and overwrites.
+External results keep their own storage. Use a [plain slice result](https://github.com/farming-labs/blood-js/blob/main/examples/slices.blood) when you need to transfer the buffer to another worker.
+
+## Benchmarks
+
+Both addons allocate a fresh, writable Node.js Buffer and copy **32 MiB + 13 bytes** before returning. The read compares every byte with the input. The overwrite fills the whole copy with `42`.
+
+Wall time per call in **milliseconds, median / p95**. Lower is faster.
+
+| Host        | Work             |       blood-js |         napi-rs | Paired ratio |
+| ----------- | ---------------- | -------------: | --------------: | -----------: |
+| Linux x64   | Copy             | 7.643 / 10.049 | 15.546 / 16.712 |       2.036× |
+| Linux x64   | Copy + read      | 8.828 / 10.920 | 17.143 / 18.123 |       1.934× |
+| Linux x64   | Copy + overwrite | 8.268 / 10.070 | 16.716 / 17.769 |       2.016× |
+| macOS arm64 | Copy             |  2.557 / 4.709 |   3.591 / 6.936 |       1.443× |
+| macOS arm64 | Copy + read      |  3.831 / 5.810 |   4.669 / 7.058 |       1.228× |
+| macOS arm64 | Copy + overwrite |  3.285 / 5.533 |   4.174 / 7.376 | Inconclusive |
+
+The ratio compares napi-rs time with Blood time in paired runs. The macOS overwrite difference fell within the variation between repeats. Faster copies can cost more CPU. On Linux, copy and overwrite used **24.00 ms** of median process CPU time with Blood and **18.97 ms** with napi-rs.
+
+These [release builds](https://github.com/farming-labs/blood-js/actions/runs/52947343054) used Blood 0.0.27 and napi-rs 3.18.0 on an AMD EPYC 9V74 (Node 24.22.3) and a virtual Apple M1 (Node 24.24.0). Each case ran 8 warmup batches and 1,922 timed batches per addon. Results vary with size and host. At 1 MiB, all three comparisons were inconclusive on both hosts.
+
+Run `pnpm bench --eager` with Rust installed. See the [method, smaller inputs and repeat runs](https://github.com/farming-labs/blood-js/blob/main/bench/README.md#compare-eager-copies).
 
 ## Guides
 

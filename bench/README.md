@@ -140,6 +140,27 @@ The starting size for parallel copies is 8 MiB. Read wall time alongside process
 
 ### Hosted results
 
+The [README](../README.md#benchmarks) shows the fifth run on each host. The table below keeps all five revisions separate. Each link opens one job with its hardware, toolchain, median, p95, same-addon spread and CPU results. The Rust reference and timing code stayed the same. The fifth run includes a Linux fix for joining helper threads.
+
+Each cell is the [paired ratio](#how-to-read-the-numbers) of napi-rs time to Blood time. Both sizes include an extra 13 bytes. Read and overwrite include the copy. A dagger (†) marks an inconclusive result.
+
+| Job                                                                                           | 8 MiB copy |     Read | Overwrite | 32 MiB copy |     Read | Overwrite |
+| --------------------------------------------------------------------------------------------- | ---------: | -------: | --------: | ----------: | -------: | --------: |
+| [Linux 1](https://github.com/farming-labs/blood-js/actions/runs/52944366186/job/163918160809) |   1.388× † | 1.193× † |  1.166× † |      2.099× |   1.971× |    2.024× |
+| [macOS 1](https://github.com/farming-labs/blood-js/actions/runs/52944366186/job/163918160619) |     1.571× | 1.103× † |    1.206× |      1.591× |   1.244× |    1.296× |
+| [Linux 2](https://github.com/farming-labs/blood-js/actions/runs/52946296816/job/163924603980) |     1.728× |   1.221× |    1.209× |      2.008× |   1.727× |    1.763× |
+| [macOS 2](https://github.com/farming-labs/blood-js/actions/runs/52946296816/job/163924604058) |     1.424× | 1.163× † |    1.261× |      1.523× |   1.285× |    1.399× |
+| [Linux 3](https://github.com/farming-labs/blood-js/actions/runs/52946471513/job/163925185318) |   1.368× † | 1.165× † |  1.141× † |      1.999× |   1.968× |    2.013× |
+| [macOS 3](https://github.com/farming-labs/blood-js/actions/runs/52946471513/job/163925184578) |     1.437× | 1.184× † |  1.214× † |      1.689× |   1.244× |    1.469× |
+| [Linux 4](https://github.com/farming-labs/blood-js/actions/runs/52946778321/job/163926212649) |     1.672× | 1.114× † |  1.118× † |      2.079× | 1.493× † |  1.497× † |
+| [macOS 4](https://github.com/farming-labs/blood-js/actions/runs/52946778321/job/163926212295) |     1.510× |   1.239× |    1.330× |      1.665× |   1.265× |    1.435× |
+| [Linux 5](https://github.com/farming-labs/blood-js/actions/runs/52947343054/job/163928092244) |   1.026× † | 0.948× † |  0.968× † |      2.036× |   1.934× |    2.016× |
+| [macOS 5](https://github.com/farming-labs/blood-js/actions/runs/52947343054/job/163928092324) |     1.338× | 1.165× † |    1.171× |      1.443× |   1.228× |  1.275× † |
+
+At 32 MiB + 13 bytes, Blood finished sooner by more than the measured variation in 10 of 10 copy jobs, 9 of 10 reads and 8 of 10 overwrites. At 8 MiB + 13 bytes, the counts fell to 7, 2 and 5. All remaining comparisons in the table were inconclusive. In Linux run 5, for example, copying and overwriting 8 MiB + 13 bytes took 564 µs with Blood and 550 µs with napi-rs, with a 51.6% same-addon spread.
+
+### First run
+
 The [Linux x64 report](eager-linux.md) ([CI job](https://github.com/farming-labs/blood-js/actions/runs/52944366186/job/163918160809)) and [macOS arm64 report](eager-macos.md) ([CI job](https://github.com/farming-labs/blood-js/actions/runs/52944366186/job/163918160619)) use the standard run. Each case has eight warmups and 1,922 measured batches per addon. Both large sizes include 13 extra bytes. Times below are wall-clock median / p95 in milliseconds. Ratios use mirrored pairs, so they can differ from the ratio of the two medians.
 
 | Host        | Size          | Operation          |         napi-rs |          Blood | Paired ratio | A/A p95 |

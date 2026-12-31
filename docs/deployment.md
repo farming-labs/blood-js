@@ -7,28 +7,30 @@ Start on Apple silicon or Linux x64 or arm64 with glibc. Build for [Intel macOS]
 1. Install Node.js with its development headers. Use Node 22.15 or newer on the 22.x line, or Node 23.5 or newer. Use pnpm 10.9 to work on this repository.
 2. Install [Blood 0.0.27](https://github.com/anomalyco/blood/releases/tag/v0.0.27) with its matching standard library. Check `blood --version`. The builder checks `BLOOD_BIN`, then `PATH`, then `~/.blood/bin/blood`.
 3. Install Clang 16 or newer for Blood. On macOS use the Command Line Tools. On Ubuntu install Clang, LLD and the build-essential packages. Set `BLOOD_CC` to the Clang executable if it is outside `PATH`. The Node adapter uses `cc` unless you set `CC`. Set `NODE_INCLUDE_DIR` to the directory containing `node_api.h` if your headers live outside the Node installation.
-4. Run `pnpm install --frozen-lockfile` and `pnpm build` in this repository.
+4. If you build the CLI from source, run `pnpm install --frozen-lockfile` and `pnpm build` in this repository.
 
 Native builds use the Blood compiler's generic CPU selection unless you set `BLOOD_CPU`. The generated package uses Node-API 8. The operating system, architecture and system library versions still matter. Build on your deployment image or the oldest compatible target you support.
 
 ### Use the CLI in another project
 
-Pack this repository after installing the development dependencies. The builder package includes its compiled modules, declarations, native headers and build scripts. It excludes generated addons. When adding a module or native file, update `files` in [package.json](../package.json) and run the [tarball test](../test/pack.test.mjs).
+Download `blood-js-0.2.0.tgz` and `SHA256SUMS` from [GitHub Releases](https://github.com/farming-labs/blood-js/releases) into your app directory. Verify the checksum before installing the builder as a development dependency.
 
 ```sh
-pnpm pack --pack-destination /tmp
+grep '  blood-js-0\.2\.0\.tgz$' SHA256SUMS | shasum -a 256 -c - &&
+  pnpm add -D ./blood-js-0.2.0.tgz
 ```
 
-Install the tarball path printed by that command in your app. For example, from the app root with the initial package version, run the following.
+Create, build and test an addon.
 
 ```sh
-pnpm add -D /tmp/blood-js-0.1.0.tgz
 pnpm exec blood-js new math
 pnpm exec blood-js build math/src/lib.blood --release -o math/dist
 node --test math/test.mjs
 ```
 
-To upgrade, rebuild the tarball and install its new path. To remove the builder, run `pnpm remove blood-js`. The generated package continues to work on its own.
+To try local changes, run `pnpm pack --pack-destination /tmp` in the builder repository and install the printed tarball path in the app. The builder includes compiled modules, declarations, native headers and build scripts. It excludes generated addons. When adding a module or native file, update `files` in [package.json](../package.json) and run the [tarball test](../test/pack.test.mjs).
+
+To upgrade, verify and install the new tarball. To remove the builder, run `pnpm remove blood-js`. The generated package continues to work on its own.
 
 ## Deploy just the addon
 
