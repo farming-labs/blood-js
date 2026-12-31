@@ -301,3 +301,11 @@
 **Scope.** Use the same immediate copy as numeric typed rows. Validate the current view, then append its element count and visible bytes before reading the next JS property. The list owns the copy. Keep text conversion and the list wire format unchanged.
 
 **Verification.** Count the temporary allocations for pairs of large buffers, data views and clamped arrays. Test a later getter that detaches the preceding input, independent results, empty rows, shared backing stores and queued lists. Exercise the packed addon.
+
+## D037. Capture owned vectors before reentering JavaScript.
+
+**Problem.** A synchronous binding that reads properties or accepts a callback stages a numeric input in C. Blood then copies that temporary into a private vector. A borrowed pointer cannot survive a getter that transfers the backing store.
+
+**Scope.** Reuse the D033 snapshot for owned numeric inputs and byte containers whenever a native call cannot borrow its inputs for the whole validation step. Capture the visible range before the next argument. Drop an unconsumed owner on any failure. Preserve the native fallback when handles are exhausted, the C copy for borrowed slices, the direct path for plain calls and the WebAssembly ABI.
+
+**Verification.** Count full-size allocations in release addons before and after. Detach a view from a getter and a callback. Exercise missing and empty vectors, a later validation failure, nested calls, callback exceptions, traps, handle exhaustion and a packed consumer.

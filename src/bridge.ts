@@ -1,5 +1,6 @@
 import {
   binding,
+  canBorrowInputs,
   direct,
   isOpaque,
   classes,
@@ -294,18 +295,20 @@ export function renderBridge(
   const callbacks: Imports = new Map()
   const lists = new Map<string, { name: string; source: string }>()
   const snapshots = new Set<Numeric>()
-  const wrappers = mod.functions.map((fn, i) =>
-    wrapper(
-      binding(fn),
+  const wrappers = mod.functions.map((fn, i) => {
+    const bound = binding(fn)
+    const async = asyncNames?.has(fn.name) ?? !!fn.async
+    return wrapper(
+      bound,
       i,
       mod.namespace,
       imports,
       callbacks,
       lists,
       wasm,
-      !wasm && (asyncNames?.has(fn.name) ?? fn.async) ? snapshots : undefined,
-    ),
-  )
+      !wasm && !canBorrowInputs(bound, async) ? snapshots : undefined,
+    )
+  })
   const symbols = mod.functions.map((_, i) => `bj_fn_${i}`)
   const sections = [`namespace ${mod.namespace}.blood_js_bridge`]
   for (const owner of classes(mod)) {

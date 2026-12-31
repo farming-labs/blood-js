@@ -22,15 +22,25 @@ test("only plain synchronous input views can skip staging", () => {
   assert.match(generate(copy), /bj_borrow_array\(env, argv\[0\]/)
   assert.doesNotMatch(generate(copy), /free\(v0\.data\)/)
   assert.match(generate("pub fn f(a:[f64],b:f64)->f64 { b }"), /bj_borrow_array\(env, argv\[0\]/)
-  for (const addon of [
-    generate(copy, ["copy"]),
-    generate(callback),
-    generate(getter),
-    generate(callback.replace("[u8]", "Vec<u8>").replace("data.to_vec()", "data.clone()")),
-    generate(getter.replace("[u8]", "Vec<u8>").replace("data.to_vec()", "data.clone()")),
-  ]) {
+  for (const addon of [generate(copy, ["copy"]), generate(callback), generate(getter)]) {
     assert.match(addon, /bj_read_array\(env, argv\[0\]/)
     assert.doesNotMatch(addon, /bj_borrow_array/)
+  }
+})
+
+test("reentrant calls capture owned inputs before reading another property", () => {
+  for (const fn of [getter, callback]) {
+    const code = fn.replace("[u8]", "Vec<u8>").replace("data.to_vec()", "data.clone()")
+    const mod = parseModule("namespace views\n" + code)
+    const addon = renderAddon(mod, new Set())
+    assert.match(
+      addon,
+      /bj_borrow_array\(env, argv\[0\], "data", &view, .* && bj_capture_u8\(env, view, &v0, &v1\)/,
+    )
+    assert.match(addon, /if \(v1\) bj_vector_drop_u8\(v1\)/)
+    assert.doesNotMatch(addon, /bj_read_array|bj_borrow_array\(env, argv\[0\], "data", &v0/)
+    assert.match(renderBridge(mod).bridge, /blood_js_take_u8\(bj_arg\d+, mut bj_snapshot\d+\)/)
+    assert.doesNotMatch(renderBridge(mod, true).bridge, /bj_snapshot|try_box_into_inner/)
   }
 })
 
@@ -65,6 +75,9 @@ test("views honor offsets and snapshots survive reentrant detachment", async (t)
       vector,
       "pub fn later(data: Vec<u8>, check: Check) -> Vec<u8> { assert check.ready; data.clone() }",
       "pub fn notify(data: Vec<u8>, run: () -> bool) -> Vec<u8> { assert run(); data.clone() }",
+      "pub struct Record { pub bytes: Vec<u8>, pub count: i32 }",
+      "pub fn checked(record: Record) -> Vec<u8> { assert record.count == 2i32; record.bytes.clone() }",
+      "pub fn optional(data: Option<Vec<u8>>, check: Check) -> Option<Vec<u8>> { assert check.ready; data.clone() }",
     ].join("\n"),
   )
   const api = createRequire(import.meta.url)(
@@ -131,6 +144,48 @@ test("views honor offsets and snapshots survive reentrant detachment", async (t)
     api.later(e, {
       get ready() {
         return detach(e)
+      },
+    }),
+    expected,
+  )
+  const failed = new Error("interrupted")
+  const fail = () => {
+    throw failed
+  }
+  assert.throws(
+    () => api.notify(view(), fail),
+    (error) => error === failed,
+  )
+  assert.throws(
+    () =>
+      api.checked({
+        bytes: view(),
+        get count() {
+          return fail()
+        },
+      }),
+    (error) => error === failed,
+  )
+  assert.throws(() => api.checked({ bytes: view(), count: null }), { code: "ERR_INVALID_ARG_TYPE" })
+  assert.throws(() => api.checked({ bytes: view(), count: 1 }), { code: "ERR_BLOOD_TRAP" })
+  const outer = view()
+  assert.deepEqual(
+    api.checked({
+      bytes: outer,
+      get count() {
+        detach(outer)
+        return api.notify(view(), () => true).length
+      },
+    }),
+    expected,
+  )
+  assert.equal(api.optional(null, { ready: true }), null)
+  assert.deepEqual(api.optional(Buffer.alloc(0), { ready: true }), Buffer.alloc(0))
+  const present = view()
+  assert.deepEqual(
+    api.optional(present, {
+      get ready() {
+        return detach(present)
       },
     }),
     expected,

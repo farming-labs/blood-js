@@ -277,6 +277,24 @@ export function exportedNames(mod: BloodModule) {
   return names
 }
 
+export function canBorrowInputs(fn: Binding, async: boolean) {
+  // A later getter or callback can detach an earlier argument before Blood reads it.
+  return (
+    !async &&
+    !fn.member &&
+    fn.params.every(
+      ({ value }) =>
+        value.kind === "leaf" &&
+        !value.callback &&
+        !value.reference &&
+        !value.opaque &&
+        !value.json &&
+        !value.encoding &&
+        !value.list,
+    )
+  )
+}
+
 export function snapshotElement(value: Leaf) {
   return value.owned && !value.encoding ? value.element : undefined
 }

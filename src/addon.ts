@@ -1,5 +1,6 @@
 import {
   binding,
+  canBorrowInputs,
   classes,
   externalElements,
   snapshotElement,
@@ -132,20 +133,7 @@ function renderFunction(
     if (!lists.has(spec)) lists.set(spec, "bj_list_" + lists.size)
     return "&" + lists.get(spec)
   }
-  // A later getter or callback can detach an earlier argument before Blood reads it.
-  const canBorrow =
-    !async &&
-    !fn.member &&
-    fn.params.every(
-      ({ value }) =>
-        value.kind === "leaf" &&
-        !value.callback &&
-        !value.reference &&
-        !value.opaque &&
-        !value.json &&
-        !value.encoding &&
-        !value.list,
-    )
+  const canBorrow = canBorrowInputs(fn, async)
   const borrowed: string[] = []
   const prefix = async ? "call->" : ""
   const fields: string[] = []
@@ -226,7 +214,7 @@ function renderFunction(
     if (type === "()") throw new TypeError("A unit parameter has no runtime value.")
     const bytes = type === "str" || type === "array"
     const ref = field(bytes ? "bj_bytes" : scalarCType(type))
-    const snapshot = async && snapshotElement(value)
+    const snapshot = !canBorrow && snapshotElement(value)
     const params = `env, ${source}, "${path}", &${snapshot ? "view" : ref}`
     let read = value.opaque
       ? `bj_read_opaque(${params}, ${table()}, BJ_${value.opaque})`
@@ -235,7 +223,7 @@ function renderFunction(
     if (value.json)
       read = `bj_read_json(${params}, ${jsonKind(value.json.element)}, ${value.json.depth})`
     if (value.list) read = `bj_read_list(${params}, ${list(value)}, ${table()})`
-    // A worker's temporary view lives only until capture in this same check.
+    // Capture the view before another argument can reenter JavaScript.
     const borrow = canBorrow && element
     if (mutable && !borrow) throw new TypeError("Mutable slices require a synchronous borrow.")
     // Bound local UTF-8 storage even for signatures with many strings.
@@ -249,7 +237,7 @@ function renderFunction(
       const reader = borrow || snapshot ? "borrow" : "read"
       const [c, js, kind] = numeric[element]
       if (value.view === "ArrayBuffer" || value.view === "DataView")
-        read = `bj_${reader}_buffer(${params}, ${value.view === "DataView"})`
+        read = `bj_borrow_buffer(${params}, ${value.view === "DataView"})`
       else if (value.view === "Uint8ClampedArray")
         read = `bj_${reader}_array(${params}, napi_uint8_clamped_array, 1, "a Uint8ClampedArray")`
       else read = `bj_${reader}_array(${params}, ${kind}, sizeof(${c}), "a ${js}")`
@@ -391,6 +379,7 @@ function renderFunction(
     return `${callback} {
     ${argv}
     ${fields.join("\n    ")}
+    ${captureView ? "bj_bytes view;" : ""}
     napi_value value = NULL;
     ${ctor ? `napi_value receiver; if (!bj_new_target(env, info, &receiver, &bj_type_${owner})) return NULL;` : method ? "bj_instance *instance = bj_receiver(env, info, false); if (!instance) return NULL; instance->busy = true;" : ""}
     if (${read}) {

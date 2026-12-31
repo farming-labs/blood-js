@@ -252,6 +252,19 @@ static inline bool bj_copy_array(napi_env env, bj_bytes view, size_t width, bj_b
     return true;
 }
 
+// The call owns the snapshot until Blood takes it or validation fails.
+#define BJ_CAPTURE(tag, type)                                                                \
+    static bool bj_capture_##tag(napi_env env, bj_bytes view, bj_bytes *fallback,             \
+                                 uint64_t *owner) {                                           \
+        if (!view.len) return true;                                                          \
+        *owner = bj_snapshot_##tag(view.data, view.len);                                      \
+        if (blood_last_trap_code() != 0) {                                                   \
+            napi_throw_error(env, "ERR_BLOOD_TRAP", blood_last_trap_msg());                   \
+            return false;                                                                    \
+        }                                                                                    \
+        return *owner || bj_copy_array(env, view, sizeof(type), fallback);                    \
+    }
+
 static inline bool bj_read_array(napi_env env, napi_value value, const char *name, bj_bytes *out,
                                  napi_typedarray_type expected, size_t width, const char *description) {
     bj_bytes view;
@@ -279,12 +292,6 @@ static inline bool bj_borrow_buffer(napi_env env, napi_value value, const char *
     if (bytes.len && !bytes.data) return bj_invalid(env, name, "an attached buffer", false);
     *out = bytes;
     return true;
-}
-
-static inline bool bj_read_buffer(napi_env env, napi_value value, const char *name, bj_bytes *out,
-                                  bool dataview) {
-    bj_bytes view;
-    return bj_borrow_buffer(env, value, name, &view, dataview) && bj_copy_array(env, view, 1, out);
 }
 
 static inline napi_value bj_make_buffer(napi_env env, bj_bytes x, bool dataview);
