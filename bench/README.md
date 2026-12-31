@@ -138,6 +138,25 @@ The inputs are one-byte-offset views of 4 KiB, 1 MiB, 8 MiB + 13 bytes and 32 Mi
 
 The starting size for parallel copies is 8 MiB. Read wall time alongside process CPU time. The latter includes helpers, collection and other process activity. Save the Markdown report and JSON samples in `.blood-js/bench` before repeating a run. Smaller buffers, busy machines and single-core deployments can favor a single-threaded copy.
 
+### Hosted results
+
+The [Linux x64 report](eager-linux.md) ([CI job](https://github.com/farming-labs/blood-js/actions/runs/52944366186/job/163918160809)) and [macOS arm64 report](eager-macos.md) ([CI job](https://github.com/farming-labs/blood-js/actions/runs/52944366186/job/163918160619)) use the standard run. Each case has eight warmups and 1,922 measured batches per addon. Both large sizes include 13 extra bytes. Times below are wall-clock median / p95 in milliseconds. Ratios use mirrored pairs, so they can differ from the ratio of the two medians.
+
+| Host        | Size          | Operation          |         napi-rs |          Blood | Paired ratio | A/A p95 |
+| ----------- | ------------- | ------------------ | --------------: | -------------: | -----------: | ------: |
+| Linux x64   | 8 MiB + 13 B  | Copy               |   0.700 / 4.016 |  0.510 / 2.506 |       1.388× |  124.4% |
+| Linux x64   | 8 MiB + 13 B  | Copy and overwrite |   1.118 / 4.594 |  0.953 / 2.770 |       1.166× |   19.5% |
+| Linux x64   | 32 MiB + 13 B | Copy               | 18.325 / 19.667 | 8.842 / 11.939 |       2.099× |   27.8% |
+| Linux x64   | 32 MiB + 13 B | Copy and overwrite | 19.720 / 20.932 | 9.697 / 12.648 |       2.024× |   11.0% |
+| macOS arm64 | 8 MiB + 13 B  | Copy               |   1.039 / 2.278 |  0.683 / 1.896 |       1.571× |   21.6% |
+| macOS arm64 | 8 MiB + 13 B  | Copy and overwrite |   0.931 / 1.685 |  0.786 / 1.408 |       1.206× |   15.5% |
+| macOS arm64 | 32 MiB + 13 B | Copy               |   3.552 / 6.672 |  2.302 / 4.617 |       1.591× |   28.9% |
+| macOS arm64 | 32 MiB + 13 B | Copy and overwrite |   4.063 / 7.333 |  3.198 / 5.210 |       1.296× |   18.9% |
+
+At 32 MiB, the eager slice beat the Rust vector for copying, reading and overwriting on both hosts. At 8 MiB, only the Mac's copy and overwrite cleared the noise check. All three Linux comparisons at that size were inconclusive. The full reports include smaller inputs, the Blood vector baseline and process CPU.
+
+Parallel copies can cost more CPU. For example, at 32 MiB the median process CPU for a copy and overwrite rose from 23.51 to 28.51 ms on Linux and from 4.24 to 7.07 ms on macOS. Measure your workload under load before enabling eager copies on multiple concurrent calls.
+
 ## Compare external slice snapshots
 
 Run `pnpm bench --snapshot` or `pnpm bench --snapshot --extended`. All three implementations return a new writable Node Buffer from the same one-byte-offset input. The [Rust addon](reference/src/lib.rs) and [Blood vector](../examples/owned.blood) eagerly copy into a vector. The [Blood slice](../examples/snapshot.blood) returns a snapshot of the selected range. All three results have a zero offset, an exact-length backing store and the same transfer restrictions. Preflight checks every byte and verifies that changing the input or one of two live results leaves the other result intact.
