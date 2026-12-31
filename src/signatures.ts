@@ -109,6 +109,7 @@ type Settings = {
   awaited?: boolean
   tasks?: boolean
   externalBuffer?: boolean
+  eager?: boolean
   types?: Token
 }
 
@@ -142,6 +143,7 @@ function annotation(source: string, start: number, fail: Fail) {
         if (word === "async" && !settings.async) settings.async = true
         else if (word === "await" && !settings.awaited) settings.awaited = true
         else if (word === "external" && !settings.externalBuffer) settings.externalBuffer = true
+        else if (word === "eager" && !settings.eager) settings.eager = true
         else if (word === "tasks" && !settings.tasks) settings.tasks = true
         else if ((word === "get" || word === "set") && !settings.access) settings.access = word
         else if (word.startsWith("name=") && !settings.alias && isExportName(word.slice(5)))
@@ -560,7 +562,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
 
   function parseBinding(
     docs: string[],
-    { alias, access, async, awaited, tasks, externalBuffer, types }: Settings,
+    { alias, access, async, awaited, tasks, externalBuffer, eager, types }: Settings,
     before: number,
   ) {
     const start = tokens[cursor]?.start ?? source.length
@@ -744,6 +746,11 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     const externalElement = externalBuffer
       ? (vectorElement(result) ?? sliceElement(result))
       : undefined
+    if (eager && (!externalBuffer || member || !sliceElement(result)))
+      fail(
+        start,
+        "Use `@js external eager` on a free function returning an input-backed numeric slice.",
+      )
     if (externalBuffer && (member || !externalElement))
       fail(
         start,
@@ -752,6 +759,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     functions.push({
       name: publicName,
       ...(externalElement && { externalElement }),
+      ...(eager && { eager }),
       ...(publicName !== id && { bloodName: id }),
       ...(docs.length && { docs }),
       ...(typeArgs && { typeArgs }),

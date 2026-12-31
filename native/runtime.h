@@ -326,7 +326,8 @@ void bj_none(uint64_t ctx) {
 }
 
 // Copy while Blood owns the slice. The worker must never call Node-API.
-static void bj_copy(uint64_t ctx, const void *data, size_t len, size_t width) {
+static inline void bj_copy_with(uint64_t ctx, const void *data, size_t len, size_t width,
+                                void *(*transfer)(void *, const void *, size_t)) {
     bj_slot *out = (bj_slot *)(uintptr_t)ctx;
     if (len > SIZE_MAX / width || (len && !data)) {
         if (out->destination == BJ_OUTPUT_STAGED) out->bytes.failed = true;
@@ -345,9 +346,13 @@ static void bj_copy(uint64_t ctx, const void *data, size_t len, size_t width) {
         out->bytes.failed = true;
         return;
     }
-    if (len) memcpy(copy, data, len * width);
+    if (len) transfer(copy, data, len * width);
     free(out->bytes.data);
     out->bytes = (bj_bytes){ .data = copy, .len = len };
+}
+
+static void bj_copy(uint64_t ctx, const void *data, size_t len, size_t width) {
+    bj_copy_with(ctx, data, len, width, memcpy);
 }
 
 static inline bool bj_read_enum(napi_env env, napi_value value, const char *name,

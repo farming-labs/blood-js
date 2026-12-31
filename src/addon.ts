@@ -167,7 +167,7 @@ function renderFunction(
   }
   const sliceResult =
     fn.externalElement && fn.result.kind === "leaf" && !fn.result.owned
-      ? field("bj_slice")
+      ? field("bj_slice", fn.eager ? "{ .eager = true }" : "{0}")
       : undefined
   const slices: { range: string; mutable: boolean }[] = []
   function input(value: Shape, source: string, path: string, mutable = false) {
@@ -432,7 +432,7 @@ function renderFunction(
 
 static bool ${id}_read(napi_env env, napi_callback_info info, void *data) {
     ${call}
-    ${argv}
+    ${fn.eager && sliceResult ? `${sliceResult}.eager = true;\n    ` : ""}${argv}
     ${captureView ? "bj_bytes view;" : ""}
     return ${read};
 }
@@ -476,6 +476,7 @@ export function renderAddon(
   )
   const external = [
     ...(vectors.length ? ['#include "vector.h"', ...vectors] : []),
+    ...(mod.functions.some((fn) => fn.eager) ? ["#define BJ_EAGER_SLICES"] : []),
     ...(slices.length ? ['#include "snapshot.h"', ...slices] : []),
   ].join("\n")
   if (mode === "imports")

@@ -48,12 +48,8 @@ export function checkIndependent(addons, sets, transferableBefore = false) {
   }
 }
 
-export function copyCases() {
-  return [
-    [4096, 256],
-    [1048576, 2],
-    [8388621, 1],
-  ].map(([size, count]) => {
+export function copyCases(extra = []) {
+  return [[4096, 256], [1048576, 2], [8388621, 1], ...extra].map(([size, count]) => {
     const storage = Buffer.alloc(size + 4)
     for (let i = 0; i < storage.length; i++) storage[i] = i % 251
     return { name: "copy-" + size, bytes: storage.subarray(1, size + 1), count }

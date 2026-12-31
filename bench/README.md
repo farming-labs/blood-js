@@ -130,6 +130,14 @@ The two Linux x64 extended runs used Node 24 and an AMD EPYC 9V74. In the [first
 
 On pushes to the default branch, the Linux x64 job runs the extended comparison on Node 24. Its summary records all outcomes, including inconclusive results. A wrong answer fails CI. Timing differences do not.
 
+## Compare eager copies
+
+Run `pnpm bench --eager` or `pnpm bench --eager --extended`. Each addon creates a new writable Buffer. The [eager slice](../examples/eager.blood) copies every byte before returning. The [owned vector](../examples/owned.blood) is the Blood baseline. Both use the same [Rust vector reference](reference/src/lib.rs) as the snapshot comparison. Preflight checks every byte, independent writes, two live results and matching transfer restrictions.
+
+The inputs are one-byte-offset views of 4 KiB, 1 MiB, 8 MiB + 13 bytes and 32 MiB + 13 bytes. Copy consumes the size and endpoints. Read compares all bytes to the source. Overwrite calls `.fill(42)` on the entire new result. Each measurement includes the allocation and copy. The caller can still use or modify the original input.
+
+The starting size for parallel copies is 8 MiB. Read wall time alongside process CPU time. The latter includes helpers, collection and other process activity. Save the Markdown report and JSON samples in `.blood-js/bench` before repeating a run. Smaller buffers, busy machines and single-core deployments can favor a single-threaded copy.
+
 ## Compare external slice snapshots
 
 Run `pnpm bench --snapshot` or `pnpm bench --snapshot --extended`. All three implementations return a new writable Node Buffer from the same one-byte-offset input. The [Rust addon](reference/src/lib.rs) and [Blood vector](../examples/owned.blood) eagerly copy into a vector. The [Blood slice](../examples/snapshot.blood) returns a snapshot of the selected range. All three results have a zero offset, an exact-length backing store and the same transfer restrictions. Preflight checks every byte and verifies that changing the input or one of two live results leaves the other result intact.

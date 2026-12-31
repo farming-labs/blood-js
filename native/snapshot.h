@@ -37,16 +37,72 @@ static bool bj_copy_pages(bj_vector *out, const void *data, size_t len, size_t w
 }
 #endif
 
+#if defined(BJ_EAGER_SLICES) && (defined(__APPLE__) || (defined(__linux__) && !defined(__ANDROID__)))
+#ifdef __APPLE__
+#include <dispatch/dispatch.h>
+#else
+#include <pthread.h>
+#endif
+
+typedef struct {
+    uint8_t *dst;
+    const uint8_t *src;
+    size_t size;
+    _Atomic size_t next;
+} bj_copy_job;
+
+static void bj_copy_blocks(void *ctx, size_t index) {
+    (void)index;
+    bj_copy_job *job = ctx;
+    const size_t block = 64 * 1024;
+    // Claim disjoint blocks so the caller can finish the copy even if a helper starts late.
+    for (;;) {
+        size_t i = atomic_fetch_add_explicit(&job->next, 1, memory_order_relaxed);
+        if (i > (job->size - 1) / block) return;
+        size_t offset = i * block;
+        size_t left = job->size - offset;
+        memcpy(job->dst + offset, job->src + offset, left < block ? left : block);
+    }
+}
+
+#ifndef __APPLE__
+static void *bj_copy_worker(void *ctx) {
+    bj_copy_blocks(ctx, 0);
+    return NULL;
+}
+#endif
+
+static void *bj_eager_bytes(void *dst, const void *src, size_t size) {
+    if (size < 8 * 1024 * 1024) return memcpy(dst, src, size);
+    bj_copy_job job = { .dst = dst, .src = src, .size = size, .next = 0 };
+#ifdef __APPLE__
+    dispatch_apply_f(3, DISPATCH_APPLY_AUTO, &job, bj_copy_blocks);
+#else
+    pthread_t helpers[2];
+    size_t started = 0;
+    while (started < 2 && pthread_create(&helpers[started], NULL, bj_copy_worker, &job) == 0)
+        ++started;
+    bj_copy_blocks(&job, 0);
+    while (started) pthread_join(helpers[--started], NULL);
+#endif
+    return dst;
+}
+#else
+#define bj_eager_bytes memcpy
+#endif
+
 typedef struct bj_slice {
     bj_vector storage;
     struct bj_slice *next;
+    bool eager;
 } bj_slice;
 
-static void bj_snapshot_slice(bj_vector *out, const void *data, size_t len, size_t width) {
+static void bj_snapshot_slice(bj_vector *out, const void *data, size_t len, size_t width,
+                              bool eager) {
 #ifdef __APPLE__
-    if (bj_copy_pages(out, data, len, width)) return;
+    if (!eager && bj_copy_pages(out, data, len, width)) return;
 #endif
-    bj_copy((uint64_t)(uintptr_t)out, data, len, width);
+    bj_copy_with((uint64_t)(uintptr_t)out, data, len, width, eager ? bj_eager_bytes : memcpy);
 }
 
 static void bj_copy_slice(uint64_t ctx, const void *data, size_t len, size_t width) {
@@ -60,7 +116,7 @@ static void bj_copy_slice(uint64_t ctx, const void *data, size_t len, size_t wid
             return;
         }
     }
-    bj_snapshot_slice(&result->storage, data, len, width);
+    bj_snapshot_slice(&result->storage, data, len, width, result->eager);
 }
 
 #define BJ_SLICE(tag, type)                                                            \
@@ -71,7 +127,7 @@ static void bj_copy_slice(uint64_t ctx, const void *data, size_t len, size_t wid
 #ifndef BJ_IMPORTS_ONLY
 static inline bool bj_capture_slice(napi_env env, bj_bytes *view, size_t width,
                                     bj_slice *input, bj_slice *result) {
-    bj_snapshot_slice(&input->storage, view->data, view->len, width);
+    bj_snapshot_slice(&input->storage, view->data, view->len, width, result->eager);
     *view = bj_vector_bytes(&input->storage);
     if (view->failed) return bj_oom(env);
     input->next = result->next;

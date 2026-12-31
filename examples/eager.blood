@@ -1,0 +1,11 @@
+namespace eager
+
+/// Copy all bytes before the caller starts writing the result.
+/// @js external eager
+pub fn copy(bytes: [u8]) -> [u8] { bytes }
+
+/// Copy just the selected range into an independent Buffer.
+/// @js external eager
+pub fn range(bytes: [u8], start: u64, end: u64) -> [u8] {
+    bytes[start..end]
+}

@@ -11,11 +11,12 @@ import {
   snapshotCases,
   checkOwned,
   checkCopy,
+  copyCases,
   copyPairs,
   checkInplace,
   inplaceCases,
 } from "../bench/copy.mjs"
-import { summarize, verdict } from "../bench/stats.mjs"
+import { report, summarize, verdict } from "../bench/stats.mjs"
 
 test("the native thread clock resolves short batches without discarding samples", async (t) => {
   const { nativeThreadClock } = await import("../bench/clock.mjs")
@@ -130,6 +131,26 @@ test("the owned comparison rejects aliased results and transferable substitutes"
   assert.throws(() => checkOwned({ rust: { copy: () => repeated } }, sets), /independently owned/)
   const transferable = { copy: (bytes) => Buffer.from(new Uint8Array(bytes).buffer) }
   assert.throws(() => checkOwned({ rust: transferable }, sets), /backing store/)
+})
+
+test("the eager profile includes large offset copies and counts helper CPU", () => {
+  const large = copyCases([[33554445, 1]]).at(-1)
+  assert.equal(large.bytes.length, 33554445)
+  assert.equal(large.bytes.byteOffset, 1)
+  assert.equal(large.count, 1)
+  const environment = {
+    profile: "eager",
+    cpuClock: "process.cpuUsage",
+    warmups: 8,
+    rounds: 1,
+    batches: 1,
+  }
+  const times = summarize({ rust: [2, 2], blood: [1, 1], before: [3, 3] }, environment)
+  const results = { [large.name]: { count: large.count, wall: times, cpu: times } }
+  const text = report({ environment, results })
+  assert.match(text, /Process CPU time/)
+  assert.doesNotMatch(text, /Calling thread|defer page copies/)
+  assert.match(text, /copy-33554445/)
 })
 
 test("snapshots require private external buffers and time the full read and overwrite", (t) => {

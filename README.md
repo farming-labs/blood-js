@@ -54,12 +54,13 @@ Ship the whole output directory for the target OS, CPU and system libraries. Che
 
 ## Work with buffers
 
-| If you need to…                 | Use                                                                                                      |
-| ------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| Read a Buffer or Uint8Array     | [A borrowed `[u8]` input](https://github.com/farming-labs/blood-js/blob/main/examples/sums.blood)        |
-| Edit the caller's storage       | [A synchronous mutable slice](https://github.com/farming-labs/blood-js/blob/main/examples/inplace.blood) |
-| Return a private, writable copy | [An external vector](https://github.com/farming-labs/blood-js/blob/main/examples/owned.blood)            |
-| Select a range for reading      | [An external slice](https://github.com/farming-labs/blood-js/blob/main/examples/snapshot.blood)          |
+| If you need to…                | Use                                                                                                      |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------- |
+| Read a Buffer or Uint8Array    | [A borrowed `[u8]` input](https://github.com/farming-labs/blood-js/blob/main/examples/sums.blood)        |
+| Edit the caller's storage      | [A synchronous mutable slice](https://github.com/farming-labs/blood-js/blob/main/examples/inplace.blood) |
+| Copy every byte before writing | [An eager external slice](https://github.com/farming-labs/blood-js/blob/main/examples/eager.blood)       |
+| Return an owned vector         | [An external vector](https://github.com/farming-labs/blood-js/blob/main/examples/owned.blood)            |
+| Select a range for reading     | [An external slice](https://github.com/farming-labs/blood-js/blob/main/examples/snapshot.blood)          |
 
 External results keep their own storage. Use a [plain slice result](https://github.com/farming-labs/blood-js/blob/main/examples/slices.blood) when you need to transfer the buffer to another worker. The [benchmarks](https://github.com/farming-labs/blood-js/blob/main/bench/README.md) compare release addons with napi-rs and include full reads and overwrites.
 

@@ -10,6 +10,7 @@ import { isMarkedAsUntransferable, Worker } from "node:worker_threads"
 import { build, buildWasm, generateTypes } from "blood-js"
 import { renderAddon } from "../dist/addon.js"
 import { renderBridge } from "../dist/bridge.js"
+import { nodeHeaders } from "../dist/compiler.js"
 import { parseModule } from "../dist/signatures.js"
 
 const example = join(import.meta.dirname, "../examples/snapshot.blood")
@@ -49,34 +50,79 @@ pub fn select(a: [u8], b: [f64], c: [u8], first: bool) -> [u8] {
   assert.equal(choose.match(/bj_release_vector\(/g)?.length, 3)
 })
 
-test("external slices are independent through source and result writes, detachment and GC", async (t) => {
+const eager = join(import.meta.dirname, "../examples/eager.blood")
+
+test("eager copies require an external slice and apply to both capture and publication", () => {
+  const text = readFileSync(eager, "utf8")
+  const mod = parseModule(text)
+  for (const workers of [new Set(), new Set(["copy", "range"])]) {
+    const addon = renderAddon(mod, workers)
+    assert.equal(addon.match(/\.eager = true/g)?.length, 2)
+    assert.doesNotMatch(renderAddon(parseModule(source), workers), /\.eager = true/)
+  }
+  assert.throws(() => parseModule(text.replace("external eager", "eager")), /external eager/)
+  assert.throws(() => parseModule(text.replace("-> [u8]", "-> Vec<u8>")), /external eager/)
+  assert.throws(() => parseModule(text.replace("external eager", "external eager eager")), /once/)
+})
+
+test("eager captures and results copy every byte once even above the page threshold", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "blood-js-eager-"))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const binary = join(dir, "eager.node")
+  const linking =
+    process.platform === "darwin" ? ["-bundle", "-undefined", "dynamic_lookup"] : ["-shared"]
+  execFileSync(process.env.CC ?? "cc", [
+    "-std=c11",
+    "-DNAPI_VERSION=8",
+    "-fPIC",
+    "-O2",
+    "-pthread",
+    "-I",
+    nodeHeaders(),
+    "-I",
+    join(import.meta.dirname, "../native"),
+    join(import.meta.dirname, "eager.c"),
+    ...linking,
+    "-o",
+    binary,
+  ])
+  execFileSync(process.execPath, ["-e", "require(process.argv[1])", binary])
+})
+
+test("external slices are independent through source and result writes, detachment and GC", (t) =>
+  checkSlices(t, source, "external"))
+
+test("eager slices are independent through source and result writes, detachment and GC", (t) =>
+  checkSlices(t, readFileSync(eager, "utf8"), "external eager"))
+
+async function checkSlices(t, functions, policy) {
   const root = mkdtempSync(join(tmpdir(), "blood-js-snapshot-"))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const entry = join(root, "snapshot.blood")
   writeFileSync(
     entry,
-    source +
+    functions +
       `
 pub fn plain(data: [u8]) -> [u8] { data }
 /// @js external
 pub fn vector(data: [u8]) -> Vec<u8> { data.to_vec() }
-/// @js external
+/// @js ${policy}
 pub fn tail(data: [f64], start: u64) -> [f64] { data[start..] }
-/// @js external
+/// @js ${policy}
 pub fn later(data: [u8]) -> [u8] { data }
-/// @js external
+/// @js ${policy}
 pub fn choose(a: [u8], b: [u8], first: bool) -> [u8] {
     if first { a } else { b }
 }
-/// @js external
+/// @js ${policy}
 pub fn crop(data: [u8], start: u64, end: u64) -> [u8] { data[start..end] }
-/// @js external
+/// @js ${policy}
 pub fn floats(data: [f64]) -> [f64] { data }
-/// @js external
+/// @js ${policy}
 pub fn checked(data: [u8], ok: bool) -> Result<[u8],str> {
     if ok { .Ok(data[1..]) } else { .Err("rejected") }
 }
-/// @js external
+/// @js ${policy}
 pub fn notify(data: [u8], run: () -> bool) -> [u8] { assert run(); data }
 `,
   )
@@ -89,7 +135,7 @@ pub fn notify(data: [u8], run: () -> bool) -> [u8] { assert run(); data }
   const api = require(native.binary)
   assert.equal(api.copy, require(native.cjs).copy)
   assert.equal(api.range, (await import(pathToFileURL(native.esm))).range)
-  for (const size of [0, 3, 2097151, 2097152, 2097153, 8388621]) {
+  for (const size of [0, 3, 2097151, 2097152, 2097153, 8388607, 8388608, 8388621]) {
     const storage = new Uint8Array(size + 54).fill(231)
     const input = storage.subarray(11, 11 + size)
     for (let i = 0; i < input.length; i++) input[i] = i % 251
@@ -224,16 +270,20 @@ pub fn notify(data: [u8], run: () -> bool) -> [u8] { assert run(); data }
   `,
     native.binary,
   ])
-})
+}
 
-test("external slices remain ordinary independent arrays in WebAssembly", async (t) => {
+test("external slices remain ordinary independent arrays in WebAssembly", (t) =>
+  checkWeb(t, example))
+test("eager slices remain ordinary independent arrays in WebAssembly", (t) => checkWeb(t, eager))
+
+async function checkWeb(t, entry) {
   const dir = mkdtempSync(join(tmpdir(), "blood-snapshot-web-"))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const web = buildWasm({ entry: example, outDir: join(dir, "web") })
+  const web = buildWasm({ entry, outDir: join(dir, "web") })
   const api = await (await import(pathToFileURL(web.esm))).instantiate(readFileSync(web.binary))
   const storage = Uint8Array.of(1, 20, 22, 4)
   const selected = api.range(storage, 1n, 3n)
   storage.fill(0)
   assert.deepEqual(selected, Uint8Array.of(20, 22))
   assert.equal(isMarkedAsUntransferable(selected.buffer), false)
-})
+}

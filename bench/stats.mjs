@@ -77,15 +77,17 @@ function metricTable(results, metric, profile) {
       "",
       profile === "owned"
         ? "### Transferable and external Blood vectors"
-        : profile === "snapshot"
-          ? "### Blood external vector and external slice snapshot"
-          : profile === "inplace"
-            ? "### Blood slice helper and direct loop"
-            : profile === "buffers"
-              ? "### Blood block loop and sumBytes"
-              : profile === "sums"
-                ? "### Plain Blood loop and optimized Blood loop"
-                : "### Blood before and after the adapter changes",
+        : profile === "eager"
+          ? "### Blood external vector and eager external slice"
+          : profile === "snapshot"
+            ? "### Blood external vector and external slice snapshot"
+            : profile === "inplace"
+              ? "### Blood slice helper and direct loop"
+              : profile === "buffers"
+                ? "### Blood block loop and sumBytes"
+                : profile === "sums"
+                  ? "### Plain Blood loop and optimized Blood loop"
+                  : "### Blood before and after the adapter changes",
       "",
       "| Work | Before | After | Ratio | A/A p95 | Outcome |",
       "| --- | ---: | ---: | ---: | ---: | --- |",
@@ -110,8 +112,12 @@ export function report({ environment: e, results }) {
         "Both addons reuse the same offset destination Buffer. copyInto copies a disjoint source, returns a bigint and leaves both guard ranges intact. fill writes a byte value over the visible range. The controls check every byte before timing. Each timed call consumes both endpoints. No destination is allocated in the timed loop."
       : e.profile === "owned"
         ? "Both addons copy a one-byte-offset Buffer into a new owned byte vector and give its storage to Node. Before uses the same Blood function with the ordinary transferable Buffer result. Preflight compares the Blood bodies, every byte, independent live outputs and transfer flags. Timed calls consume the length and both endpoints. The loop yields after each mirrored pair for native finalizers."
-        : e.profile === "snapshot"
-          ? "Each call returns a new independent external Buffer for the same one-byte-offset input. Rust and Before use eager vectors. Blood returns a slice snapshot that can defer page copies on macOS. Preflight checks every byte, writes to both sides, two live results and transfer flags. Copy reads the length and endpoints. Read compares every byte with the source. Overwrite fills the entire result and consumes its length and endpoints. Each row includes the call. The loop yields after each mirrored pair for native finalizers."
+        : e.profile === "snapshot" || e.profile === "eager"
+          ? "Each call returns a new independent external Buffer for the same one-byte-offset input. Rust and Before use eager vectors. " +
+            (e.profile === "eager"
+              ? "Blood copies every byte before returning. Copies of at least 8 MiB can use up to three threads."
+              : "Blood returns a slice snapshot that can defer page copies on macOS.") +
+            " Preflight checks every byte, writes to both sides, two live results and transfer flags. Copy reads the length and endpoints. Read compares every byte with the source. Overwrite fills the entire result and consumes its length and endpoints. Each row includes the call. The loop yields after each mirrored pair for native finalizers."
           : e.profile === "copy"
             ? "Each addon copies an offset Buffer into a new Node Buffer. Vector returns an owned Blood vector. Slice selects the same bytes in Blood without an intermediate vector. Both rows reuse the same Rust samples. Before, when present, is the earlier adapter returning an owned vector. Each call consumes the length and first and last bytes. The harness checks every byte and independent storage before timing. It yields to the event loop after each mirrored pair for native finalizers."
             : e.profile === "buffers"
@@ -121,6 +127,10 @@ export function report({ environment: e, results }) {
                 : e.profile === "text"
                   ? `Each input has ${e.bytes[0]} UTF-8 bytes. Only the character mix changes.`
                   : `The greetings use ${e.bytes.join(" and ")} bytes of UTF-8. The sums read offset byte views of the indicated lengths. Async calls are awaited one at a time. The Rust asyncAdd uses Tokio and poolAdd uses Node’s worker pool. Blood uses its same worker-pool export in both cases.`
+  const cpuDescription =
+    e.cpuClock === "process.cpuUsage"
+      ? "## Process CPU time\n\nIncludes helper threads and concurrent activity such as garbage collection. CPU time can exceed wall time."
+      : "## Calling thread CPU time\n\nThis diagnostic excludes time waiting to run. It covers synchronous calls only."
   return `# Native Node addon measurements
 
 ${e.cpu}, ${e.os} ${e.release} ${e.arch}, Node ${e.node}. ${e.blood}, ${e.cc}, ${e.rust}, napi-rs ${e.napi}. Release builds use the default generic CPU targets.
@@ -132,5 +142,5 @@ Each case warmed up for ${e.warmups} batches per addon before ${e.rounds} rounds
 ## Wall time
 
 ${metricTable(results, "wall", e.profile)}
-${thread ? "\n## Calling thread CPU time\n\nThis diagnostic excludes time waiting to run. It covers synchronous calls only.\n\n" + thread + "\n" : ""}`
+${thread ? "\n" + cpuDescription + "\n\n" + thread + "\n" : ""}`
 }

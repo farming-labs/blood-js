@@ -31,13 +31,15 @@ const { values } = parseArgs({
     extended: { type: "boolean" },
     owned: { type: "boolean" },
     snapshot: { type: "boolean" },
+    eager: { type: "boolean" },
     copy: { type: "boolean" },
     inplace: { type: "boolean" },
   },
 })
-if (values.extended && !values.buffers && !values.owned && !values.snapshot)
-  throw new Error("Use --extended with --buffers, --owned or --snapshot.")
-const copying = values.owned || values.copy || values.snapshot
+const sliceCopy = values.snapshot || values.eager
+if (values.extended && !values.buffers && !values.owned && !sliceCopy)
+  throw new Error("Use --extended with --buffers, --owned, --snapshot or --eager.")
+const copying = values.owned || values.copy || sliceCopy
 const sumOnly = values.sums || values.buffers
 if (
   [
@@ -45,15 +47,17 @@ if (
     values.buffers,
     values.owned,
     values.snapshot,
+    values.eager,
     values.copy,
     values.inplace,
     values.text,
   ].filter(Boolean).length > 1
 )
   throw new Error(
-    "Select just one of --sums, --buffers, --owned, --snapshot, --copy, --inplace or --text.",
+    "Select just one of --sums, --buffers, --owned, --snapshot, --eager, --copy, --inplace or --text.",
   )
 if (values.owned && values.baseline) throw new Error("Run --owned separately from --baseline.")
+if (values.eager && values.baseline) throw new Error("Run --eager separately from --baseline.")
 if (values.snapshot && values.baseline)
   throw new Error("Run --snapshot separately from --baseline.")
 if (values.inplace && values.baseline) throw new Error("Run --inplace separately from --baseline.")
@@ -82,16 +86,18 @@ execFileSync(
 const ext = process.platform === "darwin" ? "dylib" : "so"
 const reference = join(out, feature ? `reference-${feature}.node` : "reference.node")
 copyFileSync(join(env.CARGO_TARGET_DIR, "release", "libaddon_reference." + ext), reference)
-const profile = values.snapshot
-  ? "snapshot"
-  : values.owned
-    ? "owned"
-    : values.buffers
-      ? "buffers"
-      : feature
+const profile = values.eager
+  ? "eager"
+  : values.snapshot
+    ? "snapshot"
+    : values.owned
+      ? "owned"
+      : values.buffers
+        ? "buffers"
+        : feature
 const entry = join(
   root,
-  values.owned || values.snapshot
+  values.owned || sliceCopy
     ? `../examples/${profile}.blood`
     : sumOnly || values.inplace
       ? `../examples/${feature}.blood`
@@ -101,7 +107,7 @@ const entry = join(
 )
 const current = build({
   entry,
-  outDir: join(out, values.snapshot || values.owned ? profile : feature || "blood"),
+  outDir: join(out, sliceCopy || values.owned ? profile : feature || "blood"),
   release: true,
 })
 if (values.baseline) {
@@ -120,15 +126,11 @@ if (values.baseline) {
   )
 }
 const original =
-  (values.inplace || values.owned || values.snapshot) &&
+  (values.inplace || values.owned || sliceCopy) &&
   build({
     entry: join(
       root,
-      values.snapshot
-        ? "../examples/owned.blood"
-        : values.owned
-          ? "copy.blood"
-          : "inplace-before.blood",
+      sliceCopy ? "../examples/owned.blood" : values.owned ? "copy.blood" : "inplace-before.blood",
     ),
     outDir: join(out, profile + "-before"),
     release: true,
@@ -172,7 +174,7 @@ const greetings = profiles.map(([, input]) => input)
 if (values.text) for (const input of greetings) assert.equal(Buffer.byteLength(input), 3328)
 const sets =
   copying || values.inplace
-    ? copyCases()
+    ? copyCases(values.eager ? [[33554445, 1]] : [])
     : values.buffers
       ? bufferCases()
       : [32, 4096, 1048576].map((n, i) => {
@@ -186,7 +188,7 @@ const sets =
         })
 if (sumOnly) checkSums(addons)
 if (values.owned) checkOwned(addons, sets)
-if (values.snapshot) checkIndependent(addons, sets)
+if (sliceCopy) checkIndependent(addons, sets)
 for (const api of Object.values(addons)) {
   if (values.inplace) {
     checkInplace(api, sets)
@@ -288,7 +290,7 @@ const standardCases = [
 ]
 const cases = values.inplace
   ? inplaceCases(sets)
-  : values.snapshot
+  : sliceCopy
     ? [...standardCases, ...snapshotCases(sets)]
     : standardCases
 function version(command, args = ["--version"]) {
@@ -296,9 +298,23 @@ function version(command, args = ["--version"]) {
 }
 const lock = readFileSync(join(rust, "Cargo.lock"), "utf8")
 const nativeClock = process.platform === "linux"
-const cpuNow = nativeClock ? nativeThreadClock(out) : process.threadCpuUsage && nodeThreadClock
+function processClock() {
+  const { user, system } = process.cpuUsage()
+  return (user + system) * 1000
+}
+const cpuNow = values.eager
+  ? processClock
+  : nativeClock
+    ? nativeThreadClock(out)
+    : process.threadCpuUsage && nodeThreadClock
 const environment = {
-  ...(cpuNow && { cpuClock: nativeClock ? "CLOCK_THREAD_CPUTIME_ID" : "process.threadCpuUsage" }),
+  ...(cpuNow && {
+    cpuClock: values.eager
+      ? "process.cpuUsage"
+      : nativeClock
+        ? "CLOCK_THREAD_CPUTIME_ID"
+        : "process.threadCpuUsage",
+  }),
   cpu: cpus()[0].model,
   os: process.platform,
   release: release(),

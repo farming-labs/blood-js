@@ -327,3 +327,13 @@
 **Decision.** Capture matching numeric slices with the D038 allocator at the same validation step as before. Keep their owners on the call. When Blood returns a nonempty view with the same element type, pointer and length as one of those private inputs, move that owner to the result. Clear the input owner before publication. A subrange still receives its own exact-sized snapshot. Never move a borrowed JS view. Keep other arguments, ordinary slice results, vectors and WebAssembly unchanged.
 
 **Verification.** Count full copies, mappings and releases on the native and fallback paths. Test multiple candidates, subranges, typed views, detachment, reentrant exceptions, failed validation, traps, cancellation, publication failure and worker teardown. Compare paired release builds and check installed packages.
+
+## D040. Materialize external slices before returning them.
+
+**Problem.** The D038 snapshot can defer copying until a write. A caller that edits the entire result pays for those page faults during the edit. Constructing a vector also copies every byte, even if the caller only wants a slice.
+
+**Decision.** Accept `/// @js external eager` on a free function returning an input-backed numeric slice. Copy the selected bytes into private writable storage before returning to JavaScript. Use the same policy for the D039 input capture and keep its exact-match ownership transfer. Preserve the existing behavior of `external` alone, vector results, transferable results and WebAssembly. Reject the setting on other signatures.
+
+**Cost.** Large copies can use up to three participants including the calling thread. They take disjoint blocks of the destination, finish before the source can expire and never call Node or Blood from a helper. This can trade more CPU time for lower elapsed time. Small copies and hosts without a parallel path use a single byte copy. A caller that already owns the destination can avoid allocation with a mutable slice.
+
+**Verification.** Count actual bytes copied and check that the eager path never requests a page snapshot. Cover offset ranges, odd lengths, non-byte slices, reentrant and worker inputs, allocation failure, collection, detachment and concurrent calls. Compare independent release buffers with the unchanged Rust implementation for the copy, a full read and a full overwrite. Report aggregate process CPU alongside elapsed time and the same-addon control.
