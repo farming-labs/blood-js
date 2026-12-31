@@ -349,7 +349,19 @@ function input(value: unknown, spec: Shape, name: string, args: Input[], refs: H
   else args.push(scalar(value, spec, name))
 }
 
+const dateTime = Date.prototype.getTime
+const dateSpec: Leaf = { kind: "leaf", type: "i64", date: true, optional: false }
+
 function scalar(value: unknown, spec: Leaf, name: string): Scalar {
+  if (spec.date) {
+    let ms: number
+    try {
+      ms = dateTime.call(value)
+    } catch {
+      return invalid(name, "a Date")
+    }
+    return Number.isFinite(ms) ? BigInt(ms) : invalid(name, "a valid Date", true)
+  }
   const { type, enumeration } = spec
   const expected = "a valid " + type
   if (enumeration) {
@@ -494,6 +506,14 @@ const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
 
 function result(value: unknown, spec: Leaf) {
   if (value === null || spec.type === "()") return value
+  if (spec.date) {
+    const date = new Date(Number(value))
+    if (!Number.isFinite(dateTime.call(date)))
+      throw Object.assign(new Error("Blood returned a timestamp outside the Date range."), {
+        code: "ERR_BLOOD_RESULT",
+      })
+    return date
+  }
   if (spec.enumeration) return spec.enumeration.variants[value as number]
   if (spec.type === "str") {
     const text = decoder.decode(value as Uint8Array<ArrayBuffer>)
@@ -573,6 +593,7 @@ export async function instantiateModule(
           let index = 0
           const values = cb.params.map((t) => {
             const n = args[index++]!
+            if (t === "JSDate") return result(n, dateSpec)
             if (isOpaque(t)) return lookup(handles!, n as bigint, t)
             if (t === "str" || t === "[u8]") {
               const len = args[index++] as number
@@ -583,6 +604,7 @@ export async function instantiateModule(
           })
           const value = callbacks![Number(ctx)]!(...values)
           if (cb.result === "()") return
+          if (cb.result === "JSDate") return scalar(value, dateSpec, "callback result")
           if (isOpaque(cb.result)) return retain(handles!, value, cb.result)
           if (cb.result === "str" || cb.result === "Vec<u8>") {
             reply = copyInput(value, "callback result", cb.result === "str" ? "str" : "u8").data
@@ -597,6 +619,7 @@ export async function instantiateModule(
           thrown = { cause }
           return cb.result === "i64" ||
             cb.result === "u64" ||
+            cb.result === "JSDate" ||
             isOpaque(cb.result) ||
             cb.result === "str" ||
             cb.result === "Vec<u8>"

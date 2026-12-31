@@ -132,6 +132,7 @@ function declaration(type: BloodType): string {
   }
   const value = shape(type)
   if (value.kind !== "leaf") throw new TypeError("Expected a simple value.")
+  if (value.date) return value.optional ? "globalThis.Date | null" : "globalThis.Date"
   if (value.view) return "globalThis." + value.view
   if (value.encoding) return "string"
   const t = value.type

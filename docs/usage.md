@@ -128,6 +128,7 @@ Use one namespace per standalone file. The binding generator exposes explicit to
 | `i8`, `u8`, `i16`, `u16`, `i32`, `u32` | `number`             | Whole numbers in range                                                   |
 | `f32`, `f64`                           | `number`             | Finite inputs, rounded to the selected precision                         |
 | `i64`, `u64`                           | `bigint`             | Exact 64-bit range                                                       |
+| `JSDate`                               | `Date`               | Signed milliseconds since the Unix epoch                                 |
 | `JSBigInt`                             | `bigint`             | Pass any size through Blood. JavaScript handles arithmetic               |
 | `bool`                                 | `boolean`            | No coercion                                                              |
 | `Option<T>`                            | `T \| null`          | A scalar, `str` or owned vector. Pass `null` explicitly                  |
@@ -142,6 +143,20 @@ Use one namespace per standalone file. The binding generator exposes explicit to
 | `()`                                   | `undefined`          | Return only                                                              |
 
 Wrong arity or type throws a `TypeError`. Out-of-range values throw a `RangeError`. Native traps surface as `ERR_BLOOD_TRAP`. Async functions reject the Promise for these failures. The next call can still succeed.
+
+### Pass a Date
+
+The [date example](../examples/dates.blood) declares `/// @js date` above `pub struct JSDate { pub milliseconds: i64 }`. Use the wrapper in parameters, results, optional fields, arrays and JavaScript callbacks.
+
+```js
+import { addMinutes, timestamp } from "./examples/dates.blood"
+
+const start = new Date("1969-12-31T23:59:00Z")
+console.log(timestamp(start)) // -60000n
+console.log(addMinutes(start, 1).toISOString()) // 1970-01-01T00:00:00.000Z
+```
+
+Each input is read once, including when queueing worker calls. Results are fresh Date objects. A number or string throws `ERR_INVALID_ARG_TYPE`. An invalid Date throws `ERR_OUT_OF_RANGE`. A Blood return value beyond ±8,640,000,000,000,000 milliseconds throws `ERR_BLOOD_RESULT`.
 
 ### Buffers and typed arrays
 

@@ -95,6 +95,26 @@ static inline bool bj_present(napi_env env, napi_value value, bool *present) {
     return true;
 }
 
+static inline bool bj_read_date(napi_env env, napi_value value, const char *name, int64_t *out) {
+    bool date;
+    double ms;
+    if (!bj_ok(env, napi_is_date(env, value, &date))) return false;
+    if (!date) return bj_invalid(env, name, "a Date", false);
+    if (!bj_ok(env, napi_get_date_value(env, value, &ms))) return false;
+    if (!isfinite(ms)) return bj_invalid(env, name, "a valid Date", true);
+    *out = (int64_t)ms;
+    return true;
+}
+
+static inline napi_value bj_make_date(napi_env env, int64_t ms) {
+    if (ms < -INT64_C(8640000000000000) || ms > INT64_C(8640000000000000)) {
+        napi_throw_error(env, "ERR_BLOOD_RESULT", "Blood returned a timestamp outside the Date range.");
+        return NULL;
+    }
+    napi_value date;
+    return bj_ok(env, napi_create_date(env, (double)ms, &date)) ? date : NULL;
+}
+
 static inline bool bj_read_bool(napi_env env, napi_value value, const char *name, bool *out) {
     napi_status status = napi_get_value_bool(env, value, out);
     if (status == napi_boolean_expected) return bj_invalid(env, name, "a boolean", false);

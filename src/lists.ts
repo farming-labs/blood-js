@@ -24,6 +24,7 @@ export function listType(value: Shape, namespace: string): string {
     return "(" + value.fields.map((f) => listType(f.value, namespace)).join(", ") + ")"
   if (value.kind !== "leaf") return namespace + "." + value.name
   if (value.optional) return `Option<${listType({ ...value, optional: false }, namespace)}>`
+  if (value.date) return namespace + ".JSDate"
   if (value.reference) return namespace + ".JSReference"
   const name = wrapper(value)
   if (name) return namespace + "." + name
@@ -97,6 +98,7 @@ export function listHelper(name: string, value: Shape, namespace: string, decode
       const data = read({ kind: "leaf", type: "array", element: v.element!, optional: false })
       return bind(`${namespace}.${name} { ${v.encoding === "utf16" ? "units" : "bytes"}: ${data} }`)
     }
+    if (v.date) return bind(`${namespace}.JSDate { milliseconds: ${number("i64")} }`)
     if (v.reference) return bind(`${namespace}.JSReference { slot: ${number("u64")} }`)
     if (v.list || v.element || v.type === "str") {
       const count = number("u64")
@@ -193,7 +195,8 @@ export function listHelper(name: string, value: Shape, namespace: string, decode
     } else if (v.enumeration) {
       const cases = v.enumeration.variants.map((variant, i) => `.${variant} => ${i}u32`)
       put("u32", `match ${expr} { ${cases.join(", ")} }`)
-    } else if (v.opaque || v.reference) put("u64", expr + ".slot")
+    } else if (v.date) put("i64", expr + ".milliseconds")
+    else if (v.opaque || v.reference) put("u64", expr + ".slot")
     else if (v.type === "bool") put("u8", `if ${expr} { 1u8 } else { 0u8 }`)
     else if (v.type !== "array" && v.type !== "()") put(v.type, expr)
   }

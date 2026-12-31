@@ -1,5 +1,6 @@
 import {
   binding,
+  callbackScalar,
   canBorrowInputs,
   direct,
   isOpaque,
@@ -80,16 +81,18 @@ function wrapper(
       const args = [
         "context: u64",
         ...domain.map(
-          (t, i) => "arg" + i + ": " + (t === "str" ? "[u8]" : isOpaque(t) ? "u64" : t),
+          (t, i) => "arg" + i + ": " + (t === "str" || t === "[u8]" ? "[u8]" : callbackScalar(t)),
         ),
       ]
       const bytes = result === "str" || result === "Vec<u8>"
       callbacks.set(
         symbol,
-        `(${args.join(", ")})${result === "()" ? "" : " -> " + (bytes || isOpaque(result) ? "u64" : result)}`,
+        `(${args.join(", ")})${result === "()" ? "" : " -> " + (bytes ? "u64" : callbackScalar(result))}`,
       )
       const block = vars.join(", ")
-      const wire = vars.map((v, i) => (isOpaque(domain[i]) ? v + ".slot" : v))
+      const wire = vars.map((v, i) =>
+        isOpaque(domain[i]) ? v + ".slot" : domain[i] === "JSDate" ? v + ".milliseconds" : v,
+      )
       const invoke = `BloodJsInput.${symbol}(${[ctx, ...wire].join(", ")})`
       const verify = `assert BloodJsInput.ok(${ctx})`
       if (bytes) {
@@ -98,6 +101,8 @@ function wrapper(
           result === "str" ? 'std.bytes.to_str(reply) catch { _ => { assert false; "" } }' : "reply"
         return `{ ${block} => let size = ${invoke}; ${verify}; let reply = std.Vec.zeroed_u8(size); assert BloodJsInput.copy_reply(${ctx}, mut reply); ${value} }`
       }
+      if (result === "JSDate")
+        return `{ ${block} => let v = ${invoke}; ${verify}; ${namespace}.JSDate { milliseconds: v } }`
       if (isOpaque(result))
         return `{ ${block} => let v = ${invoke}; ${verify}; ${namespace}.${result} { slot: v } }`
       return result === "()"
@@ -137,6 +142,7 @@ function wrapper(
       const variants = enumeration.variants.map((variant, i) => `${i} => ${name}.${variant}`)
       expression = `match ${arg} { ${variants.join(", ")}, _ => { assert false; ${name}.${enumeration.variants[0]} } }`
     }
+    if (value.date) expression = `${namespace}.JSDate { milliseconds: ${arg} }`
     if (value.view) return `${namespace}.${value.view} { bytes: ${expression} }`
     if (value.encoding === "path") return `${namespace}.FilePath { text: ${expression} }`
     if (value.encoding === "utf16") return `${namespace}.UTF16String { units: ${expression} }`
@@ -197,7 +203,7 @@ function wrapper(
           ? `${list(value, false)}(${v})`
           : value.json
             ? `std.json.encode(${v})`
-            : enumIndex(value, v)
+            : wireValue(value, v)
     const variable = value.type === "str" || value.type === "array"
     const op = variable ? "write_" + (value.element ?? "u8") : "put_" + value.type
     const t = variable ? `[${value.element ?? "u8"}]` : value.type
@@ -208,7 +214,8 @@ function wrapper(
     return `if ${expression} is .Some(${v}) { ${write} } else { BloodJsOutput.none(${ctx}) }`
   }
 
-  function enumIndex(value: Shape, expr: string) {
+  function wireValue(value: Shape, expr: string) {
+    if (value.kind === "leaf" && value.date) return expr + ".milliseconds"
     if (value.kind === "leaf" && (value.opaque || value.reference)) return expr + ".slot"
     if (value.kind !== "leaf" || !value.enumeration) return expr
     const arms = value.enumeration.variants.map((variant, i) => `.${variant} => ${i}u32`)
@@ -239,7 +246,7 @@ function wrapper(
   const success = construct
     ? `std.hot.box_new<Option<${namespace}.${member.owner}>>(.Some(move ${result}))`
     : scalar
-      ? enumIndex(fn.result, result)
+      ? wireValue(fn.result, result)
       : unit
         ? "()"
         : `provide { BloodJsOutput } {
@@ -263,6 +270,7 @@ ${emit(fn.result, result)}
       !construct &&
       fn.result.kind === "leaf" &&
       !fn.result.enumeration &&
+      !fn.result.date &&
       !fn.result.opaque &&
       !fn.result.reference)
   ) {

@@ -1,0 +1,12 @@
+namespace calendar
+
+@derive(Copy)
+/// @js date
+pub struct JSDate { pub milliseconds: i64 }
+
+/// @js name=addMinutes
+pub fn add_minutes(start: JSDate, minutes: i32) -> JSDate {
+    JSDate { milliseconds: start.milliseconds + minutes.to_i64() * 60000i64 }
+}
+
+pub fn timestamp(value: JSDate) -> i64 { value.milliseconds }

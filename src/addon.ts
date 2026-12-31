@@ -1,5 +1,6 @@
 import {
   binding,
+  callbackScalar,
   canBorrowInputs,
   classes,
   externalElements,
@@ -37,6 +38,7 @@ function listSpec(value: Shape): string {
     return `{ .kind = BJ_L_${value.kind}, .count = ${value.fields.length}, .names = ${names}, .fields = (const bj_list_spec[]){${fields}} }`
   }
   const start = `{ .optional = ${value.optional}, .kind = BJ_L_`
+  if (value.date) return start + "date }"
   if (value.reference) return start + "reference }"
   if (value.view) return start + value.view + " }"
   if (value.encoding) return start + value.encoding + " }"
@@ -59,17 +61,16 @@ function callbackBridge({ symbol, params, result }: NonNullable<Leaf["callback"]
   const args = params.flatMap((t, i) =>
     t === "str" || t === "[u8]"
       ? [`const uint8_t *a${i}`, `size_t len${i}`]
-      : [`${isOpaque(t) ? "uint64_t" : scalarCType(t)} a${i}`],
+      : [`${scalarCType(callbackScalar(t))} a${i}`],
   )
   const bytes = result === "str" || result === "Vec<u8>"
-  const ret =
-    result === "()" ? "void" : bytes || isOpaque(result) ? "uint64_t" : scalarCType(result)
+  const ret = result === "()" ? "void" : bytes ? "uint64_t" : scalarCType(callbackScalar(result))
   const values = params.map((t, i) => {
     const view = `(bj_bytes){.data = (void *)frame->a${i}, .len = frame->len${i}}`
     if (isOpaque(t)) return `bj_make_opaque(env, cb->values, frame->a${i}, BJ_${t})`
     if (t === "str") return `bj_make_str(env, ${view})`
     if (t === "[u8]") return `bj_make_array(env, ${view}, napi_uint8_array, 1)`
-    return `bj_make_${t}(env, frame->a${i})`
+    return `bj_make_${t === "JSDate" ? "date" : t}(env, frame->a${i})`
   })
   const read =
     result === "()"
@@ -78,7 +79,7 @@ function callbackBridge({ symbol, params, result }: NonNullable<Leaf["callback"]
         ? `bj_read_opaque(env, out, "callback result", &frame->result, cb->values, BJ_${result})`
         : result === "Vec<u8>"
           ? 'bj_read_array(env, out, "callback result", &cb->reply, napi_uint8_array, 1, "a Uint8Array")'
-          : `bj_read_${result}(env, out, "callback result", ${bytes ? "&cb->reply" : "&frame->result"})`
+          : `bj_read_${result === "JSDate" ? "date" : result}(env, out, "callback result", ${bytes ? "&cb->reply" : "&frame->result"})`
   const invoke = `bj_invoke(cb, ${params.length}, ${params.length ? "argv" : "NULL"}, &out)`
   return `typedef struct {
     bj_request request;
@@ -224,6 +225,7 @@ function renderFunction(
     let read = value.opaque
       ? `bj_read_opaque(${params}, ${table()}, BJ_${value.opaque})`
       : `bj_read_${type}(${params})`
+    if (value.date) read = `bj_read_date(${params})`
     if (value.reference) read = `bj_read_reference(env, ${source}, ${table()}, &${ref})`
     if (value.json)
       read = `bj_read_json(${params}, ${jsonKind(value.json.element)}, ${value.json.depth})`
@@ -352,6 +354,7 @@ function renderFunction(
     let result = value.opaque
       ? `bj_make_opaque(env, ${table()}, ${item}, BJ_${value.opaque})`
       : `bj_make_${type}(env, ${item})`
+    if (value.date) result = `bj_make_date(env, ${item})`
     if (value.reference) result = `bj_reference_value(env, ${item})`
     if (value.json) result = `bj_make_json(env, ${item})`
     if (value.list) result = `bj_make_list(env, ${item}, ${list(value)}, ${table()})`

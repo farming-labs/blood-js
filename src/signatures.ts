@@ -221,6 +221,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     global: ["JSGlobal", "pub slot: u64"],
     null: ["JSNull", "pub slot: u64"],
     undefined: ["JSUndefined", "pub slot: u64"],
+    date: ["JSDate", "pub milliseconds: i64"],
     reference: ["JSReference", "pub slot: u64"],
     latin1: ["Latin1String", "pub bytes: Vec<u8>"],
     utf16: ["UTF16String", "pub units: Vec<u16>"],
@@ -404,7 +405,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         if (
           typeof inner !== "string" ||
           inner === "()" ||
-          marked.has(inner) ||
+          (inner !== "JSDate" && marked.has(inner)) ||
           inner === "std.json.Value" ||
           inner.startsWith("Option")
         )
@@ -645,21 +646,26 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
               ? input.fields.map((f) => f.type)
               : [input]
         const output = type("return")
-        if (!args.every((t) => t === "str" || t === "[u8]" || isOpaque(t) || isScalar(t)))
+        if (
+          !args.every(
+            (t) => t === "str" || t === "[u8]" || t === "JSDate" || isOpaque(t) || isScalar(t),
+          )
+        )
           return fail(
             paramStart,
-            "Use scalars, str, [u8], JSValue or a typed JavaScript slot for callback arguments.",
+            "Use scalars, str, [u8], JSDate, JSValue or a typed JavaScript slot for callback arguments.",
           )
         if (
           output !== "()" &&
           output !== "str" &&
           output !== "Vec<u8>" &&
+          output !== "JSDate" &&
           !isOpaque(output) &&
           !isScalar(output)
         )
           return fail(
             paramStart,
-            "Return a scalar, str, Vec<u8>, JSValue, a typed JavaScript slot or () from a JavaScript callback.",
+            "Return a scalar, str, Vec<u8>, JSDate, JSValue, a typed JavaScript slot or () from a JavaScript callback.",
           )
         input = { kind: "callback", params: args, result: output, ...(awaited && { awaited }) }
       }

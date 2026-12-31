@@ -12,7 +12,7 @@ typedef struct bj_list_spec {
 #ifdef BLOOD_JS_REFERENCE_H
         BJ_L_reference,
 #endif
-        BJ_L_bool, BJ_L_i8, BJ_L_u8, BJ_L_i16, BJ_L_u16, BJ_L_i32, BJ_L_u32,
+        BJ_L_date, BJ_L_bool, BJ_L_i8, BJ_L_u8, BJ_L_i16, BJ_L_u16, BJ_L_i32, BJ_L_u32,
         BJ_L_i64, BJ_L_u64, BJ_L_f32, BJ_L_f64
     } kind;
     bool optional;
@@ -158,6 +158,7 @@ static bool bj_list_write(napi_env env, napi_value value, const char *path,
         return bj_read_##tag(env, value, path, &n) &&                              \
                bj_list_append(env, writer, &n, sizeof(n));                         \
     }
+    BJ_LIST_WRITE(date, int64_t)
     BJ_LIST_WRITE(bool, bool)
     BJ_LIST_WRITE(i8, int8_t)
     BJ_LIST_WRITE(u8, uint8_t)
@@ -294,6 +295,7 @@ static napi_value bj_list_read(napi_env env, bj_bytes *input, const bj_list_spec
         if (!bj_list_take(env, input, &n, sizeof(n))) return NULL;                 \
         return bj_make_##tag(env, n);                                              \
     }
+    BJ_LIST_READ(date, int64_t)
     BJ_LIST_READ(bool, bool)
     BJ_LIST_READ(i8, int8_t)
     BJ_LIST_READ(u8, uint8_t)

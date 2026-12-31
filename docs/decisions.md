@@ -385,3 +385,11 @@
 **Decision.** Recognize owner returns on synchronous members, including recoverable errors. Construct an empty instance with the original class and a private per-environment marker on Node. WebAssembly uses the class prototype directly. Attach only the newly allocated state and use the ordinary disposal and finalization path. External factories return a fresh opaque external. Keep handles and markers private and release constructor references on environment teardown.
 
 **Verification.** Check return types, detached static calls, independent disposal, the original constructor's validation, failed factories, worker isolation and both runtimes.
+
+## D047. Snapshot JavaScript dates in integer milliseconds.
+
+**Problem.** Treating a Date as a record loses its timestamp. Holding the original object also lets a later mutation change a queued operation.
+
+**Decision.** Mark a public `JSDate` wrapper with `@js date` and give it one `milliseconds: i64` field. Check the Date brand and read the timestamp on the calling thread. Preserve the signed value in records, optional fields, lists and callback frames. Return a fresh Date. Invalid arguments fail before execution. Reject outputs beyond the inclusive JavaScript Date range of ±8,640,000,000,000,000 milliseconds with `ERR_BLOOD_RESULT`.
+
+**Verification.** Exercise native and WebAssembly calls, TypeScript, both limits, pre-epoch timestamps, invalid dates, other realms, forged receivers, nested data and mutation after queueing.

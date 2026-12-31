@@ -49,6 +49,8 @@ export type BloodType =
   | ByteView
   | AtomicType
   | OpaqueType
+  | "JSDate"
+  | "Option<JSDate>"
   | "JSReference"
   | "std.json.Value"
   | "Latin1String"
@@ -61,11 +63,17 @@ export type BloodType =
   | TupleType
   | CallbackType
 
+type CallbackScalar = ScalarType | OpaqueType | "JSDate"
+
+export function callbackScalar(type: CallbackScalar): ScalarType {
+  return isOpaque(type) ? "u64" : type === "JSDate" ? "i64" : type
+}
+
 export interface CallbackType {
   awaited?: boolean
   kind: "callback"
-  params: (ScalarType | "str" | "[u8]" | OpaqueType)[]
-  result: ScalarType | "()" | "str" | "Vec<u8>" | OpaqueType
+  params: (CallbackScalar | "str" | "[u8]")[]
+  result: CallbackScalar | "()" | "str" | "Vec<u8>"
 }
 
 export interface RecordType {
@@ -147,6 +155,7 @@ export type Leaf = {
   owned?: boolean
   optional: boolean
   opaque?: OpaqueType
+  date?: boolean
   reference?: boolean
   encoding?: "latin1" | "utf16" | "path"
   view?: ByteView
@@ -237,6 +246,7 @@ export function shape(type: BloodType): Shape {
     }
   const optional = type.startsWith("Option<")
   const plain = optional ? type.slice(7, -1) : type
+  if (plain === "JSDate") return { kind: "leaf", type: "i64", optional, date: true }
   const json = jsonVector(plain)
   if (json) return { kind: "leaf", type: "str", optional, json }
   if (plain === "()" || plain === "str" || isScalar(plain))
