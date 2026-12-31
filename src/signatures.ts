@@ -200,6 +200,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
   const wrappers = {
     opaque: ["JSValue", "pub slot: u64"],
     symbol: ["JSSymbol", "pub slot: u64"],
+    bigint: ["JSBigInt", "pub slot: u64"],
     object: ["JSObject", "pub slot: u64"],
     global: ["JSGlobal", "pub slot: u64"],
     null: ["JSNull", "pub slot: u64"],
@@ -630,7 +631,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         if (!args.every((t) => t === "str" || t === "[u8]" || isOpaque(t) || isScalar(t)))
           return fail(
             paramStart,
-            "Use scalar, str, [u8] or JSValue arguments for a JavaScript callback.",
+            "Use scalars, str, [u8], JSValue or a typed JavaScript slot for callback arguments.",
           )
         if (
           output !== "()" &&
@@ -641,7 +642,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         )
           return fail(
             paramStart,
-            "Return a scalar, str, Vec<u8>, JSValue or () from a JavaScript callback.",
+            "Return a scalar, str, Vec<u8>, JSValue, a typed JavaScript slot or () from a JavaScript callback.",
           )
         input = { kind: "callback", params: args, result: output, ...(awaited && { awaited }) }
       }

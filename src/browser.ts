@@ -160,6 +160,7 @@ const currentGlobal = globalThis
 const slotTypes: Record<OpaqueType, [string, (value: unknown) => boolean]> = {
   JSValue: ["a JavaScript value", () => true],
   JSSymbol: ["a symbol", (value) => typeof value === "symbol"],
+  JSBigInt: ["a bigint", (value) => typeof value === "bigint"],
   JSObject: [
     "an object or function",
     (value) => (value !== null && typeof value === "object") || typeof value === "function",

@@ -33,6 +33,7 @@ export type AtomicType = PlainType | OptionType
 export const opaqueTypes = {
   JSValue: "unknown",
   JSSymbol: "symbol",
+  JSBigInt: "bigint",
   JSObject: "object",
   JSGlobal: "typeof globalThis",
   JSNull: "null",

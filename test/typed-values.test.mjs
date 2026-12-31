@@ -14,14 +14,16 @@ const require = createRequire(import.meta.url)
 const source = readFileSync(new URL("../examples/typed-values.blood", import.meta.url), "utf8")
 const symbol = Symbol("key")
 const foreign = runInNewContext("globalThis")
+const huge = (1n << 4096n) + 17n
 const cases = [
+  ["JSBigInt", "integer", -huge, Object(huge)],
   ["JSSymbol", "key", symbol, Object(symbol)],
   ["JSObject", "object_value", () => {}, null],
   ["JSGlobal", "current", globalThis, foreign],
   ["JSNull", "empty", null, undefined],
   ["JSUndefined", "missing", undefined, null],
 ]
-let web, native
+let web, native, createWeb
 after(() => rmSync(dir, { recursive: true, force: true }))
 before(async () => {
   const entry = join(dir, "slots.blood")
@@ -32,6 +34,8 @@ before(async () => {
 /// @js opaque
 pub struct JSValue { pub slot: u64 }
 ${cases.map(([type, name]) => `pub fn cast_${name}(v: JSValue) -> ${type} { ${type} { slot: v.slot } }`).join("\n")}
+pub fn integer(input: JSBigInt) -> JSBigInt { input }
+pub fn integers(items: Vec<JSBigInt>) -> Vec<JSBigInt> { items.clone() }
 pub fn keys(items: Vec<JSSymbol>) -> Vec<JSSymbol> { items.clone() }
 pub fn as_keys(items: Vec<JSValue>) -> Vec<JSSymbol> {
     let out = std.Vec.new<JSSymbol>()
@@ -47,11 +51,16 @@ pub fn bad_key(value: JSValue, consume: JSSymbol -> bool) -> bool {
 `
   writeFileSync(entry, code)
   const wasm = buildWasm({ entry, outDir: join(dir, "web") })
-  web = await (await import(pathToFileURL(wasm.esm))).instantiate(readFileSync(wasm.binary))
+  const { instantiate } = await import(pathToFileURL(wasm.esm))
+  const bytes = readFileSync(wasm.binary)
+  createWeb = () => instantiate(bytes)
+  web = await createWeb()
   writeFileSync(
     entry,
     code +
       `
+/// @js await
+pub fn delayed_integer(value: JSBigInt, compute: JSBigInt -> JSBigInt) -> JSBigInt { compute(value) }
 /// @js async
 pub fn queued(values: Vec<Entry>) -> Vec<Entry> { values.clone() }
 /// @js async
@@ -90,6 +99,40 @@ for (const runtime of ["native", "web"]) {
     assert.equal(api.current(globalThis), globalThis)
   })
 
+  test(runtime + " preserves large signed bigints and rejects coercion", async () => {
+    const api = runtime === "native" ? native : web
+    const inputs = [0n, -huge, 1n << 64n, huge]
+    assert.deepEqual(api.integers(inputs), inputs)
+    for (const value of inputs) {
+      assert.equal(
+        api.applyIntegerTwice(value, (x) => x - 1n),
+        value - 2n,
+      )
+    }
+    const fake = {
+      valueOf() {
+        assert.fail("unexpected coercion")
+      },
+    }
+    for (const invalid of [1, "1", Object(1n), fake]) {
+      assert.throws(() => api.integers([huge, invalid]), { code: "ERR_INVALID_ARG_TYPE" })
+      const caller = runtime === "native" ? native : await createWeb()
+      let count = 0
+      assert.throws(
+        () =>
+          caller.applyIntegerTwice(huge, () => {
+            count++
+            return invalid
+          }),
+        { code: "ERR_INVALID_ARG_TYPE" },
+      )
+      assert.equal(count, 1)
+      if (runtime === "web") assert.throws(() => caller.integer(huge), { code: "ERR_BLOOD_CLOSED" })
+      else assert.equal(caller.integer(huge), huge)
+    }
+    assert.equal(api.integer(huge), huge)
+  })
+
   test(runtime + " validates typed array members, records and callback arguments", () => {
     const api = runtime === "native" ? native : web
     const value = { [symbol]: new Map() }
@@ -112,6 +155,11 @@ for (const runtime of ["native", "web"]) {
 
 test("the host validates callback results and worker replies in the caller's environment", async () => {
   const value = Object.create(null)
+  assert.equal(await native.delayed_integer(-huge, async (x) => -x), huge)
+  await assert.rejects(
+    native.delayed_integer(huge, async () => 2),
+    { code: "ERR_INVALID_ARG_TYPE" },
+  )
   const [entry] = await native.queued([{ key: symbol, data: value }])
   assert.equal(entry.data, value)
   assert.equal(entry.key, symbol)
@@ -140,6 +188,7 @@ test("typed wrapper declarations require exact markers and support strict TypeSc
   for (const invalid of [
     source.replace("pub slot: u64", "pub slot: u32"),
     source.replace("@js symbol", "@js object"),
+    source.replace("@js bigint", "@js symbol"),
     source.replace("JSUndefined { pub slot: u64 }", "JSUndefined { pub a: u64 }"),
   ]) {
     writeFileSync(entry, invalid)
@@ -151,11 +200,22 @@ test("typed wrapper declarations require exact markers and support strict TypeSc
   )
   assert.match(generateTypes({ entry }), /interface JSSymbol/)
   writeFileSync(
+    entry,
+    "namespace normal\npub struct JSBigInt { pub id: u32 }\npub fn integer(x:JSBigInt) -> JSBigInt { x }",
+  )
+  assert.match(generateTypes({ entry }), /interface JSBigInt/)
+  writeFileSync(
     join(dir, "app.mts"),
     `
-import { key, object_value, delayed, current, entries } from "./native/index.js"
+import { key, object_value, delayed, current, entries, applyIntegerTwice } from "./native/index.js"
 import { instantiate } from "./web/index.js"
 const web = await instantiate(new Uint8Array())
+const exact:bigint = applyIntegerTwice(1n << 128n, (x) => x + 1n)
+const large:bigint[] = web.integers([exact, -exact])
+// @ts-expect-error Numbers are separate from bigints.
+web.integer(1)
+// @ts-expect-error Callback replies must be bigint primitives.
+applyIntegerTwice(0n, () => 0)
 const s:symbol = key(Symbol())
 const obj:object = object_value(()=>{})
 const root:typeof globalThis = current(globalThis)

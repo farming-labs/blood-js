@@ -4,7 +4,7 @@
 #include "runtime.h"
 
 typedef enum {
-    BJ_JSValue, BJ_JSSymbol, BJ_JSObject, BJ_JSGlobal, BJ_JSNull, BJ_JSUndefined
+    BJ_JSValue, BJ_JSSymbol, BJ_JSObject, BJ_JSGlobal, BJ_JSNull, BJ_JSUndefined, BJ_JSBigInt
 } bj_opaque_kind;
 
 // A slot is meaningful only to its invocation. Blood can put the same slot in
@@ -18,6 +18,10 @@ static inline bool bj_check_opaque(napi_env env, napi_value value, bj_opaque_kin
     case BJ_JSSymbol:
         if (type == napi_symbol) return true;
         expected = "a symbol";
+        break;
+    case BJ_JSBigInt:
+        if (type == napi_bigint) return true;
+        expected = "a bigint";
         break;
     case BJ_JSObject:
         if (type == napi_object || type == napi_function) return true;

@@ -160,6 +160,7 @@ test("Chrome keeps opaque handles and byte views distinct across Wasm calls", as
         api.Counter.add(counter, 22),
         api.getReference(bookmark.read()) === value,
         api.key(sym) === value.key && stored === value,
+        api.applyIntegerTwice(-(1n << 4096n), (x) => x + 1n) === -(1n << 4096n) + 2n,
         api.current(globalThis) === globalThis,
         Array.from(row[0]),
         Array.from(new Uint8Array(view.buffer)),
@@ -171,5 +172,14 @@ test("Chrome keeps opaque handles and byte views distinct across Wasm calls", as
       api.Counter.dispose(counter)
     }
   })
-  assert.deepEqual(result, [42, true, true, true, [-1n, 2n ** 62n], [20, 22], [127, 20, 22, 127]])
+  assert.deepEqual(result, [
+    42,
+    true,
+    true,
+    true,
+    true,
+    [-1n, 2n ** 62n],
+    [20, 22],
+    [127, 20, 22, 127],
+  ])
 })

@@ -142,6 +142,7 @@ Use one namespace per standalone file. The binding generator exposes explicit to
 | `i8`, `u8`, `i16`, `u16`, `i32`, `u32` | `number`             | Whole numbers in range                                                   |
 | `f32`, `f64`                           | `number`             | Finite inputs, rounded to the selected precision                         |
 | `i64`, `u64`                           | `bigint`             | Exact 64-bit range                                                       |
+| `JSBigInt`                             | `bigint`             | Pass any size through Blood. JavaScript handles arithmetic               |
 | `bool`                                 | `boolean`            | No coercion                                                              |
 | `Option<T>`                            | `T \| null`          | A scalar, `str` or owned vector. Pass `null` explicitly                  |
 | `str`                                  | `string`             | UTF-8, including embedded NULs                                           |
@@ -220,7 +221,7 @@ console.log(decorate("item", (text, i) => text + i)) // "item12"
 const bytes = transform_bytes(Uint8Array.of(1, 2, 3), (chunk) => chunk.subarray(1))
 ```
 
-Callback arguments can be scalars, `str`, `[u8]` or `JSValue`. Return a scalar, `str`, `Vec<u8>`, `JSValue` or `()`. Text and bytes are copied in both directions. The addon validates the return value and propagates the original JavaScript exception if the callback throws. The native module stays usable. A thrown callback closes its WebAssembly instance. Use a separate instance for nested WebAssembly calls. Return the answer synchronously unless the function uses `@js await`.
+Callback arguments can be scalars, `str`, `[u8]`, `JSValue` or [typed slots](docs/typed-values.md). Return a scalar, `str`, `Vec<u8>`, `JSValue`, a typed slot or `()`. Text and bytes are copied in both directions. The addon validates the return value and propagates the original JavaScript exception if the callback throws. The native module stays usable. A thrown callback closes its WebAssembly instance. Use a separate instance for nested WebAssembly calls. Return the answer synchronously unless the function uses `@js await`.
 
 You can select a callback-taking function with `--async`. The Blood call runs in Node's pool. Each callback runs on the JS thread that started the call, in order. The worker waits for each reply. Choose coarse-grained callbacks to avoid a round trip for every element.
 
@@ -307,7 +308,7 @@ console.log(project(obj, (value, key) => value[key]) === obj.name) // true
 
 TypeScript exposes these values as `unknown`. Narrow them before reading properties. The slot is valid only during that invocation. Fabricated or stale slots throw `ERR_BLOOD_VALUE`. Use a typed record for fields Blood needs to read directly.
 
-For a stricter contract, use [typed slots](docs/typed-values.md) for symbols, objects, the current global, `null` or `undefined`. To keep a JS value across calls, hold a [reference](docs/references.md) and release it with `disposeReference`. To keep Blood state behind a JS handle, use a [typed external](docs/externals.md). Treat native handles as opaque and pass them only to the originating addon.
+For a stricter contract, use [typed slots](docs/typed-values.md) for symbols, arbitrary-size `bigint` values, objects, the current global, `null` or `undefined`. To keep a JS value across calls, hold a [reference](docs/references.md) and release it with `disposeReference`. To keep Blood state behind a JS handle, use a [typed external](docs/externals.md). Treat native handles as opaque and pass them only to the originating addon.
 
 ### Process a stream
 
