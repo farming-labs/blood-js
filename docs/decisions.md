@@ -369,3 +369,11 @@
 **Decision.** Track temporary builds by source and Vite environment. Once a replacement compiles, remove the prior loaded build's directory and its two private cache entries. A transform can be evaluated late, so retain builds that have yet to load. Closing the environment releases its remaining files and cache entries. This does not unload native code or revoke functions that callers already hold.
 
 **Verification.** Exercise successive edits around a compilation failure, independent sources, delayed module evaluation and server shutdown. Check the files and module cache separately. Re-run a relocated production bundle.
+
+## D045. Allocate class state only after construction succeeds.
+
+**Problem.** A constructor cannot report invalid input through the ordinary Blood error channel. Trapping instead closes the WebAssembly instance.
+
+**Decision.** A class or external constructor may return its owner directly, return `Result<Owner, str>`, or return the owner with one declared failure type. Match the result before allocating private storage. Report a declared failure as `ERR_BLOOD_RESULT` without attaching a handle. Keep the JavaScript and TypeScript signatures unchanged.
+
+**Verification.** Exercise repeated failure and recovery with a live sibling on Node and WebAssembly. Check malformed declarations, direct native loading, and explicit disposal.

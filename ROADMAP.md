@@ -54,7 +54,7 @@ See the [Vite](test/vite.test.mjs), [optional value](test/option.test.mjs), [Web
 - [x] Map all ten numeric typed arrays, owned vectors, optional strings and vectors, records, tuples and fieldless enums to checked JS values.
 - [x] Expose enums with positional or named data as tagged unions in Node, WebAssembly and TypeScript.
 - [x] Convert `Result<T, str>` and a single declared failure type into recoverable JS errors.
-- [x] Generate classes with private Blood state, constructors, methods, properties and explicit disposal.
+- [x] Generate classes with private Blood state, [fallible constructors](examples/constructors.blood), methods, properties and explicit disposal.
 - [x] Preserve JS names, doc comments and async selections across direct imports, builds, Vite and TypeScript.
 
 See the [value](test/values.test.mjs), [record](test/records.test.mjs), [class](test/classes.test.mjs), [annotation](test/annotations.test.mjs) and [Chrome](test/browser.mjs) tests.

@@ -1,0 +1,11 @@
+namespace construction
+
+pub struct Score { priv points: i32 }
+
+pub fn Score.new(points: i32) -> Result<Score, str> {
+    if points < 0 { return .Err("Points cannot be negative.") }
+    .Ok(Score { points: points })
+}
+
+/// @js get name=value
+pub fn Score.read(score: Score) -> i32 { score.points }

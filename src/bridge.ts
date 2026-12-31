@@ -230,20 +230,19 @@ function wrapper(
   const typeArgs = fn.typeArgs ? `<${fn.typeArgs.join(", ")}>` : ""
   let call = `${fn.error === "fails" ? "try " : ""}${namespace}.${fn.bloodName ?? fn.name}${typeArgs}(${args.join(", ")})`
   if (fn.tasks) call = `provide { std.tasks.PoolTasks } { ${call} }`
-  if (member?.kind === "new") {
-    prelude.push(`let ${receiver} = ${call}`)
-    call = `std.hot.box_new<Option<${namespace}.${member.owner}>>(.Some(move ${receiver}))`
-  }
   const scalar = direct(fn.result) ? fn.result.type : undefined
   const nativeReturn =
     !wasm && fn.externalElement && fn.result.kind === "leaf" && fn.result.owned ? "u64" : scalar
   const unit = fn.result.kind === "leaf" && fn.result.type === "()"
   const result = local("result")
-  const success = scalar
-    ? enumIndex(fn.result, result)
-    : unit
-      ? "()"
-      : `provide { BloodJsOutput } {
+  const construct = member?.kind === "new"
+  const success = construct
+    ? `std.hot.box_new<Option<${namespace}.${member.owner}>>(.Some(move ${result}))`
+    : scalar
+      ? enumIndex(fn.result, result)
+      : unit
+        ? "()"
+        : `provide { BloodJsOutput } {
 ${emit(fn.result, result)}
 }`
   let body: string
@@ -261,6 +260,7 @@ ${emit(fn.result, result)}
   } else if (
     unit ||
     (scalar &&
+      !construct &&
       fn.result.kind === "leaf" &&
       !fn.result.enumeration &&
       !fn.result.opaque &&

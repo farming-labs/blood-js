@@ -693,8 +693,8 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     if (resultType) expect("<")
     let result: BloodType
     if (member?.kind === "new") {
-      if (!returns || resultType || !take(owner))
-        error(`Return ${owner} directly from its constructor.`)
+      if (!returns || !take(owner))
+        error(`Return ${owner} or Result<${owner}, str> from its constructor.`)
       result = "u64"
     } else result = returns ? type("return", 0, params) : "()"
     let failure: BloodFunction["error"]
@@ -717,7 +717,6 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     }
     if (take("fails")) {
       const row = tokens[cursor]
-      if (member?.kind === "new") error("Use a constructor without fails.")
       if (failure || row?.text !== "{") error("Use one declared fails type or a Result, not both.")
       expect("{")
       const fault = inside(row!, () => {

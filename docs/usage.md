@@ -355,7 +355,9 @@ try {
 }
 ```
 
-Use `node --import @farming-labs/blood-js/register` for this source import. The raw addon, packaged loaders and browser bindings expose the same class. Private fields stay in Blood. Methods are synchronous and cannot reenter the same instance. A constructor must return its instance directly. Use a separate public record for data you pass between functions.
+Use `node --import @farming-labs/blood-js/register` for this source import. The raw addon, packaged loaders and browser bindings expose the same class. Private fields stay in Blood. Methods are synchronous and cannot reenter the same instance. Use a separate public record for data you pass between functions.
+
+A constructor can return the class directly, return `Result<Score, str>` as in [Score](../examples/constructors.blood), or declare one `fails` type. The same choices apply to external constructors. Declared failures throw `ERR_BLOOD_RESULT` without creating a handle. Existing instances remain usable and you can retry with different arguments.
 
 Mark an instance method with `/// @js get name=current` to expose a property. The getter takes only its receiver and returns a value. Optionally pair it with `/// @js set name=current` on a method with a mutable receiver, one argument of the same type and no return value. A getter alone creates a read-only property. The methods in [counter.blood](../examples/counter.blood) implement `current` and `isZero`.
 
