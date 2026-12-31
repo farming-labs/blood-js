@@ -139,6 +139,7 @@ function declaration(type: BloodType): string {
   if (type === "JSReference") return "JSReference"
   if (isOpaque(type)) return opaqueTypes[type]
   if (typeof type === "object") {
+    if (type.kind === "option") return declaration(type.inner) + " | null"
     if (type.kind === "callback") {
       const result = declaration(type.result)
       const reply = type.awaited ? `${result} | globalThis.Promise<${result}>` : result
@@ -247,6 +248,7 @@ function declarations(mod: BloodModule, wasm = false, asyncNames?: ReadonlySet<s
         "export type $JsonValue = null | boolean | number | string | $JsonValue[] | { [key: string]: $JsonValue }\n",
       )
     if (typeof type === "string" || type.kind === "callback") return
+    if (type.kind === "option") return collect(type.inner)
     if (type.kind === "list") {
       collect(type.element)
       return

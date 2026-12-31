@@ -61,6 +61,7 @@ export type BloodType =
   | EnumType
   | TaggedType
   | TupleType
+  | { kind: "option"; inner: RecordType | TupleType | EnumType | TaggedType }
   | CallbackType
 
 type CallbackScalar = ScalarType | OpaqueType | "JSDate"
@@ -187,6 +188,7 @@ export type Shape =
       kind: "tagged"
       name: string
       union?: UnionKind[]
+      option?: true
       variants: { name: string; payload: Shape | null; grouped: boolean }[]
     }
   | { kind: "record" | "tuple"; name?: string; fields: { name: string; value: Shape }[] }
@@ -205,6 +207,20 @@ export interface Binding {
 
 export function shape(type: BloodType): Shape {
   if (typeof type === "object") {
+    if (type.kind === "option") {
+      const inner = type.inner
+      const kind = inner.kind === "enum" ? (inner.numeric ? "number" : "string") : "object"
+      return {
+        kind: "tagged",
+        name: "Option",
+        option: true,
+        union: ["null", kind],
+        variants: [
+          { name: "None", payload: null, grouped: false },
+          { name: "Some", payload: shape(inner), grouped: false },
+        ],
+      }
+    }
     if (type.kind === "list")
       return { kind: "leaf", type: "str", list: shape(type.element), optional: !!type.optional }
     if (type.kind === "callback")

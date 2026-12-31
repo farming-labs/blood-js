@@ -20,6 +20,8 @@ function wrapper(v: Leaf) {
 }
 
 export function listType(value: Shape, namespace: string): string {
+  if (value.kind === "tagged" && value.option)
+    return `Option<${listType(value.variants[1]!.payload!, namespace)}>`
   if (value.kind === "tuple")
     return "(" + value.fields.map((f) => listType(f.value, namespace)).join(", ") + ")"
   if (value.kind !== "leaf") return namespace + "." + value.name
@@ -43,9 +45,9 @@ export function listHelper(name: string, value: Shape, namespace: string, decode
   const bytes = local()
   const cursor = local()
   const lines: string[] = []
-  function bind(expression: string) {
+  function bind(expression: string, type?: string) {
     const id = local()
-    lines.push(`let ${id} = ${expression}`)
+    lines.push(`let ${id}${type ? ": " + type : ""} = ${expression}`)
     return id
   }
   function number(kind: Numeric) {
@@ -68,14 +70,17 @@ export function listHelper(name: string, value: Shape, namespace: string, decode
       const tag = number("u32")
       const arms = v.variants.map((arm, i) => {
         const start = lines.length
-        const construct = namespace + "." + v.name + "." + variant(arm, read)
+        const construct = (v.option ? "" : namespace + "." + v.name) + "." + variant(arm, read)
         const body = lines.splice(start)
         const last = i === v.variants.length - 1
         if (last) body.unshift(`assert ${tag} == ${i}u32`)
         body.push(construct)
         return `${last ? "_" : i} => { ${body.join("\n")} }`
       })
-      return bind(`match ${tag} { ${arms.join(", ")} }`)
+      return bind(
+        `match ${tag} { ${arms.join(", ")} }`,
+        v.option ? listType(v, namespace) : undefined,
+      )
     }
     if (v.kind !== "leaf") {
       const fields = v.fields.map((f) => (v.kind === "tuple" ? "" : f.name + ": ") + read(f.value))

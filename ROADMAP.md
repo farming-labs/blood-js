@@ -54,6 +54,7 @@ See the [Vite](test/vite.test.mjs), [optional value](test/option.test.mjs), [Web
 - [x] Convert [Date values](examples/dates.blood) in worker calls, callbacks, records and arrays. [Check](test/dates.test.mjs) invalid dates and the exact millisecond limits.
 - [x] Map all ten numeric typed arrays, owned vectors, optional strings and vectors, records, tuples and fieldless enums to checked JS values.
 - [x] Export [string and numeric enum objects](examples/enums.blood) with [checked inputs and read-only TypeScript declarations](test/enums.test.mjs).
+- [x] Support [optional records, tuples and enums](examples/nullable.blood) with [explicit nulls in arrays and nested fields](test/nullable.test.mjs).
 - [x] Accept [plain JavaScript unions](examples/unions.blood) and [reject ambiguous variants](test/unions.test.mjs) before compilation.
 - [x] Expose enums with positional or named data as tagged unions in Node, WebAssembly and TypeScript.
 - [x] Convert `Result<T, str>` and a single declared failure type into recoverable JS errors.

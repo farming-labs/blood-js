@@ -56,6 +56,7 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
     "dates",
     "enums",
     "unions",
+    "nullable",
   ].map((name) =>
     readFileSync(new URL(`../examples/${name}.blood`, import.meta.url), "utf8").replace(
       /^namespace \w+\s*/,
@@ -95,6 +96,7 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
     api.visit(Int16Array.of(-1, 3), (n) => events.push(n))
     const obj = { name: Symbol() }
     return {
+      nullable: [api.display(api.lookup(false)), api.lookup(true)],
       union: [api.toggle(true), api.toggle(null), api.describeInput("ሰላም")],
       choices: [
         api.advance(api.Status.Waiting),
@@ -120,6 +122,7 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
     }
   })
   assert.deepEqual(result, {
+    nullable: ["Guest", { name: "Ada", level: "Writer" }],
     union: [false, 0, "ሰላም"],
     choices: ["Ready", true, true],
     time: 42,

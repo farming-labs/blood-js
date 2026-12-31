@@ -57,14 +57,19 @@ function wrapper(
       params.push(tag + ": u32")
       const arms = value.variants.map((arm, i) => {
         const start = prelude.length
-        const construct = namespace + "." + value.name + "." + variant(arm, input)
+        const construct =
+          (value.option ? "" : namespace + "." + value.name) + "." + variant(arm, input)
         const body = prelude.splice(start)
         const last = i === value.variants.length - 1
         if (last) body.unshift(`assert ${tag} == ${i}u32`)
         body.push(construct)
         return `${last ? "_" : i} => { ${body.join("; ")} }`
       })
-      return `match ${tag} { ${arms.join(", ")} }`
+      const match = `match ${tag} { ${arms.join(", ")} }`
+      if (!value.option) return match
+      const option = local("optional")
+      prelude.push(`let ${option}: ${listType(value, namespace)} = ${match}`)
+      return option
     }
     if (value.kind !== "leaf") {
       const fields = value.fields.map(

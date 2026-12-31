@@ -22,7 +22,12 @@ function unionKind({ named, fields }: TaggedType["variants"][number]): UnionKind
   const type = fields[0]!.type
   if (typeof type === "object") {
     if (type.kind === "enum") return type.numeric ? "number" : "string"
-    if ((type.kind === "tagged" && type.union) || (type.kind === "list" && type.optional)) return
+    if (
+      type.kind === "option" ||
+      (type.kind === "tagged" && type.union) ||
+      (type.kind === "list" && type.optional)
+    )
+      return
     return "object"
   }
   if (type === "str" || type === "UTF16String" || type === "Latin1String") return "string"
@@ -456,9 +461,22 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         return "std.json.Value"
       case "Option": {
         expect("<")
-        if (peek() === "Option" || peek() === "[")
-          fail(start, "Use Option<T> with an owned scalar, string or vector.")
+        const hint =
+          "Use Option<T> with a scalar, string, Date, owned vector, record, tuple, tagged enum or fieldless enum."
+        if (peek() === "Option" || peek() === "[") fail(start, hint)
         const inner = type(position, depth)
+        if (
+          typeof inner === "object" &&
+          (inner.kind === "record" ||
+            inner.kind === "tuple" ||
+            inner.kind === "tagged" ||
+            inner.kind === "enum")
+        ) {
+          if (inner.kind === "tagged" && inner.union)
+            fail(start, "Remove Option from this untagged union. Use an empty variant for null.")
+          expect(">")
+          return { kind: "option", inner }
+        }
         if (typeof inner === "object" && inner.kind === "list" && !inner.optional) {
           expect(">")
           return { ...inner, optional: true }
@@ -470,7 +488,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
           inner === "std.json.Value" ||
           inner.startsWith("Option")
         )
-          fail(start, "Use Option<T> with an owned scalar, string or vector.")
+          fail(start, hint)
         expect(">")
         return `Option<${inner}>` as BloodType
       }

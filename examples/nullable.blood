@@ -1,0 +1,18 @@
+namespace directory
+
+pub enum Level { Reader, Writer }
+
+pub struct User {
+    pub name: str
+    pub level: Option<Level>
+}
+
+pub fn lookup(found: bool) -> Option<User> {
+    if !found { return .None }
+    .Some(User { name: "Ada", level: .Some(.Writer) })
+}
+
+pub fn display(user: Option<User>) -> str {
+    if user is .Some(value) { return value.name.clone() }
+    "Guest"
+}

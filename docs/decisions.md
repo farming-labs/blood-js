@@ -417,3 +417,11 @@
 **Decision.** Opt in with `/// @js union` on a data enum. Choose exactly one variant by JavaScript type before reading any fields. A fieldless variant represents `null`. Only one variant may consume each type, including the object type. Reject ambiguous declarations and keep ordinary tagged enums unchanged. Reuse the existing Blood enum conversion, result storage and list encoding.
 
 **Verification.** Exercise mixed arguments and results, nested records and lists, invalid inputs, worker snapshots and strict TypeScript. Compare the raw addon, package loaders, source imports, WebAssembly and Chrome. Check that selecting a branch never reads a separate tag.
+
+## D051. Accept nullable records, tuples and enums.
+
+**Problem.** A function returning an optional record or accepting a nullable enum needs a hand-written wrapper even though the binding can already transfer the value and distinguish `null`.
+
+**Decision.** Map a structured `Option<T>` to the same two cases as a disjoint union, using the built-in Blood `.None` and `.Some` constructors. Only read the payload when present. Keep fields required and use explicit `null` for absence. Keep untagged unions explicit about nullability with their own empty variant.
+
+**Verification.** Check nested options in arrays, records and tuples, optional string and number enums, worker snapshots and strict TypeScript. Exercise both runtimes and refuse missing fields, ambiguous cases and out-of-range payloads.

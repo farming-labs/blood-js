@@ -131,7 +131,7 @@ Use one namespace per standalone file. The binding generator exposes explicit to
 | `JSDate`                               | `Date`               | Signed milliseconds since the Unix epoch                                 |
 | `JSBigInt`                             | `bigint`             | Pass any size through Blood. JavaScript handles arithmetic               |
 | `bool`                                 | `boolean`            | No coercion                                                              |
-| `Option<T>`                            | `T \| null`          | A scalar, `str` or owned vector. Pass `null` explicitly                  |
+| `Option<T>`                            | `T \| null`          | Scalars, strings, dates, vectors, records, tuples and enums              |
 | `str`                                  | `string`             | UTF-8, including embedded NULs                                           |
 | `[T]`                                  | Matching typed array | Numeric input or input-backed result. JS owns a copy of the result       |
 | `Vec<T>`                               | Typed array or array | Numeric elements use typed arrays. Node returns a `Buffer` for `Vec<u8>` |
@@ -143,6 +143,20 @@ Use one namespace per standalone file. The binding generator exposes explicit to
 | `()`                                   | `undefined`          | Return only                                                              |
 
 Wrong arity or type throws a `TypeError`. Out-of-range values throw a `RangeError`. Native traps surface as `ERR_BLOOD_TRAP`. Async functions reject the Promise for these failures. The next call can still succeed.
+
+### Pass an optional value
+
+Use `Option<T>` for a value that can be absent. Pass `null` explicitly. The field or argument is still required. The [lookup example](../examples/nullable.blood) returns `Option<User>`, where `User.level` is itself an optional enum.
+
+```js
+import { display, lookup } from "./examples/nullable.blood"
+
+console.log(lookup(true)) // { name: "Ada", level: "Writer" }
+console.log(display(null)) // "Guest"
+console.log(display({ name: "Ki", level: null })) // "Ki"
+```
+
+TypeScript exposes `User | null` and `(User | null)[]` for `Option<User>` and `Vec<Option<User>>`. Nested options and borrowed slices cannot be optional. For a [plain union](#pass-a-union-without-tags), use one fieldless variant for `null`.
 
 ### Pass a Date
 
