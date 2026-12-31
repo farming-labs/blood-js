@@ -5,7 +5,8 @@ import { pathToFileURL } from "node:url"
 import { isMarkedAsUntransferable } from "node:worker_threads"
 
 const [directory, target, kind = "owned"] = process.argv.slice(2)
-assert.ok(kind === "owned" || kind === "snapshot")
+const slice = kind === "snapshot" || kind === "eager"
+assert.ok(kind === "owned" || slice)
 assert.ok(directory && target, "Pass the combined package directory and expected native target.")
 const root = resolve(directory)
 const require = createRequire(import.meta.url)
@@ -28,7 +29,7 @@ assert.ok(Buffer.isBuffer(view))
 assert.ok(isMarkedAsUntransferable(view.buffer))
 assert.notEqual(view.buffer, other.buffer)
 assert.deepEqual(view, input.subarray(1, -1))
-if (kind === "snapshot") {
+if (slice) {
   assert.equal(esm.range, direct.range)
   assert.equal(cjs.range, direct.range)
   const range = direct.range(input, 1n, BigInt(input.length - 1))

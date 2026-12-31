@@ -201,9 +201,10 @@ jobs:
             node dist/cli.js build examples/math.blood --release --async sum --target "$target" -o "desktop-build/math/$target"
             node dist/cli.js build examples/owned.blood --release --target "$target" -o "desktop-build/owned/$target"
             node dist/cli.js build examples/snapshot.blood --release --async range --target "$target" -o "desktop-build/snapshot/$target"
+            node dist/cli.js build examples/eager.blood --release --async range --target "$target" -o "desktop-build/eager/$target"
             node dist/cli.js build examples/move.blood --release --target "$target" -o "desktop-build/transform/$target"
           done
-          for package in math owned snapshot transform; do
+          for package in math owned snapshot eager transform; do
             node dist/cli.js artifacts "desktop-build/$package/"* -o "desktop-combined/$package"
             archive="$(npm pack "./desktop-combined/$package" --silent --offline --ignore-scripts)"
             mv "$archive" "$package.tgz"
@@ -215,6 +216,7 @@ jobs:
             math.tgz
             owned.tgz
             snapshot.tgz
+            eager.tgz
             transform.tgz
           if-no-files-found: error
           retention-days: 1
@@ -243,9 +245,10 @@ jobs:
         with:
           name: desktop
           path: desktop
-      - run: npm install --prefix . --offline --ignore-scripts --no-audit --no-fund ./math.tgz ./owned.tgz ./snapshot.tgz ./transform.tgz
+      - run: npm install --prefix . --offline --ignore-scripts --no-audit --no-fund ./math.tgz ./owned.tgz ./snapshot.tgz ./eager.tgz ./transform.tgz
         working-directory: desktop
       - run: node test/target-host.mjs ./desktop/node_modules/math ${{ matrix.target }}
       - run: node --expose-gc test/owned-host.mjs ./desktop/node_modules/owned ${{ matrix.target }}
       - run: node --expose-gc test/owned-host.mjs ./desktop/node_modules/snapshot ${{ matrix.target }} snapshot
+      - run: node --expose-gc test/owned-host.mjs ./desktop/node_modules/eager ${{ matrix.target }} eager
       - run: node --expose-gc test/transform-host.mjs ./desktop/node_modules/transform ${{ matrix.target }}
