@@ -1,5 +1,4 @@
 import assert from "node:assert/strict"
-import { createHook } from "node:async_hooks"
 import { execFileSync } from "node:child_process"
 import { once, getEventListeners } from "node:events"
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
@@ -126,37 +125,49 @@ test("validation and declared errors unlock state while traps retire it", async 
   assert.throws(() => second.value, { code: "ERR_BLOOD_DISPOSED" })
   second.dispose()
 })
-test("abort keeps an active method exclusive until its callback thread has finished", async () => {
-  const controller = new AbortController()
-  const entered = Promise.withResolvers()
-  const closed = Promise.withResolvers()
-  const item = new Accumulator(42)
-  let id
-  const hook = createHook({
-    init(resource, type) {
-      if (type === "blood:callback") id = resource
-    },
-    destroy(resource) {
-      if (resource === id) closed.resolve()
-    },
-  }).enable()
-  try {
+test("abort keeps an active method exclusive until its callback thread has finished", () => {
+  // Observe teardown in a process with no test runner or other live callback channels.
+  execFileSync(process.execPath, [
+    "--input-type=module",
+    "-e",
+    `
+    import assert from "node:assert/strict"
+    import { createHook } from "node:async_hooks"
+    import { getEventListeners, once } from "node:events"
+    import { createRequire } from "node:module"
+    const { Accumulator } = createRequire(import.meta.url)(process.argv[1])
+    const controller = new AbortController()
+    const entered = Promise.withResolvers()
+    const item = new Accumulator(42)
+    let id, destroyed = false
+    const hook = createHook({
+      init(resource, type) {
+        if (type === "blood:callback") id = resource
+      },
+      destroy(resource) {
+        if (resource === id) destroyed = true
+      },
+    }).enable()
     const work = item.update(() => {
       entered.resolve()
       return new Promise(() => {})
     }, controller.signal)
     await entered.promise
     assert.ok(id)
+    const drained = once(process, "beforeExit")
     const rejected = assert.rejects(work, { code: "ERR_BLOOD_CANCELLED" })
     controller.abort()
     assert.throws(() => item.dispose(), { code: "ERR_BLOOD_BUSY" })
     await rejected
-    await closed.promise
+    await drained
+    hook.disable()
+    assert.ok(destroyed)
+    assert.equal(getEventListeners(controller.signal, "abort").length, 0)
     assert.throws(() => item.value, { code: "ERR_BLOOD_DISPOSED" })
     item.dispose()
-  } finally {
-    hook.disable()
-  }
+  `,
+    out.binary,
+  ])
 })
 
 test("an unselected portable class stays synchronous on WebAssembly", async () => {
