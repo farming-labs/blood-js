@@ -46,12 +46,20 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
   const dir = mkdtempSync(join(tmpdir(), "blood-js-web-fixture-"))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const entry = join(dir, "bindings.blood")
-  const examples = ["counter", "callbacks", "records", "objects", "json", "text", "dates"].map(
-    (name) =>
-      readFileSync(new URL(`../examples/${name}.blood`, import.meta.url), "utf8").replace(
-        /^namespace \w+\s*/,
-        "",
-      ),
+  const examples = [
+    "counter",
+    "callbacks",
+    "records",
+    "objects",
+    "json",
+    "text",
+    "dates",
+    "enums",
+  ].map((name) =>
+    readFileSync(new URL(`../examples/${name}.blood`, import.meta.url), "utf8").replace(
+      /^namespace \w+\s*/,
+      "",
+    ),
   )
   writeFileSync(entry, "namespace bindings\n" + examples.join("\n"))
   const page = await loadPage(t, entry)
@@ -86,6 +94,11 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
     api.visit(Int16Array.of(-1, 3), (n) => events.push(n))
     const obj = { name: Symbol() }
     return {
+      choices: [
+        api.advance(api.Status.Waiting),
+        api.high(api.Priority.High),
+        Object.isFrozen(api.Priority),
+      ],
       time: api.addMinutes(new Date(-59958), 1).getTime(),
       text: [api.wide("海"), api.latin("café"), api.file(new URL("file:///a%20b"))],
       rows: api.matrix([["ሰላም", "海"], []]),
@@ -105,6 +118,7 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
     }
   })
   assert.deepEqual(result, {
+    choices: ["Ready", true, true],
     time: 42,
     text: ["海", "café", "/a b"],
     rows: [["ሰላም", "海"], []],

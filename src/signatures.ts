@@ -232,6 +232,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
   } as const
   const marked = new Set<string>()
   const externals = new Set<string>()
+  const enumExports = new Map<string, { start: number; numeric: boolean }>()
   const definitions = new Map<string, { kind: "record" | "enum"; body: Token }>()
   for (let i = 0; i < tokens.length; i++) {
     if (tokens[i]?.text !== "pub") continue
@@ -239,10 +240,17 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     const id = tokens[i + 2]?.text
     const body = tokens[i + 3]
     if ((kind === "struct" || kind === "enum") && id && body?.text === "{") {
-      const marker = /(?:^|\n)[ \t]*\/\/\/[ \t]*@js[ \t]+(\w+)[ \t]*\r?\n[ \t]*$/.exec(
-        source.slice(0, tokens[i]!.start),
-      )?.[1]
-      if (marker === "external") {
+      const marker = /(?:^|\n)[ \t]*\/\/\/[ \t]*@js[ \t]+([^\r\n]+)\r?\n[ \t]*$/
+        .exec(source.slice(0, tokens[i]!.start))?.[1]
+        ?.trim()
+        .replace(/\s+/g, " ")
+      if (marker === "enum" || marker?.startsWith("enum ")) {
+        if (kind !== "enum" || (marker !== "enum" && marker !== "enum number"))
+          fail(body.start, "Use `@js enum` or `@js enum number` on a public fieldless enum.")
+        if (!isExportName(id))
+          fail(body.start, `Rename '${id}'. This enum needs a valid JS export name.`)
+        enumExports.set(id, { start: body.start, numeric: marker === "enum number" })
+      } else if (marker === "external") {
         if (kind !== "struct") fail(body.start, "Use `@js external` on a public struct.")
         externals.add(id)
       } else if (marker && Object.hasOwn(wrappers, marker)) {
@@ -350,7 +358,12 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       if (!names.size) fail(start, `Use a nonempty type for '${id}'.`)
       if (variants.some((v) => v.fields.length)) return { kind: "tagged", name: id, variants }
       return def.kind === "enum"
-        ? { kind: "enum", name: id, variants: [...names] }
+        ? {
+            kind: "enum",
+            name: id,
+            variants: [...names],
+            ...(enumExports.get(id)?.numeric && { numeric: true }),
+          }
         : { kind: "record", name: id, fields }
     })
     visiting.delete(id)
@@ -786,6 +799,23 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     if (!getter || JSON.stringify(getter.result) !== JSON.stringify(setter.params[0]!.type))
       fail(start, `Define a getter for '${key}' with the same type as its setter.`)
   }
+  const enums: EnumType[] = []
+  for (const [id, { start }] of enumExports) {
+    if (
+      functions.some((fn) => (fn.member?.owner ?? fn.name) === id) ||
+      (marked.has("JSReference") && referenceNames.includes(id))
+    )
+      fail(start, `Rename '${id}'. Another binding already uses this enum export.`)
+    const value = named(id, start)
+    if (value.kind !== "enum")
+      return fail(start, "Remove the `@js enum` marker from an enum with data.")
+    enums.push(value)
+  }
   if (!functions.length) fail(0, "Add at least one 'pub fn' to the entry file.")
-  return { namespace, functions, ...(marked.has("JSReference") && { references: true }) }
+  return {
+    namespace,
+    functions,
+    ...(enums.length && { enums }),
+    ...(marked.has("JSReference") && { references: true }),
+  }
 }

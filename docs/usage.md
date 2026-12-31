@@ -136,7 +136,7 @@ Use one namespace per standalone file. The binding generator exposes explicit to
 | `[T]`                                  | Matching typed array | Numeric input or input-backed result. JS owns a copy of the result       |
 | `Vec<T>`                               | Typed array or array | Numeric elements use typed arrays. Node returns a `Buffer` for `Vec<u8>` |
 | Public struct                          | Object               | All fields must be public and supplied as own properties                 |
-| Fieldless enum                         | String union         | Exact variant names                                                      |
+| Fieldless enum                         | `string` or `number` | Exact names by default, zero-based ordinals with `@js enum number`       |
 | Enum with data                         | Tagged union         | The chosen variant determines the type of `value`                        |
 | Tuple                                  | Tuple                | Array with matching length, order and types                              |
 | `Result<T, str>`                       | `T`                  | An error throws or rejects with `ERR_BLOOD_RESULT`                       |
@@ -215,6 +215,19 @@ console.log([...output]) // [9, 20, 22, 9]
 ```
 
 Use synchronous free functions with only scalar and numeric slice arguments. The adapter rejects overlapping ranges if either range is mutable. Empty ranges and disjoint views of the same buffer are valid. Validation happens before any write. If Blood writes a value and then throws or traps, that write remains visible. See the [ownership decision](decisions.md#d027-let-a-synchronous-function-write-to-a-callers-typed-array).
+
+### Use an enum at runtime
+
+Put `/// @js enum` above a public fieldless enum to import its names as a frozen object. Use `/// @js enum number` for zero-based integers in declaration order. The [example](../examples/enums.blood) exports both forms.
+
+```js
+import { Status, Priority, advance, high } from "./examples/enums.blood"
+
+console.log(advance(Status.Waiting)) // "Ready"
+console.log(Priority.High, high(Priority.High)) // 2 true
+```
+
+The generated TypeScript declarations use the same name for the object and its union of values. WebAssembly exposes the objects on the result of `instantiate()`. Values outside the declared choices throw. Reordering numeric variants changes their values. Unmarked fieldless enums still accept their exact names as strings. Each module needs at least one public function for Blood to compile.
 
 ### Pass a record
 

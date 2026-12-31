@@ -46,7 +46,10 @@ function listSpec(value: Shape): string {
   if (value.list) return start + `list, .fields = (const bj_list_spec[]){${listSpec(value.list)}} }`
   if (value.enumeration) {
     const names = value.enumeration.variants
-    return start + `enum, .count = ${names.length}, .names = ${strings(names)} }`
+    return (
+      start +
+      `enum, .count = ${names.length}, .names = ${value.enumeration.numeric ? "NULL" : strings(names)} }`
+    )
   }
   if (value.element) {
     const [type, js, view] = numeric[value.element]
@@ -270,7 +273,7 @@ function renderFunction(
           ? `bj_read_path(${params})`
           : `bj_read_units(${params}, ${value.encoding === "utf16"})`
     if (enumeration)
-      read = `bj_read_enum(${params}, ${strings(enumeration.variants)}, ${enumeration.variants.length})`
+      read = `bj_read_enum(${params}, ${enumeration.numeric ? "NULL" : strings(enumeration.variants)}, ${enumeration.variants.length})`
     if (value.optional) {
       const present = field("bool")
       checks.push(`bj_present(env, ${source}, &${present})`)
@@ -370,7 +373,7 @@ function renderFunction(
     if (value.encoding && value.encoding !== "path")
       result = `bj_make_units(env, ${item}, ${value.encoding === "utf16"})`
     if (enumeration)
-      result = `bj_make_enum(env, ${item}, ${strings(enumeration.variants)}, ${enumeration.variants.length})`
+      result = `bj_make_enum(env, ${item}, ${enumeration.numeric ? "NULL" : strings(enumeration.variants)}, ${enumeration.variants.length})`
     return value.optional ? `${ref}.missing ? bj_make_null(env) : ${result}` : result
   }
   let convert = output(fn.result, true)
@@ -565,6 +568,7 @@ NAPI_MODULE_INIT() {
         : ""
     }
     ${objects.join("\n    ")}
+    ${(mod.enums ?? []).map((e) => `if (!bj_export_enum(env, exports, "${e.name}", ${strings(e.variants)}, ${e.variants.length}, ${!!e.numeric})) return NULL;`).join("\n    ")}
     return exports;
 }
 `

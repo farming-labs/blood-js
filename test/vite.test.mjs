@@ -5,6 +5,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -103,6 +104,23 @@ function devServer(config, plugin = blood()) {
     optimizeDeps: { noDiscovery: true },
   })
 }
+
+test("Vite exposes runtime enums through a server import", async (t) => {
+  const config = project(t)
+  writeFileSync(
+    join(config.root, "enums.blood"),
+    readFileSync(new URL("../examples/enums.blood", import.meta.url)),
+  )
+  const server = await devServer(config)
+  try {
+    const api = await server.ssrLoadModule("/enums.blood")
+    assert.equal(api.advance(api.Status.Waiting), "Ready")
+    assert.equal(api.high(api.Priority.High), true)
+    assert.ok(Object.isFrozen(api.Priority))
+  } finally {
+    await server.close()
+  }
+})
 
 function binaryFor(mod) {
   const binary = Object.values(cache).find(

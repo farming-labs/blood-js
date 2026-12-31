@@ -91,6 +91,7 @@ export interface EnumType {
   kind: "enum"
   name: string
   variants: string[]
+  numeric?: boolean
 }
 export interface TaggedType {
   kind: "tagged"
@@ -145,6 +146,7 @@ export interface BloodFunction {
 export interface BloodModule {
   namespace: string
   functions: BloodFunction[]
+  enums?: EnumType[]
   references?: boolean
 }
 
@@ -288,6 +290,7 @@ export const referenceNames = ["createReference", "getReference", "disposeRefere
 export function exportedNames(mod: BloodModule) {
   const names = [...new Set(mod.functions.map((fn) => fn.member?.owner ?? fn.name))]
   if (mod.references) names.push(...referenceNames)
+  for (const type of mod.enums ?? []) names.push(type.name)
   return names
 }
 

@@ -365,6 +365,12 @@ function scalar(value: unknown, spec: Leaf, name: string): Scalar {
   const { type, enumeration } = spec
   const expected = "a valid " + type
   if (enumeration) {
+    if (enumeration.numeric) {
+      if (typeof value !== "number") invalid(name, "a number")
+      return Number.isInteger(value) && value >= 0 && value < enumeration.variants.length
+        ? value
+        : invalid(name, "a declared enum variant", true)
+    }
     if (typeof value !== "string") invalid(name, "a string")
     const index = enumeration.variants.indexOf(value)
     return index < 0 ? invalid(name, "a declared enum variant", true) : index
@@ -514,7 +520,14 @@ function result(value: unknown, spec: Leaf) {
       })
     return date
   }
-  if (spec.enumeration) return spec.enumeration.variants[value as number]
+  if (spec.enumeration) {
+    const name = spec.enumeration.variants[value as number]
+    if (name === undefined)
+      throw Object.assign(new Error("Blood returned an unknown enum variant."), {
+        code: "ERR_BLOOD_RESULT",
+      })
+    return spec.enumeration.numeric ? value : name
+  }
   if (spec.type === "str") {
     const text = decoder.decode(value as Uint8Array<ArrayBuffer>)
     return spec.json ? JSON.parse(text) : text
@@ -547,6 +560,7 @@ export async function instantiateModule(
   bytes: ArrayBuffer | Uint8Array<ArrayBuffer>,
   functions: Binding[],
   hasReferences = false,
+  enums: Record<string, Record<string, number | string>> = {},
 ) {
   const references = hasReferences ? createReferences() : undefined
   let runtime: Runtime | undefined
@@ -769,6 +783,8 @@ export async function instantiateModule(
   }
   const calls = functions.map(wrap)
   const exports: Record<string, unknown> = { ...references?.methods }
+  for (const [name, values] of Object.entries(enums))
+    Object.defineProperty(exports, name, { value: Object.freeze(values), enumerable: true })
   for (const [index, fn] of functions.entries()) {
     if (!fn.member) {
       exports[fn.name] = calls[index]!.bind(null, undefined)

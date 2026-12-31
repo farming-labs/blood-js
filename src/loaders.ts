@@ -11,6 +11,7 @@ import {
   exportedNames,
   type BloodFunction,
   type BloodModule,
+  type EnumType,
   type BloodType,
 } from "./types.js"
 
@@ -27,6 +28,16 @@ export function packageName(namespace: string): string {
   return name
 }
 
+export type EnumTables = Record<string, Record<string, string | number>>
+
+function enumTable(type: EnumType): Record<string, string | number> {
+  return Object.fromEntries(type.variants.map((name, i) => [name, type.numeric ? i : name]))
+}
+
+function enumTables(mod: BloodModule): EnumTables {
+  return Object.fromEntries((mod.enums ?? []).map((type) => [type.name, enumTable(type)]))
+}
+
 export function renderLoaders(
   mod: BloodModule,
   asyncNames: ReadonlySet<string>,
@@ -38,6 +49,7 @@ export function renderLoaders(
   return renderNativePackage(mod.namespace, names, declarations, {
     binary: binaryName,
     ...(hashes && { ...hashes, exports: names }),
+    ...(mod.enums && { enums: enumTables(mod) }),
   })
 }
 
@@ -45,9 +57,10 @@ export function renderNativePackage(
   namespace: string,
   names: readonly string[],
   declarations: string,
-  info:
+  info: { enums?: EnumTables } & (
     | { binary: string; sourceHash?: string; sha256?: string; exports?: readonly string[] }
-    | { binaries: Record<string, string> },
+    | { binaries: Record<string, string> }
+  ),
 ): Record<string, string> {
   const single = "binary" in info
   const binaries = single ? [info.binary] : Object.values(info.binaries)
@@ -64,6 +77,19 @@ if (!file) {
   error.code = "ERR_BLOOD_BINARY"
   throw error
 }`
+  const functions = names.filter((name) => !info.enums || !Object.hasOwn(info.enums, name))
+  const checks = info.enums
+    ? `
+  for (const [name, expected] of ${JSON.stringify(Object.entries(info.enums))}) {
+    const value = addon[name]
+    if (!Object.hasOwn(addon, name) || !value || typeof value !== "object" ||
+        !Object.isFrozen(value) || Object.keys(value).length !== Object.keys(expected).length ||
+        !Object.entries(expected).every(([key, item]) => Object.hasOwn(value, key) && value[key] === item)) {
+      throw new Error("Missing or incompatible native enum " + name + ".")
+    }
+    Object.defineProperty(exports, name, { value, enumerable: true })
+  }`
+    : ""
   const cjs = `"use strict"
 const host = process.platform + "-" + process.arch
 ${select}
@@ -71,12 +97,12 @@ try {
   const path = require("node:path").join(__dirname, file)
   if (!require("node:fs").statSync(path).isFile()) throw new Error("Expected a native file.")
   const addon = require(path)
-  for (const name of ${JSON.stringify(names)}) {
+  for (const name of ${JSON.stringify(functions)}) {
     if (!Object.hasOwn(addon, name) || typeof addon[name] !== "function") {
       throw new Error("Missing native function " + name + ".")
     }
     exports[name] = addon[name]
-  }
+  }${checks}
 } catch (cause) {
   const error = new Error("Cannot load " + file + " on " + host + ". Rebuild the addon for this host with blood-js build.", { cause })
   error.code = "ERR_BLOOD_BINARY"
@@ -234,7 +260,9 @@ function declarations(mod: BloodModule, wasm = false) {
     if (type.kind === "enum") {
       types.set(
         type.name,
-        `export type ${type.name} = ${type.variants.map((v) => JSON.stringify(v)).join(" | ")}\n`,
+        `export type ${type.name} = ${Object.values(enumTable(type))
+          .map((v) => JSON.stringify(v))
+          .join(" | ")}\n`,
       )
       return
     }
@@ -246,6 +274,7 @@ function declarations(mod: BloodModule, wasm = false) {
       )
     }
   }
+  for (const type of mod.enums ?? []) collect(type)
   for (const fn of mod.functions) {
     fn.params.forEach((p) => collect(p.type))
     collect(fn.result)
@@ -312,6 +341,14 @@ export function renderDeclarations(
   const promise = declared?.types.has("Promise") ? "globalThis.Promise" : "Promise"
   return (
     (declared?.text ?? constructors.join("")) +
+    (mod.enums ?? [])
+      .map((type) => {
+        const fields = Object.entries(enumTable(type)).map(
+          ([key, value]) => `readonly ${key}: ${JSON.stringify(value)}`,
+        )
+        return `${declared ? "export declare const " : "  readonly "}${type.name}: { ${fields.join("; ")} }\n`
+      })
+      .join("") +
     (mod.references
       ? `${prefix}createReference<T>(value: T): JSReference<T>\n${prefix}getReference<T>(handle: JSReference<T>): T\n${prefix}disposeReference(handle: JSReference): void\n`
       : "") +
@@ -351,7 +388,7 @@ export function renderWasmLoaders(mod: BloodModule, binary: string): Record<stri
     "index.js": `import { instantiateModule } from "./runtime.js"
 export const url = new URL(${JSON.stringify("./" + binary)}, import.meta.url)
 export function instantiate(bytes) {
-  return instantiateModule(bytes, ${JSON.stringify(functions)}${mod.references ? ", true" : ""})
+  return instantiateModule(bytes, ${JSON.stringify(functions)}${mod.enums ? `, ${!!mod.references}, ${JSON.stringify(enumTables(mod))}` : mod.references ? ", true" : ""})
 }
 `,
     "runtime.js": readFileSync(new URL("./browser.js", import.meta.url), "utf8"),

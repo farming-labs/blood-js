@@ -2,9 +2,31 @@ import { createHash } from "node:crypto"
 import { lstatSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { BuildError } from "./compiler.js"
-import { renderNativePackage } from "./loaders.js"
+import { renderNativePackage, type EnumTables } from "./loaders.js"
 import { isNativeTarget, targetOf } from "./targets.js"
 import { isExportName } from "./signatures.js"
+
+function isEnumTables(value: unknown, names: string[]): value is EnumTables {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false
+  const entries = Object.entries(value)
+  return (
+    entries.length > 0 &&
+    entries.every(([name, table]) => {
+      if (!names.includes(name) || !table || typeof table !== "object" || Array.isArray(table))
+        return false
+      const members = Object.entries(table)
+      return (
+        members.length > 0 &&
+        members.every(
+          ([key, member], i) =>
+            key !== "__proto__" &&
+            /^[A-Za-z_]\w*$/.test(key) &&
+            member === (typeof members[0]![1] === "number" ? i : key),
+        )
+      )
+    })
+  )
+}
 
 export function digest(data: string | Buffer) {
   return createHash("sha256").update(data).digest("hex")
@@ -41,6 +63,9 @@ function readArtifact(dir: string) {
       new Set(names).size !== names.length
     )
       throw fail("Expected a single native build with its original manifest.")
+    const enums: unknown = info.enums
+    if (enums !== undefined && !isEnumTables(enums, names))
+      throw fail("Invalid enum exports. Rebuild the native package.")
     const namespace = match[1]!,
       target = match[2]
     const data = read(binary)
@@ -52,6 +77,7 @@ function readArtifact(dir: string) {
       sourceHash,
       sha256,
       exports: names,
+      ...(enums && { enums }),
     })
     for (const [name, text] of Object.entries(expected)) {
       if (read(name).toString("utf8") !== text) throw fail(`Unexpected content in ${name}.`)
@@ -60,6 +86,7 @@ function readArtifact(dir: string) {
       target,
       namespace,
       names: names as string[],
+      enums,
       binary: binary as string,
       sourceHash,
       declarations,
@@ -76,13 +103,17 @@ export function gather(inputs: readonly string[]) {
     throw invalid("Pass at least one native build directory.")
   const packages = inputs.map(readArtifact).sort((a, b) => a.target.localeCompare(b.target))
   const first = packages[0]!
-  const { namespace, names, declarations } = first
+  const { namespace, names, declarations, enums } = first
   const binaries: Record<string, string> = {}
   const files: Record<string, Buffer> = {}
   for (const item of packages) {
     if (item.sourceHash !== first.sourceHash || item.namespace !== namespace)
       throw invalid("Build all targets from the same source file.")
-    if (item.declarations !== declarations || JSON.stringify(item.names) !== JSON.stringify(names))
+    if (
+      item.declarations !== declarations ||
+      JSON.stringify(item.enums) !== JSON.stringify(enums) ||
+      JSON.stringify(item.names) !== JSON.stringify(names)
+    )
       throw invalid("Build every target with the same declarations, async options and exports.")
     if (Object.hasOwn(binaries, item.target))
       throw invalid(`Pass only one build for ${item.target}.`)
@@ -93,6 +124,9 @@ export function gather(inputs: readonly string[]) {
     binaries,
     files,
     names,
-    loaders: renderNativePackage(namespace, names, declarations, { binaries }),
+    loaders: renderNativePackage(namespace, names, declarations, {
+      binaries,
+      ...(enums && { enums }),
+    }),
   }
 }

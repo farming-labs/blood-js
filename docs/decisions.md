@@ -393,3 +393,11 @@
 **Decision.** Mark a public `JSDate` wrapper with `@js date` and give it one `milliseconds: i64` field. Check the Date brand and read the timestamp on the calling thread. Preserve the signed value in records, optional fields, lists and callback frames. Return a fresh Date. Invalid arguments fail before execution. Reject outputs beyond the inclusive JavaScript Date range of ±8,640,000,000,000,000 milliseconds with `ERR_BLOOD_RESULT`.
 
 **Verification.** Exercise native and WebAssembly calls, TypeScript, both limits, pre-epoch timestamps, invalid dates, other realms, forged receivers, nested data and mutation after queueing.
+
+## D048. Opt in to named enum objects.
+
+**Problem.** A fieldless Blood enum produces a TypeScript union but no JavaScript value. Consumers repeat string literals, and an integer protocol has no checked enum representation.
+
+**Decision.** Expose `@js enum` as a frozen object of variant names. With `@js enum number` use the zero-based declaration order as the value. Check every input against the declared choices, including list elements. Unmarked enums keep their existing types and exports. Reject payloads, conflicts and unsupported settings before invoking a compiler. Check the enum contract when loading and combining native packages.
+
+**Verification.** Exercise raw Node, both loaders, source imports, TypeScript and WebAssembly. Check live enum values, invalid ordinals, nested uses and collected builds. Ensure packages without enum exports retain their existing format.

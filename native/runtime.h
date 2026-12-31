@@ -377,6 +377,9 @@ static void bj_copy(uint64_t ctx, const void *data, size_t len, size_t width) {
 
 static inline bool bj_read_enum(napi_env env, napi_value value, const char *name,
                                 uint32_t *out, const char *const *choices, uint32_t count) {
+    if (!choices)
+        return bj_read_u32(env, value, name, out) &&
+               (*out < count || bj_invalid(env, name, "a declared enum variant", true));
     bj_bytes text = {0};
     if (!bj_read_str(env, value, name, &text)) return false;
     for (uint32_t i = 0; i < count; ++i) {
@@ -396,7 +399,26 @@ static inline napi_value bj_make_enum(napi_env env, uint32_t index, const char *
         return NULL;
     }
     napi_value result;
+    if (!choices)
+        return bj_ok(env, napi_create_uint32(env, index, &result)) ? result : NULL;
     return bj_ok(env, napi_create_string_utf8(env, choices[index], NAPI_AUTO_LENGTH, &result)) ? result : NULL;
+}
+
+static inline bool bj_export_enum(napi_env env, napi_value exports, const char *name,
+                                  const char *const *choices, uint32_t count, bool numeric) {
+    napi_value object;
+    if (!bj_ok(env, napi_create_object(env, &object))) return false;
+    for (uint32_t i = 0; i < count; ++i) {
+        napi_property_descriptor member = {
+            .utf8name = choices[i],
+            .attributes = napi_enumerable,
+            .value = bj_make_enum(env, i, numeric ? NULL : choices, count)
+        };
+        if (!member.value || !bj_ok(env, napi_define_properties(env, object, 1, &member))) return false;
+    }
+    napi_property_descriptor exported = { .utf8name = name, .attributes = napi_enumerable, .value = object };
+    return bj_ok(env, napi_object_freeze(env, object)) &&
+           bj_ok(env, napi_define_properties(env, exports, 1, &exported));
 }
 
 #define BJ_STORE(tag, type)                                                        \
