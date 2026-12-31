@@ -13,7 +13,7 @@ Native builds use the Blood compiler's generic CPU selection unless you set `BLO
 
 ### Use the CLI in another project
 
-Pack this repository after installing the development dependencies.
+Pack this repository after installing the development dependencies. The builder package includes its compiled modules, declarations, native headers and build scripts. It excludes generated addons. When adding a module or native file, update `files` in [package.json](../package.json) and run the [tarball test](../test/pack.test.mjs).
 
 ```sh
 pnpm pack --pack-destination /tmp

@@ -4,8 +4,10 @@ import {
   accessSync,
   appendFileSync,
   constants,
+  copyFileSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -14,6 +16,39 @@ import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
+
+test("the builder tarball includes every runtime file and excludes unrelated local output", (t) => {
+  const root = join(import.meta.dirname, "..")
+  const tmp = mkdtempSync(join(tmpdir(), "blood-js-files-"))
+  t.after(() => rmSync(tmp, { recursive: true, force: true }))
+  const files = ["package.json", "README.md", "LICENSE"]
+  for (const source of readdirSync(join(root, "src"))) {
+    if (!source.endsWith(".ts")) continue
+    const base = source.slice(0, -3)
+    files.push("dist/" + base + ".js", "dist/" + base + ".d.ts")
+  }
+  for (const name of readdirSync(join(root, "native"))) {
+    if (/\.(h|sh)$/.test(name)) files.push("native/" + name)
+  }
+  mkdirSync(join(tmp, "dist"))
+  mkdirSync(join(tmp, "native"))
+  for (const path of files) copyFileSync(join(root, path), join(tmp, path))
+  for (const path of [
+    "dist/old.js",
+    "dist/example.node",
+    "dist/debug.d.ts",
+    "native/local.h",
+    "native/test.bin",
+  ]) {
+    writeFileSync(join(tmp, path), "local build output")
+  }
+  const packed = execFileSync("npm", ["pack", "--offline", "--ignore-scripts", "--json"], {
+    cwd: tmp,
+    encoding: "utf8",
+  })
+  const [archive] = JSON.parse(packed)
+  assert.deepEqual(archive.files.map(({ path }) => path).sort(), files.sort())
+})
 
 test("the packed CLI builds an addon that installs and runs with Node alone", (t) => {
   const tmp = mkdtempSync(join(tmpdir(), "blood-js-pack-"))

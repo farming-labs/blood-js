@@ -11,8 +11,12 @@
     "blood-js": "./dist/cli.js"
   },
   "files": [
-    "dist",
-    "native"
+    "dist/{cli,index,register,streams,vite}.{js,d.ts}",
+    "dist/{addon,artifacts,bridge,browser,compiler,lists,loaders}.{js,d.ts}",
+    "dist/{project,signatures,targets,types}.{js,d.ts}",
+    "native/{abort,async,callback,class,dispatch,json,lists,opaque}.h",
+    "native/{reference,runtime,snapshot,text,utf8,vector,windows-x64}.h",
+    "native/{android-arm64,darwin-x64,windows}.sh"
   ],
   "type": "module",
   "sideEffects": [
