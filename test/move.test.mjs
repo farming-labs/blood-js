@@ -61,7 +61,13 @@ pub fn identity<T>(move values: Vec<T>) -> Vec<T> { values }
   const api = createRequire(import.meta.url)(addon.binary)
   const wasm = buildWasm({ entry, outDir: join(root, "web") })
   const web = await (await import(pathToFileURL(wasm.esm))).instantiate(readFileSync(wasm.binary))
-  for (const { withFirst, offset } of [api, web]) {
+  for (const mod of [api, web]) {
+    const { withFirst, scale, offset } = mod
+    const samples = Float64Array.of(1, -0.5, 21, 1).subarray(1, 3)
+    const scaled = scale(samples, 2)
+    assert.deepEqual(scaled, Float64Array.of(-1, 42))
+    assert.deepEqual(samples, Float64Array.of(-0.5, 21))
+    if (mod === api) assert.ok(isMarkedAsUntransferable(scaled.buffer))
     const bytes = Buffer.of(11, 20, 22, 33).subarray(1, 3)
     const changed = withFirst(bytes, 42)
     assert.deepEqual([...changed], [42, 22])

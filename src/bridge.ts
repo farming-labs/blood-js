@@ -3,6 +3,7 @@ import {
   direct,
   isOpaque,
   classes,
+  externalElements,
   type Binding,
   type BloodModule,
   type Shape,
@@ -169,11 +170,8 @@ function wrapper(
     }
     if (value.type === "()") return expression
     const ctx = context()
-    if (!wasm && fn.externalBuffer && value === fn.result) {
-      imports.set("write_u8", "context: u64, data: [u8]")
-      imports.set("adopt", "context: u64, owner: u64, mut bytes: [u8]")
-      return `blood_js_publish_vector(${ctx}, move ${expression})`
-    }
+    if (!wasm && fn.externalElement && value === fn.result)
+      return `blood_js_publish_${fn.externalElement}(${ctx}, move ${expression})`
     const v = value.optional ? local("some") : expression
     const data = value.view
       ? v + ".bytes"
@@ -301,30 +299,33 @@ export function renderBridge(
 }`,
     )
   }
-  if (imports.has("adopt")) {
-    symbols.push("bj_vector_drop")
-    wrappers.push(`@export("bj_vector_drop")
-pub fn blood_js_drop_vector(owner: u64) -> bool {
-    std.hot.try_box_drop<Vec<u8>>(owner)
+  if (!wasm)
+    for (const element of externalElements(mod)) {
+      imports.set(`write_${element}`, `context: u64, data: [${element}]`)
+      imports.set(`adopt_${element}`, `context: u64, owner: u64, mut bytes: [${element}]`)
+      symbols.push(`bj_vector_drop_${element}`)
+      wrappers.push(`@export("bj_vector_drop_${element}")
+pub fn blood_js_drop_${element}(owner: u64) -> bool {
+    std.hot.try_box_drop<Vec<${element}>>(owner)
 }
 
-priv fn blood_js_publish_vector(context: u64, move data: Vec<u8>) needs { BloodJsOutput } {
+priv fn blood_js_publish_${element}(context: u64, move data: Vec<${element}>) needs { BloodJsOutput } {
     if data.len() == 0u64 { return () }
-    match std.hot.try_box_new_shared<Vec<u8>>(move data) {
-        .Err(original) => BloodJsOutput.write_u8(context, original),
+    match std.hot.try_box_new_shared<Vec<${element}>>(move data) {
+        .Err(original) => BloodJsOutput.write_${element}(context, original),
         .Ok(owner) => {
-            let published = std.hot.try_with_box_mut<Vec<u8>, bool>(owner) { mut bytes =>
-                BloodJsOutput.adopt(context, owner, mut bytes)
+            let published = std.hot.try_with_box_mut<Vec<${element}>, bool>(owner) { mut bytes =>
+                BloodJsOutput.adopt_${element}(context, owner, mut bytes)
                 true
             }
             if published.is_none() {
-                let _ = std.hot.try_box_drop<Vec<u8>>(owner)
+                let _ = std.hot.try_box_drop<Vec<${element}>>(owner)
                 assert false
             }
         },
     }
 }`)
-  }
+    }
   if (imports.size) {
     const methods = Array.from(imports, ([name, params]) => {
       symbols.push("bj_" + name)

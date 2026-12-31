@@ -112,6 +112,12 @@ type Settings = {
   types?: Token
 }
 
+function vectorElement(type: BloodType) {
+  if (typeof type !== "string" || !type.startsWith("Vec<")) return
+  const element = type.slice(4, -1)
+  return isNumeric(element) ? element : undefined
+}
+
 function annotation(source: string, start: number, fail: Fail) {
   const docs: string[] = []
   const ordinary: Settings = {}
@@ -651,13 +657,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       }
       if (mutable && !(typeof input === "string" && input.startsWith("[")))
         fail(paramStart, "Use mut only on a numeric slice such as mut bytes: [u8].")
-      if (
-        move &&
-        (member ||
-          typeof input !== "string" ||
-          !input.startsWith("Vec<") ||
-          !isNumeric(input.slice(4, -1)))
-      )
+      if (move && (member || !vectorElement(input)))
         fail(
           paramStart,
           "Use `move` on a numeric vector of a free function, such as `move bytes: Vec<u8>`.",
@@ -735,14 +735,15 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         setters.set(publicName, start)
       }
     }
-    if (externalBuffer && (member || result !== "Vec<u8>"))
+    const externalElement = externalBuffer ? vectorElement(result) : undefined
+    if (externalBuffer && (member || !externalElement))
       fail(
         start,
-        "Use `@js external` on a free function returning `Vec<u8>` or `Result<Vec<u8>, str>`.",
+        "Use `@js external` on a free function returning a numeric vector, such as `Vec<u8>` or `Result<Vec<f64>, str>`.",
       )
     functions.push({
       name: publicName,
-      ...(externalBuffer && { externalBuffer: true }),
+      ...(externalElement && { externalElement }),
       ...(publicName !== id && { bloodName: id }),
       ...(docs.length && { docs }),
       ...(typeArgs && { typeArgs }),

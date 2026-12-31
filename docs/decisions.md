@@ -245,3 +245,11 @@
 **Scope.** Accept `move` on a numeric vector parameter of a free function. Copy the selected range into a fresh Blood vector, then move that local into the function. JavaScript retains its original view. On plain synchronous calls, borrow the view only until Blood initializes the vector. Keep the existing snapshot when a worker, getter or JS callback can intervene. Preserve the normal and external result policies. A slice or an optional vector cannot supply an unconditional owned vector.
 
 **Verification.** Require a typed-array parameter in the declaration. Check a release addon and WebAssembly for offset and empty views, same-view inputs, a modified copy, a non-byte element type and mismatched views. Check async snapshotting, reject mixed ownership modifiers and inspect the generated native calls for intermediate copies.
+
+## D030. Preserve element types on external numeric vectors.
+
+**Problem.** A moved numeric vector can be edited privately in Blood, but only a byte vector can return its allocation directly to Node. Other element types require a second copy.
+
+**Scope.** Extend D028 to free functions returning a numeric `Vec<T>` directly or through `Result`. Keep a matching typed Blood owner and finalizer per element type. Pass element counts to Blood and byte counts to Node. Use the external Buffer backing store for every nonempty native result. Return the Buffer for `u8` and create the corresponding typed view for every other element. Node owns the backing store as soon as it accepts the Buffer, including if constructing the typed view fails. Ordinary results stay transferable. WebAssembly still copies. Borrowed slices, optional vectors and composite elements stay outside this contract.
+
+**Verification.** Check every numeric kind in release and WebAssembly builds, including offsets, bit patterns, empty results, independent views and generic exports. Require that nonempty native results reject transfers and that a subview survives collection. Exercise an async result, cancellation, a declared error, worker shutdown, exhausted handles and a packed consumer. Compare the byte path with the same Rust fixture.

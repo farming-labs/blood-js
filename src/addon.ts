@@ -1,6 +1,7 @@
 import {
   binding,
   classes,
+  externalElements,
   direct,
   numeric,
   isOpaque,
@@ -301,11 +302,13 @@ function renderFunction(
     }
     const { type, element, enumeration } = value
     if (type === "()") return "bj_make_void(env)"
-    if (root && fn.externalBuffer) {
+    if (root && fn.externalElement) {
+      const [c, , kind] = numeric[fn.externalElement]
+      const finalize = "bj_finalize_" + fn.externalElement
       const ref = field("bj_vector")
       args.push(`(uint64_t)(uintptr_t)&${ref}`)
-      cleanup.push(`bj_release_vector(&${ref});`)
-      return `bj_vector_result(env, &${ref})`
+      cleanup.push(`bj_release_vector(&${ref}, ${finalize});`)
+      return `bj_vector_result(env, &${ref}, ${kind}, sizeof(${c}), ${finalize})`
     }
     // The outer Blood wrapper writes a synchronous result before releasing the source vector.
     if (root && !async && element && !value.encoding) {
@@ -447,12 +450,15 @@ export function renderAddon(
   )
   // The Windows compiler needs Blood's imports at link time, before it emits bridge.h.
   const imports = [...bridges.values()].join("\n\n")
-  const external = mod.functions.some((fn) => fn.externalBuffer)
+  const vectors = [...externalElements(mod)].map(
+    (element) => `BJ_VECTOR(${element}, ${numeric[element][0]})`,
+  )
+  const external = vectors.length ? '#include "vector.h"\n' + vectors.join("\n") : ""
   if (mode === "imports")
     return `#include "runtime.h"
 #include "opaque.h"
 #include "callback.h"
-${external ? '#define BJ_IMPORTS_ONLY\n#include "vector.h"' : ""}
+${external ? "#define BJ_IMPORTS_ONLY\n" + external : ""}
 ${imports}
 `
   const descriptors = mod.functions.flatMap(({ name, member }, i) =>
@@ -503,7 +509,7 @@ ${imports}
 #include "json.h"
 #include "opaque.h"
 #include "text.h"
-${external ? '#include "vector.h"' : ""}
+${external}
 ${mod.references ? '#include "reference.h"' : ""}
 ${lists.size ? '#include "lists.h"' : ""}
 ${Array.from(lists, ([spec, name]) => `static const bj_list_spec ${name} = ${spec};`).join("\n")}

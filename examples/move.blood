@@ -6,3 +6,10 @@ pub fn with_first(move bytes: Vec<u8>, first: u8) -> Vec<u8> {
     if bytes.len() > 0u64 { bytes[0] = first }
     bytes
 }
+
+/// Scale the private copy and return it as a Float64Array.
+/// @js external
+pub fn scale(move values: Vec<f64>, factor: f64) -> Vec<f64> {
+    for i in 0u64..values.len() { values[i] = values[i] * factor }
+    values
+}

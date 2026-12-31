@@ -122,7 +122,7 @@ export interface BloodFunction {
   name: string
   bloodName?: string
   typeArgs?: string[]
-  externalBuffer?: boolean
+  externalElement?: Numeric
   docs?: string[]
   async?: boolean
   tasks?: boolean
@@ -165,7 +165,7 @@ export interface Binding {
   name: string
   bloodName?: string
   typeArgs?: string[]
-  externalBuffer?: boolean
+  externalElement?: Numeric
   tasks?: boolean
   params: { name: string; value: Shape; move?: boolean; mutable?: boolean }[]
   result: Shape
@@ -250,7 +250,7 @@ export function binding(fn: BloodFunction): Binding {
     ...(fn.bloodName && { bloodName: fn.bloodName }),
     ...(fn.typeArgs && { typeArgs: fn.typeArgs }),
     ...(fn.tasks && { tasks: true }),
-    ...(fn.externalBuffer && { externalBuffer: true }),
+    ...(fn.externalElement && { externalElement: fn.externalElement }),
     params: fn.params.map(({ name, type, move, mutable }) => ({
       name,
       value: shape(type),
@@ -276,6 +276,10 @@ export function exportedNames(mod: BloodModule) {
   if (mod.references) names.push(...referenceNames)
   return names
 }
+export function externalElements(mod: BloodModule) {
+  return new Set(mod.functions.flatMap((fn) => (fn.externalElement ? [fn.externalElement] : [])))
+}
+
 export function classes(mod: BloodModule) {
   return [...new Set(mod.functions.flatMap((fn) => (fn.member ? [fn.member.owner] : [])))]
 }

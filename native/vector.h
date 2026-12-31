@@ -4,47 +4,62 @@
 #include "runtime.h"
 
 typedef struct {
-    // The first member accepts bj_write_u8 when Blood has no free handle.
+    // The first member accepts a staged copy when Blood has no free handle.
     bj_slot slot;
     uint64_t owner;
 } bj_vector;
 
 // Blood keeps the vector boxed. A pool worker only records the writable view.
-void bj_adopt(uint64_t context, uint64_t owner, uint8_t *data, size_t len) {
-    bj_vector *result = (bj_vector *)(uintptr_t)context;
-    result->owner = owner;
-    result->slot.bytes = (bj_bytes){ .data = data, .len = len };
-}
+#define BJ_VECTOR(tag, type)                                                            \
+    void bj_adopt_##tag(uint64_t context, uint64_t owner, type *data, size_t len) {      \
+        bj_vector *result = (bj_vector *)(uintptr_t)context;                             \
+        result->owner = owner;                                                          \
+        result->slot.bytes = (bj_bytes){ .data = data, .len = len };                     \
+    }                                                                                   \
+    BJ_VECTOR_FINALIZER(tag)
 
-#ifndef BJ_IMPORTS_ONLY
+#ifdef BJ_IMPORTS_ONLY
+#define BJ_VECTOR_FINALIZER(tag)
+#else
 _Static_assert(sizeof(uintptr_t) >= sizeof(uint64_t), "Blood vector handles need a 64-bit host.");
 
-static void bj_finalize_vector(napi_env env, void *data, void *hint) {
-    (void)env;
-    if (hint) bj_vector_drop((uint64_t)(uintptr_t)hint);
-    else free(data);
+#define BJ_VECTOR_FINALIZER(tag)                                                       \
+    static void bj_finalize_##tag(napi_env env, void *data, void *hint) {              \
+        (void)env;                                                                     \
+        if (hint) bj_vector_drop_##tag((uint64_t)(uintptr_t)hint);                     \
+        else free(data);                                                               \
+    }
+
+static void bj_release_vector(bj_vector *result, napi_finalize finalize) {
+    finalize(NULL, result->slot.bytes.data, (void *)(uintptr_t)result->owner);
 }
 
-static void bj_release_vector(bj_vector *result) {
-    bj_finalize_vector(NULL, result->slot.bytes.data, (void *)(uintptr_t)result->owner);
-}
-
-static napi_value bj_vector_result(napi_env env, bj_vector *result) {
+static napi_value bj_vector_result(napi_env env, bj_vector *result, napi_typedarray_type kind,
+                                   size_t width, napi_finalize finalize) {
     bj_bytes bytes = result->slot.bytes;
-    if (bytes.failed || !bytes.len) return bj_make_array(env, bytes, napi_uint8_array, 1);
+    if (bytes.failed || !bytes.len) return bj_make_array(env, bytes, kind, width);
+    if (bytes.len > SIZE_MAX / width || !bytes.data) {
+        bj_oom(env);
+        return NULL;
+    }
 
     napi_value buffer;
-    napi_status status = napi_create_external_buffer(env, bytes.len, bytes.data,
-        bj_finalize_vector, (void *)(uintptr_t)result->owner, &buffer);
+    napi_status status = napi_create_external_buffer(env, bytes.len * width, bytes.data,
+        finalize, (void *)(uintptr_t)result->owner, &buffer);
     if (status == napi_no_external_buffers_allowed) {
         napi_throw_error(env, "ERR_BLOOD_EXTERNAL_BUFFER",
                          "This runtime forbids external buffers. Remove `@js external` and rebuild.");
         return NULL;
     }
     if (!bj_ok(env, status)) return NULL;
-    // The backing store now owns the handle, even if the original Buffer is collected.
+    // Node owns the allocation even if creating the typed view fails.
     *result = (bj_vector){0};
-    return buffer;
+    if (kind == napi_uint8_array) return buffer;
+
+    napi_value store, view;
+    if (!bj_ok(env, napi_get_typedarray_info(env, buffer, NULL, NULL, NULL, &store, NULL)) ||
+        !bj_ok(env, napi_create_typedarray(env, kind, bytes.len, store, 0, &view))) return NULL;
+    return view;
 }
 #endif
 #endif

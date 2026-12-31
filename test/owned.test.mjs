@@ -14,17 +14,26 @@ const require = createRequire(import.meta.url)
 const example = fileURLToPath(new URL("../examples/owned.blood", import.meta.url))
 const source = readFileSync(example, "utf8")
 
-test("external byte vectors require an owned result and preserve the public signature", () => {
+test("external vectors require an owned numeric result and preserve the public signature", () => {
   assert.match(
     generateTypes({ entry: example }),
     /copy\(bytes: globalThis.Uint8Array\): globalThis.Uint8Array/,
   )
-  for (const type of ["[u8]", "Vec<i32>", "str", "Option<Vec<u8>>", "()"]) {
+  for (const type of [
+    "[u8]",
+    "Vec<str>",
+    "Vec<bool>",
+    "Vec<Vec<i32>>",
+    "str",
+    "Option<Vec<u8>>",
+    "()",
+  ]) {
     assert.throws(
       () => parseModule(source.replace("-> Vec<u8>", "-> " + type)),
       /external.*Vec<u8>/,
     )
   }
+  assert.doesNotThrow(() => parseModule(source.replaceAll("u8", "i32")))
   assert.throws(() => parseModule(source.replace("@js external", "@js external external")), /once/)
 })
 
@@ -180,4 +189,125 @@ test("worker results survive collection, cancellation and environment shutdown",
     ],
     { cwd: fileURLToPath(new URL("..", import.meta.url)) },
   )
+})
+
+test("external numeric vectors keep element widths, bit patterns and typed owners", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "blood-numeric-"))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const entry = join(root, "numeric.blood")
+  const types = {
+    i8: Int8Array,
+    u8: Uint8Array,
+    i16: Int16Array,
+    u16: Uint16Array,
+    i32: Int32Array,
+    u32: Uint32Array,
+    i64: BigInt64Array,
+    u64: BigUint64Array,
+    f32: Float32Array,
+    f64: Float64Array,
+  }
+  writeFileSync(
+    entry,
+    `namespace numeric
+${Object.keys(types)
+  .map((type) => "/// @js external types=" + type + " name=copy_" + type)
+  .join("\n")}
+pub fn copy<T>(move data: Vec<T>) -> Vec<T> { data }
+/// @js external
+pub fn checked(values: [i32], ok: bool) -> Result<Vec<i32>, str> {
+    if ok { .Ok(values.to_vec()) } else { .Err("rejected") }
+}
+`,
+  )
+  const { binary } = build({
+    entry,
+    release: true,
+    async: ["checked"],
+    outDir: join(root, "native"),
+  })
+  const native = require(binary)
+  const wasm = buildWasm({ entry, outDir: join(root, "web") })
+  const web = await (await import(pathToFileURL(wasm.esm))).instantiate(readFileSync(wasm.binary))
+  const declarations = generateTypes({ entry })
+  for (const [type, ArrayType] of Object.entries(types)) {
+    const name = "copy_" + type
+    const js = "globalThis." + ArrayType.name
+    assert.ok(declarations.includes(name + "(data: " + js + "): " + js))
+    for (const api of [native, web]) {
+      const input = new ArrayType(259).subarray(1, -1)
+      const bytes = new Uint8Array(input.buffer, input.byteOffset, input.byteLength)
+      for (let i = 0; i < bytes.length; i++) bytes[i] = (i * 97 + 11) & 255
+      const expected = bytes.slice()
+      const output = api[name](input)
+      assert.equal(output.constructor, type === "u8" && api === native ? Buffer : ArrayType)
+      assert.equal(output.length, input.length)
+      assert.equal(output.byteOffset, 0)
+      assert.equal(output.buffer.byteLength, input.byteLength)
+      assert.notEqual(output.buffer, input.buffer)
+      bytes.fill(0)
+      assert.deepEqual(new Uint8Array(output.buffer), expected)
+      if (api === native) {
+        assert.ok(isMarkedAsUntransferable(output.buffer))
+        assert.throws(() => structuredClone(output.buffer, { transfer: [output.buffer] }), {
+          name: "DataCloneError",
+        })
+      }
+      const empty = api[name](new ArrayType())
+      assert.equal(empty.constructor, output.constructor)
+      assert.equal(empty.length, 0)
+    }
+  }
+  const values = Int32Array.of(-2147483648, 42, 2147483647)
+  assert.deepEqual(web.checked(values, true), values)
+  assert.throws(() => web.checked(values, false), { code: "ERR_BLOOD_RESULT" })
+  const pending = native.checked(values, true)
+  values.fill(0)
+  const result = await pending
+  assert.deepEqual(result, Int32Array.of(-2147483648, 42, 2147483647))
+  assert.ok(isMarkedAsUntransferable(result.buffer))
+  await assert.rejects(native.checked(values, false), { code: "ERR_BLOOD_RESULT" })
+  const cancel = new AbortController()
+  const job = native.checked(values, true, cancel.signal)
+  cancel.abort()
+  await assert.rejects(job, { code: "ERR_BLOOD_CANCELLED" })
+  execFileSync(process.execPath, [
+    "--expose-gc",
+    "-e",
+    `
+    const assert = require("node:assert/strict")
+    const { copy_i64, copy_f64 } = require(process.argv[1])
+    const {isMarkedAsUntransferable} = require("node:worker_threads")
+    const view = copy_i64(BigInt64Array.of(0n, -7n, 1n << 60n, 0n)).subarray(1, -1)
+    const live = Array.from({length: 65537}, (_, i) => copy_f64(Float64Array.of(i, -i)))
+    global.gc()
+    assert.deepEqual(view, BigInt64Array.of(-7n, 1n << 60n))
+    view[0] = 42n
+    assert.equal(view[0], 42n)
+    assert.ok(isMarkedAsUntransferable(live.at(-1).buffer))
+    for (const [i, pair] of live.entries()) {
+      assert.equal(pair[0], i)
+      assert.equal(pair[1], -i)
+    }
+  `,
+    binary,
+  ])
+  const worker = new Worker(
+    `
+    const { parentPort, workerData } = require("node:worker_threads")
+    const api = require(workerData)
+    globalThis.view = api.copy_f64(Float64Array.of(7, 42)).subarray(1)
+    parentPort.postMessage(view[0])
+  `,
+    { eval: true, workerData: binary },
+  )
+  const replies = []
+  worker.on("message", (value) => replies.push(value))
+  await new Promise((resolve, reject) => {
+    worker.once("error", reject)
+    worker.once("exit", (code) =>
+      code === 0 ? resolve() : reject(new Error("Worker exited with " + code)),
+    )
+  })
+  assert.deepEqual(replies, [42])
 })
