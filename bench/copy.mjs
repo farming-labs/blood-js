@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { isMarkedAsUntransferable } from "node:worker_threads"
 
-export function checkOwned({ rust, before, blood }, sets) {
+export function checkOwned(addons, sets) {
   const body = (path) => {
     const source = readFileSync(new URL(path, import.meta.url), "utf8")
     assert.match(source, /pub fn copy\(/)
@@ -13,8 +13,13 @@ export function checkOwned({ rust, before, blood }, sets) {
     body("copy.blood"),
     "Use the same Blood function for both ownership modes.",
   )
+  checkIndependent(addons, sets, true)
+}
+
+export function checkIndependent(addons, sets, transferableBefore = false) {
   for (const { bytes } of sets) {
-    for (const [name, api] of Object.entries({ rust, before, blood })) {
+    const original = Buffer.from(bytes)
+    for (const [name, api] of Object.entries(addons)) {
       const first = api.copy(bytes)
       const second = api.copy(bytes)
       assert.notEqual(
@@ -22,15 +27,23 @@ export function checkOwned({ rust, before, blood }, sets) {
         second.buffer,
         name + " must return independently owned storage.",
       )
-      assert.equal(first.byteOffset, 0)
-      assert.equal(first.buffer.byteLength, bytes.length)
-      assert.equal(
-        isMarkedAsUntransferable(first.buffer),
-        name !== "before",
-        name + " returned a different backing store kind.",
-      )
+      for (const output of [first, second]) {
+        assert.ok(Buffer.isBuffer(output))
+        assert.equal(output.byteOffset, 0)
+        assert.equal(output.buffer.byteLength, bytes.length)
+        assert.equal(
+          isMarkedAsUntransferable(output.buffer),
+          !transferableBefore || name !== "before",
+          name + " returned a different backing store kind.",
+        )
+        assert.ok(output.equals(original))
+      }
       first.fill(255)
-      assert.deepEqual(second, bytes)
+      assert.ok(bytes.equals(original))
+      assert.ok(second.equals(original))
+      bytes.fill(254)
+      assert.ok(second.equals(original))
+      original.copy(bytes)
     }
   }
 }
@@ -57,6 +70,36 @@ export function checkCopy(api, sets) {
     result[0] ^= 255
     assert.deepEqual(bytes, original, "A copy must not alias or change its input.")
   }
+}
+
+export function snapshotCases(sets) {
+  return sets.flatMap(({ bytes, count }) => [
+    [
+      "read-" + bytes.length,
+      count,
+      "copy",
+      (fn, n) => {
+        let matches = 0
+        for (let i = 0; i < n; i++) if (fn(bytes).equals(bytes)) matches++
+        return matches
+      },
+      (n) => n,
+    ],
+    [
+      "overwrite-" + bytes.length,
+      count,
+      "copy",
+      (fn, n) => {
+        let total = 0
+        for (let i = 0; i < n; i++) {
+          const result = fn(bytes).fill(42)
+          total += result.length + result[0] + result[result.length - 1]
+        }
+        return total
+      },
+      (n) => n * (bytes.length + 84),
+    ],
+  ])
 }
 
 export function copyPairs({ slice, ...vector }) {

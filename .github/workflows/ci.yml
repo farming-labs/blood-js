@@ -92,6 +92,11 @@ jobs:
         run: |
           pnpm bench --owned --extended
           cat .blood-js/bench/owned-extended.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Compare external snapshots with the Rust release addon
+        if: github.event_name == 'push' && matrix.node == 24 && (matrix.runner == 'ubuntu-24.04' || matrix.runner == 'macos-15')
+        run: |
+          pnpm bench --snapshot
+          cat .blood-js/bench/snapshot.md >> "$GITHUB_STEP_SUMMARY"
       - name: Compile and load the release example
         run: |
           node dist/cli.js build examples/math.blood --release --async sum -o .blood-js/math

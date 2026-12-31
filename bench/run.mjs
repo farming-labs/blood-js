@@ -8,7 +8,16 @@ import { setImmediate as nextTurn } from "node:timers/promises"
 import { parseArgs, stripVTControlCharacters } from "node:util"
 import { build } from "blood-js"
 import { bufferAddons, bufferCases, checkSums, sumAddons, sumPairs } from "./sums.mjs"
-import { copyCases, copyPairs, checkCopy, checkOwned, checkInplace, inplaceCases } from "./copy.mjs"
+import {
+  checkIndependent,
+  snapshotCases,
+  copyCases,
+  copyPairs,
+  checkCopy,
+  checkOwned,
+  checkInplace,
+  inplaceCases,
+} from "./copy.mjs"
 import { report, summarize } from "./stats.mjs"
 import { nativeThreadClock, nodeThreadClock } from "./clock.mjs"
 import { digest } from "../dist/artifacts.js"
@@ -21,21 +30,32 @@ const { values } = parseArgs({
     buffers: { type: "boolean" },
     extended: { type: "boolean" },
     owned: { type: "boolean" },
+    snapshot: { type: "boolean" },
     copy: { type: "boolean" },
     inplace: { type: "boolean" },
   },
 })
-if (values.extended && !values.buffers && !values.owned)
-  throw new Error("Use --extended with --buffers or --owned.")
-const copying = values.owned || values.copy
+if (values.extended && !values.buffers && !values.owned && !values.snapshot)
+  throw new Error("Use --extended with --buffers, --owned or --snapshot.")
+const copying = values.owned || values.copy || values.snapshot
 const sumOnly = values.sums || values.buffers
 if (
-  [values.sums, values.buffers, values.owned, values.copy, values.inplace, values.text].filter(
-    Boolean,
-  ).length > 1
+  [
+    values.sums,
+    values.buffers,
+    values.owned,
+    values.snapshot,
+    values.copy,
+    values.inplace,
+    values.text,
+  ].filter(Boolean).length > 1
 )
-  throw new Error("Select just one of --sums, --buffers, --owned, --copy, --inplace or --text.")
+  throw new Error(
+    "Select just one of --sums, --buffers, --owned, --snapshot, --copy, --inplace or --text.",
+  )
 if (values.owned && values.baseline) throw new Error("Run --owned separately from --baseline.")
+if (values.snapshot && values.baseline)
+  throw new Error("Run --snapshot separately from --baseline.")
 if (values.inplace && values.baseline) throw new Error("Run --inplace separately from --baseline.")
 if (sumOnly && values.baseline)
   throw new Error("Run --sums or --buffers separately. Each includes its own Blood baseline.")
@@ -62,11 +82,17 @@ execFileSync(
 const ext = process.platform === "darwin" ? "dylib" : "so"
 const reference = join(out, feature ? `reference-${feature}.node` : "reference.node")
 copyFileSync(join(env.CARGO_TARGET_DIR, "release", "libaddon_reference." + ext), reference)
-const profile = values.owned ? "owned" : values.buffers ? "buffers" : feature
+const profile = values.snapshot
+  ? "snapshot"
+  : values.owned
+    ? "owned"
+    : values.buffers
+      ? "buffers"
+      : feature
 const entry = join(
   root,
-  values.owned
-    ? "../examples/owned.blood"
+  values.owned || values.snapshot
+    ? `../examples/${profile}.blood`
     : sumOnly || values.inplace
       ? `../examples/${feature}.blood`
       : values.copy
@@ -75,7 +101,7 @@ const entry = join(
 )
 const current = build({
   entry,
-  outDir: join(out, values.owned ? "owned" : feature || "blood"),
+  outDir: join(out, values.snapshot || values.owned ? profile : feature || "blood"),
   release: true,
 })
 if (values.baseline) {
@@ -94,9 +120,16 @@ if (values.baseline) {
   )
 }
 const original =
-  (values.inplace || values.owned) &&
+  (values.inplace || values.owned || values.snapshot) &&
   build({
-    entry: join(root, values.owned ? "copy.blood" : "inplace-before.blood"),
+    entry: join(
+      root,
+      values.snapshot
+        ? "../examples/owned.blood"
+        : values.owned
+          ? "copy.blood"
+          : "inplace-before.blood",
+    ),
     outDir: join(out, profile + "-before"),
     release: true,
   })
@@ -153,6 +186,7 @@ const sets =
         })
 if (sumOnly) checkSums(addons)
 if (values.owned) checkOwned(addons, sets)
+if (values.snapshot) checkIndependent(addons, sets)
 for (const api of Object.values(addons)) {
   if (values.inplace) {
     checkInplace(api, sets)
@@ -252,7 +286,11 @@ const standardCases = [
     (n) => (n * (n - 1)) / 2 + 2 * n,
   ]),
 ]
-const cases = values.inplace ? inplaceCases(sets) : standardCases
+const cases = values.inplace
+  ? inplaceCases(sets)
+  : values.snapshot
+    ? [...standardCases, ...snapshotCases(sets)]
+    : standardCases
 function version(command, args = ["--version"]) {
   return stripVTControlCharacters(execFileSync(command, args, { encoding: "utf8" })).split("\n")[0]
 }

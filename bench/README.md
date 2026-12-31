@@ -130,6 +130,20 @@ The two Linux x64 extended runs used Node 24 and an AMD EPYC 9V74. In the [first
 
 On pushes to the default branch, the Linux x64 job runs the extended comparison on Node 24. Its summary records all outcomes, including inconclusive results. A wrong answer fails CI. Timing differences do not.
 
+## Compare external slice snapshots
+
+Run `pnpm bench --snapshot` or `pnpm bench --snapshot --extended`. All three implementations return a new writable Node Buffer from the same one-byte-offset input. The [Rust addon](reference/src/lib.rs) and [Blood vector](../examples/owned.blood) eagerly copy into a vector. The [Blood slice](../examples/snapshot.blood) returns a snapshot of the selected range. All three results have a zero offset, an exact-length backing store and the same transfer restrictions. Preflight checks every byte and verifies that changing the input or one of two live results leaves the other result intact.
+
+Each measurement includes the addon call. The `copy` case reads the length and endpoints. The `read` case calls `result.equals(input)` on equal buffers to compare every byte. The `overwrite` case fills the entire result with 42 and consumes its length and endpoints. The input stays unchanged between timed calls. The loop yields after each mirrored pair so finalizers can run.
+
+On macOS, snapshots of at least 2 MiB can use copy-on-write for complete pages. This can move work to a later access, including writes to the source. Use the vector when you plan to rewrite the whole buffer. Other platforms use an eager copy. Keep these results separate from `--owned`, which requires the same Blood function body on both sides.
+
+The standard run records 1,922 batches per case and implementation. The extended run records 7,874. Both save a report and raw samples in `.blood-js/bench` under `snapshot` or `snapshot-extended`. On pushes, the Node 24 Linux x64 and macOS arm64 jobs run the standard comparison. Correctness is required. Timing differences never fail the build.
+
+The [standard run](snapshot.md) and [extended run](snapshot-extended.md) used the same three binaries on a shared Apple M1. At 8 MiB + 13, returning the snapshot and reading the endpoints was 22.988× and 17.815× faster than the Rust vector by paired ratio. In the extended run the median was 28.54 µs for the snapshot, 490.29 µs for the Blood vector and 494.27 µs for Rust. The corresponding p95 times were 203.50 µs, 1,160.13 µs and 1,128.75 µs.
+
+With a full read at that size, Rust led in the standard run and the extended run was inconclusive. With a full overwrite, Rust won both times. The extended median rose to 1,979.98 µs for the snapshot against 692.10 µs for Rust. At 4 KiB and 1 MiB, none of the wall-time differences between the snapshot and Rust exceeded the same-addon spread. These measurements cover calls on a reused input. They do not measure later writes to that input or garbage collection after the call.
+
 ## Reuse a destination buffer
 
 Run `pnpm bench --inplace` to measure `copyInto` and `fill`. Both addons receive the same offset Node Buffer as the destination. The Rust reference uses a borrowed `BufferSlice`. Blood takes a mutable slice. Both versions of `copyInto` require a disjoint source and enough room to copy every byte. Each returns the byte count as a bigint. The harness verifies every byte, a short target and the untouched guard bytes before timing. It checks both ends of the destination after every call.

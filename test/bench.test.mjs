@@ -6,7 +6,15 @@ import { join } from "node:path"
 import test from "node:test"
 import { build } from "blood-js"
 import { bufferAddons, checkSums, sumAddons, sumPairs } from "../bench/sums.mjs"
-import { checkOwned, checkCopy, copyPairs, checkInplace, inplaceCases } from "../bench/copy.mjs"
+import {
+  checkIndependent,
+  snapshotCases,
+  checkOwned,
+  checkCopy,
+  copyPairs,
+  checkInplace,
+  inplaceCases,
+} from "../bench/copy.mjs"
 import { summarize, verdict } from "../bench/stats.mjs"
 
 test("the native thread clock resolves short batches without discarding samples", async (t) => {
@@ -122,6 +130,45 @@ test("the owned comparison rejects aliased results and transferable substitutes"
   assert.throws(() => checkOwned({ rust: { copy: () => repeated } }, sets), /independently owned/)
   const transferable = { copy: (bytes) => Buffer.from(new Uint8Array(bytes).buffer) }
   assert.throws(() => checkOwned({ rust: transferable }, sets), /backing store/)
+})
+
+test("snapshots require private external buffers and time the full read and overwrite", (t) => {
+  const outDir = mkdtempSync(join(tmpdir(), "blood-js-snapshot-bench-"))
+  t.after(() => rmSync(outDir, { recursive: true, force: true }))
+  const { binary } = build({
+    entry: join(import.meta.dirname, "../examples/snapshot.blood"),
+    outDir,
+    release: true,
+  })
+  const api = createRequire(import.meta.url)(binary)
+  const bytes = Buffer.alloc(8388625, 7).subarray(1, -3)
+  bytes[12345] = 15
+  const sets = [{ bytes, count: 1 }]
+  checkIndependent({ rust: api, before: api, blood: api }, sets)
+  assert.equal(bytes[12345], 15)
+  const transferable = { copy: (bytes) => Buffer.from(new Uint8Array(bytes).buffer) }
+  assert.throws(() => checkIndependent({ before: transferable }, sets), /backing store/)
+  const cases = snapshotCases(sets)
+  assert.deepEqual(
+    cases.map(([name]) => name),
+    ["read-8388621", "overwrite-8388621"],
+  )
+  for (const [, count, method, run, expected] of cases) {
+    assert.equal(run(api[method], count), expected(count))
+  }
+  const [, count, , read, expected] = cases[0]
+  assert.notEqual(
+    read((input) => {
+      const output = api.copy(input)
+      output[12345] ^= 255
+      return output
+    }, count),
+    expected(count),
+  )
+  let written
+  cases[1][3]((input) => (written = api.copy(input)), count)
+  assert.deepEqual(written, Buffer.alloc(bytes.length, 42))
+  assert.equal(bytes[12345], 15)
 })
 
 test("both byte copy comparisons use the same Rust and baseline batches", () => {
