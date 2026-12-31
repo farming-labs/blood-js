@@ -22,6 +22,7 @@ See [signature tests](test/signatures.test.mjs), [loader tests](test/loaders.tes
 ## 3. Import Blood during development
 
 - [x] Load local `.blood` files through `node --import @farming-labs/blood-js/register`. Share a native instance between ESM and CommonJS and remove temporary builds before the first call.
+- [x] Check the host toolchain with `blood-js doctor` by compiling and calling a native addon outside the current project.
 - [x] Scaffold a standalone project with a direct source demo and a release addon test. Rebuild on save, handle a failed edit and recover on the next valid save.
 
 The [hook tests](test/register.test.mjs) verify removal and restart behavior. The [CLI tests](test/cli.test.mjs) exercise real file replacement and a generated project.

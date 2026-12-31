@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { execFileSync, spawn, spawnSync } from "node:child_process"
 import { once } from "node:events"
-import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createInterface } from "node:readline"
@@ -24,7 +24,7 @@ test("help and version run without a project and invalid usage exits 2", (t) => 
   const cwd = fixture(t)
   const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"))
   assert.equal(run(cwd, "--version").stdout.trim(), version)
-  for (const command of [[], ["new"], ["build"]]) {
+  for (const command of [[], ["new"], ["build"], ["doctor"]]) {
     const result = run(cwd, ...command, "--help")
     assert.equal(result.status, 0)
     assert.match(result.stdout, /blood-js/)
@@ -37,6 +37,8 @@ test("help and version run without a project and invalid usage exits 2", (t) => 
     ["build", "--unknown"],
     ["build", "--async"],
     ["build", "a", "b"],
+    ["doctor", "app.blood"],
+    ["doctor", "--release"],
     ["compile"],
   ]) {
     const result = run(cwd, ...args)
@@ -44,6 +46,32 @@ test("help and version run without a project and invalid usage exits 2", (t) => 
     assert.match(result.stderr, /blood-js/)
   }
   assert.equal(run(cwd, "build", "missing.blood").status, 1)
+})
+
+test("doctor checks the host addon outside the current Blood project and cleans up", (t) => {
+  const cwd = fixture(t)
+  writeFileSync(join(cwd, "package.blood"), "broken project")
+  const before = readdirSync(cwd)
+  function doctor(overrides) {
+    const result = spawnSync(process.execPath, [cli, "doctor"], {
+      cwd,
+      env: { ...process.env, TMPDIR: cwd, ...overrides },
+      encoding: "utf8",
+    })
+    assert.deepEqual(readdirSync(cwd), before)
+    return result
+  }
+  const ok = doctor()
+  assert.equal(ok.status, 0, ok.stderr)
+  assert.ok(ok.stdout.includes(process.version))
+  assert.match(ok.stdout, /blood \d+\.\d+/i)
+  assert.match(ok.stdout, /\.node.*add\(20, 22\) = 42/)
+  for (const key of ["BLOOD_BIN", "NODE_INCLUDE_DIR", "CC"]) {
+    const failure = doctor({ [key]: join(cwd, "missing") })
+    assert.equal(failure.status, 1, failure.stderr)
+    assert.match(failure.stderr, new RegExp(key))
+    assert.doesNotMatch(failure.stdout, /= 42/)
+  }
 })
 
 test("new creates a runnable addon and leaves an existing directory untouched", (t) => {

@@ -345,3 +345,11 @@
 **Decision.** Create Linux helpers with freshly initialized [joinable attributes](https://man7.org/linux/man-pages/man3/pthread_attr_setdetachstate.3.html). Destroy the attribute object after creation and join every started helper. If the attributes are unavailable, copy in the caller. If a thread cannot start, the remaining participants finish the same job. Keep the host's defaults intact.
 
 **Verification.** Check the attributes at thread creation and force a partial startup failure. Verify byte counts, output contents and ownership. Run the installed addon on Linux x64 and arm64.
+
+## D042. Check the host toolchain with a known native call.
+
+**Problem.** Installed binaries and version strings alone cannot confirm that the compiler, Node headers and linker can produce an addon that loads in the current Node process. Building a user's project as a diagnostic could run unrelated code.
+
+**Decision.** Only an explicit `blood-js doctor` invocation builds the starter function in a private temporary directory outside Blood package discovery. Use the normal offline release build and host target, load its raw `.node` file and check the result. Use the configured toolchain and never install missing tools. Remove the directory on success and on error.
+
+**Verification.** Run the installed command and exercise an invalid surrounding project, missing tools and missing headers. Check the call result, exit statuses and temporary directory cleanup.

@@ -10,14 +10,18 @@ import {
   watch,
   writeFileSync,
 } from "node:fs"
+import { createRequire } from "node:module"
+import { tmpdir } from "node:os"
 import { basename, dirname, join, resolve, sep } from "node:path"
 import { parseArgs } from "node:util"
 import { build, buildWasm, collectArtifacts, generateTypes } from "./index.js"
+import { bloodVersion, nodeHeaders, platformTag } from "./compiler.js"
 import { isNativeTarget, targets } from "./targets.js"
 import { findProject } from "./project.js"
 
 const help = `Compile Blood functions into a native Node.js addon.
 
+  blood-js doctor        Build and run a sample native addon on this host
   blood-js new <dir>
   blood-js build [entry.blood] [options]
   blood-js artifacts <build-dir>... [-o <dir>]
@@ -57,6 +61,30 @@ pub fn add(a: i32, b: i32) -> i32 {
     a + b
 }
 `
+
+function doctor() {
+  console.log(`Node ${process.version} (${platformTag()})`)
+  console.log(`Node headers: ${nodeHeaders()}`)
+  const work = mkdtempSync(resolve(tmpdir(), ".blood-js-doctor-"))
+  const previousTmp = process.env.TMPDIR
+  try {
+    // Keep Blood's own temporary files inside the disposable check directory.
+    process.env.TMPDIR = work
+    console.log(bloodVersion(work))
+    const entry = join(work, "math.blood")
+    writeFileSync(entry, starterSource, { flag: "wx" })
+    const { binary } = build({ entry, outDir: join(work, "dist"), release: true })
+    const addon = createRequire(import.meta.url)(binary)
+    if (addon.add(20, 22) !== 42) {
+      throw new Error("The native addon returned an unexpected result. Check your Blood toolchain.")
+    }
+    console.log(`${basename(binary)}: add(20, 22) = 42`)
+  } finally {
+    if (previousTmp === undefined) delete process.env.TMPDIR
+    else process.env.TMPDIR = previousTmp
+    rmSync(work, { recursive: true, force: true })
+  }
+}
 
 function createProject(directory: string) {
   const root = resolve(directory)
@@ -185,6 +213,10 @@ function main(args: string[]) {
   if (cmd === "--version" || cmd === "-v") {
     console.log(cliVersion())
     return
+  }
+  if (cmd === "doctor") {
+    if (rest.length) throw new UsageError("Run `blood-js doctor` without arguments.")
+    return doctor()
   }
   if (cmd === "new") {
     if (!rest[0]?.trim() || rest.length !== 1 || rest[0].startsWith("-")) {

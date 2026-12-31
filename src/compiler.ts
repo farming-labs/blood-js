@@ -85,6 +85,10 @@ function bloodTool(cwd: string, args: string[], env?: NodeJS.ProcessEnv) {
   )
 }
 
+export function bloodVersion(cwd: string): string {
+  return bloodTool(cwd, ["--version"]).trim()
+}
+
 export function inspectBlood(cwd: string, args: string[]): unknown {
   const result = bloodTool(cwd, [...args, "--json", "--frozen"])
   try {

@@ -122,6 +122,8 @@ const browser: string = buildWasm({ entry: "math.blood" }).binary
   execFileSync(process.execPath, [tsc], { cwd: builder, stdio: "inherit" })
   const cli = join(builder, "node_modules/.bin/blood-js")
   accessSync(cli, constants.X_OK)
+  const check = execFileSync(cli, ["doctor"], { cwd: builder, encoding: "utf8" })
+  assert.match(check, /\.node.*add\(20, 22\) = 42/)
   execFileSync(cli, ["new", "math"], { cwd: builder })
   const cwd = join(builder, "math")
   assert.equal(realpathSync(npm(cwd, "prefix").trim()), realpathSync(cwd))

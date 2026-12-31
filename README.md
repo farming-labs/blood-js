@@ -48,15 +48,21 @@ For the `add` example, run `npx blood-js build math.blood --release -o dist/math
 
 ## Try it from source
 
-To try the [standalone starter](https://github.com/farming-labs/blood-js/blob/main/docs/usage.md#start-a-project), run `node dist/cli.js new math` after `pnpm build`. Inside `math`, run `npm install`, `npm run dev` and `npm test`.
-
-To try an asynchronous export, build the [repository example](https://github.com/farming-labs/blood-js/blob/main/examples/math.blood) from source with pnpm.
+Build the CLI and check the host toolchain with a real native call.
 
 ```sh
 git clone https://github.com/farming-labs/blood-js.git
 cd blood-js
 pnpm install --frozen-lockfile
 pnpm build
+node dist/cli.js doctor
+```
+
+If `doctor` prints `add(20, 22) = 42`, Node loaded and ran the sample addon. Try the [standalone starter](https://github.com/farming-labs/blood-js/blob/main/docs/usage.md#start-a-project) with `node dist/cli.js new math`. Inside `math`, run `npm install`, `npm run dev` and `npm test`.
+
+For an [asynchronous export](https://github.com/farming-labs/blood-js/blob/main/examples/math.blood), run these commands from the repository root.
+
+```sh
 node --import @farming-labs/blood-js/register examples/direct.mjs
 node dist/cli.js build examples/math.blood --release --async sum -o .blood-js/math
 node examples/release.mjs
