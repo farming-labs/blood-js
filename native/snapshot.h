@@ -37,11 +37,30 @@ static bool bj_copy_pages(bj_vector *out, const void *data, size_t len, size_t w
 }
 #endif
 
-static void bj_copy_slice(uint64_t ctx, const void *data, size_t len, size_t width) {
+typedef struct bj_slice {
+    bj_vector storage;
+    struct bj_slice *next;
+} bj_slice;
+
+static void bj_snapshot_slice(bj_vector *out, const void *data, size_t len, size_t width) {
 #ifdef __APPLE__
-    if (bj_copy_pages((bj_vector *)(uintptr_t)ctx, data, len, width)) return;
+    if (bj_copy_pages(out, data, len, width)) return;
 #endif
-    bj_copy(ctx, data, len, width);
+    bj_copy((uint64_t)(uintptr_t)out, data, len, width);
+}
+
+static void bj_copy_slice(uint64_t ctx, const void *data, size_t len, size_t width) {
+    bj_slice *result = (bj_slice *)(uintptr_t)ctx;
+    // Only private inputs of the result's element type are on this call's list.
+    for (bj_slice *input = result->next; input; input = input->next) {
+        bj_bytes view = bj_vector_bytes(&input->storage);
+        if (len && view.data == data && view.len == len) {
+            result->storage = input->storage;
+            input->storage = (bj_vector){0};
+            return;
+        }
+    }
+    bj_snapshot_slice(&result->storage, data, len, width);
 }
 
 #define BJ_SLICE(tag, type)                                                            \
@@ -50,6 +69,16 @@ static void bj_copy_slice(uint64_t ctx, const void *data, size_t len, size_t wid
     }
 
 #ifndef BJ_IMPORTS_ONLY
+static inline bool bj_capture_slice(napi_env env, bj_bytes *view, size_t width,
+                                    bj_slice *input, bj_slice *result) {
+    bj_snapshot_slice(&input->storage, view->data, view->len, width);
+    *view = bj_vector_bytes(&input->storage);
+    if (view->failed) return bj_oom(env);
+    input->next = result->next;
+    result->next = input;
+    return true;
+}
+
 static void bj_finalize_slice(napi_env env, void *data, void *hint) {
     (void)env;
 #ifdef __APPLE__

@@ -165,6 +165,10 @@ function renderFunction(
     checks.push(`bj_get(env, ${source}, "${key}", "${path}.${key}", &${handle})`)
     return handle
   }
+  const sliceResult =
+    fn.externalElement && fn.result.kind === "leaf" && !fn.result.owned
+      ? field("bj_slice")
+      : undefined
   const slices: { range: string; mutable: boolean }[] = []
   function input(value: Shape, source: string, path: string, mutable = false) {
     if (value.kind === "tagged") {
@@ -225,6 +229,8 @@ function renderFunction(
     if (value.list) read = `bj_read_list(${params}, ${list(value)}, ${table()})`
     // Capture the view before another argument can reenter JavaScript.
     const borrow = canBorrow && element
+    const privateSlice =
+      !canBorrow && sliceResult && element === fn.externalElement && !value.owned && !value.encoding
     if (mutable && !borrow) throw new TypeError("Mutable slices require a synchronous borrow.")
     // Bound local UTF-8 storage even for signatures with many strings.
     const local = canBorrow && type === "str" && !value.optional && localStrings < 2
@@ -234,13 +240,18 @@ function renderFunction(
       read = `bj_read_local_str(${params}, ${ref}_utf8)`
     }
     if (element) {
-      const reader = borrow || snapshot ? "borrow" : "read"
+      const reader = borrow || snapshot || privateSlice ? "borrow" : "read"
       const [c, js, kind] = numeric[element]
       if (value.view === "ArrayBuffer" || value.view === "DataView")
         read = `bj_borrow_buffer(${params}, ${value.view === "DataView"})`
       else if (value.view === "Uint8ClampedArray")
         read = `bj_${reader}_array(${params}, napi_uint8_clamped_array, 1, "a Uint8ClampedArray")`
       else read = `bj_${reader}_array(${params}, ${kind}, sizeof(${c}), "a ${js}")`
+      if (privateSlice) {
+        const input = field("bj_slice")
+        read = `(${read} && bj_capture_slice(env, &${ref}, sizeof(${c}), &${input}, &${sliceResult}))`
+        cleanup.push(`bj_release_vector(&${input}.storage, bj_finalize_slice);`)
+      }
     }
     let handle: string | undefined
     if (snapshot) {
@@ -273,7 +284,7 @@ function renderFunction(
     }
     if (bytes) {
       if (local) cleanup.push(`if (${ref}.data != ${ref}_utf8) free(${ref}.data);`)
-      else if (!borrow) cleanup.push(`free(${ref}.data);`)
+      else if (!borrow && !privateSlice) cleanup.push(`free(${ref}.data);`)
       args.push(ref + ".data", ref + ".len")
       if (handle) args.push("&" + handle)
     } else args.push(ref)
@@ -307,9 +318,10 @@ function renderFunction(
     if (root && fn.externalElement) {
       const [c, , kind] = numeric[fn.externalElement]
       const finalize = value.owned ? "bj_finalize_" + fn.externalElement : "bj_finalize_slice"
-      const ref = field("bj_vector")
+      const context = sliceResult ?? field("bj_vector")
+      const ref = sliceResult ? sliceResult + ".storage" : context
       if (value.owned) directResult = ref + ".owner"
-      args.push(`(uint64_t)(uintptr_t)&${ref}`)
+      args.push(`(uint64_t)(uintptr_t)&${context}`)
       cleanup.push(`bj_release_vector(&${ref}, ${finalize});`)
       return `bj_vector_result(env, &${ref}, ${kind}, sizeof(${c}), ${finalize})`
     }

@@ -195,7 +195,7 @@ jobs:
           for target in darwin-x64 win32-x64 win32-arm64; do
             node dist/cli.js build examples/math.blood --release --async sum --target "$target" -o "desktop-build/math/$target"
             node dist/cli.js build examples/owned.blood --release --target "$target" -o "desktop-build/owned/$target"
-            node dist/cli.js build examples/snapshot.blood --release --target "$target" -o "desktop-build/snapshot/$target"
+            node dist/cli.js build examples/snapshot.blood --release --async range --target "$target" -o "desktop-build/snapshot/$target"
             node dist/cli.js build examples/move.blood --release --target "$target" -o "desktop-build/transform/$target"
           done
           for package in math owned snapshot transform; do

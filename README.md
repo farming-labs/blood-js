@@ -176,7 +176,9 @@ pub fn range(bytes: [u8], start: u64, end: u64) -> [u8] {
 }
 ```
 
-On macOS a selection of at least 2 MiB can use copy-on-write for whole pages. Returning the Buffer can be much cheaper when JS only inspects part of it. A full scan or overwrite can pay the cost later. Smaller ranges and other platforms use an eager copy. Workers still snapshot their inputs on submission. WebAssembly always returns a new typed array.
+On macOS a selection of at least 2 MiB can use copy-on-write for whole pages. Returning the Buffer can be much cheaper when JS only inspects part of it. A full scan or overwrite can pay the cost later. Smaller ranges and other platforms use an eager copy. WebAssembly always returns a new typed array.
+
+With `--async range`, the adapter snapshots the input before queuing work. You can change or detach the original after the call. If Blood returns the whole private slice, Node takes its storage without a second copy. A subrange gets a separate snapshot of just those bytes. The same rule applies when a getter or callback can run JavaScript during a call.
 
 A [slice result](examples/slices.blood) can select a range of a matching input. The returned array owns its bytes. Synchronous native calls copy the result directly into JS storage. For other byte containers, the [view wrappers](examples/views.blood) map `/// @js arraybuffer`, `/// @js dataview` and `/// @js clamped` to `ArrayBuffer`, `DataView` and `Uint8ClampedArray`. Each wrapper has one public `bytes: Vec<u8>` field. The adapter uses only the visible range. It initializes the private vector directly on plain synchronous calls and uses the same snapshot rules as other vectors for workers and calls that can reenter JavaScript. Shared and detached inputs are rejected.
 

@@ -319,3 +319,11 @@
 **Limits.** Snapshotting can defer work until a read or write. Prefer a vector for transforming data or an ordinary slice result when transferring the copy. Keep the D028 vector path, ordinary slices, worker input snapshots and WebAssembly behavior intact. Benchmark slice snapshots separately from the existing owned-vector comparison.
 
 **Verification.** Check offset ranges on both sides of the threshold, writes to the source and result, multiple live outputs, retained subviews, detachment, errors, aborts, collection and worker shutdown. Verify native and Wasm results and packed consumers. Compare the same independent Buffer contract with the Rust release addon for return, full read and overwrite.
+
+## D039. Reuse a complete private slice on return.
+
+**Problem.** A worker or reentrant call needs a private input before JavaScript can detach it. D038 creates a second snapshot when Blood returns the entire saved view. That adds another allocation and, on hosts without page copies, another full byte copy.
+
+**Decision.** Capture matching numeric slices with the D038 allocator at the same validation step as before. Keep their owners on the call. When Blood returns a nonempty view with the same element type, pointer and length as one of those private inputs, move that owner to the result. Clear the input owner before publication. A subrange still receives its own exact-sized snapshot. Never move a borrowed JS view. Keep other arguments, ordinary slice results, vectors and WebAssembly unchanged.
+
+**Verification.** Count full copies, mappings and releases on the native and fallback paths. Test multiple candidates, subranges, typed views, detachment, reentrant exceptions, failed validation, traps, cancellation, publication failure and worker teardown. Compare paired release builds and check installed packages.

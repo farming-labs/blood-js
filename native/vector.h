@@ -12,6 +12,10 @@ typedef struct {
     uint64_t owner;
 } bj_vector;
 
+static inline bj_bytes bj_vector_bytes(const bj_vector *result) {
+    return result->owner ? result->view : result->slot.bytes;
+}
+
 #define BJ_VECTOR(tag, type)                                                          \
     void bj_view_##tag(uint64_t context, type *data, size_t len) {                    \
         bj_vector *result = (bj_vector *)(uintptr_t)context;                          \
@@ -38,7 +42,7 @@ static void bj_release_vector(bj_vector *result, napi_finalize finalize) {
 
 static napi_value bj_vector_result(napi_env env, bj_vector *result, napi_typedarray_type kind,
                                    size_t width, napi_finalize finalize) {
-    bj_bytes bytes = result->owner ? result->view : result->slot.bytes;
+    bj_bytes bytes = bj_vector_bytes(result);
     if (bytes.failed || !bytes.len) return bj_make_array(env, bytes, kind, width);
     if (bytes.len > SIZE_MAX / width || !bytes.data) {
         bj_oom(env);
