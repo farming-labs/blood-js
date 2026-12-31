@@ -374,7 +374,9 @@ import { blood } from "@farming-labs/blood-js/vite"
 export default defineConfig({ plugins: [blood()] })
 ```
 
-Server modules can import `./math.blood`. Production builds optimize by default. Use `/// @js async` on individual functions when modules have different exports. The optional `blood({ async: ["sum"] })` requires each imported module to export `sum`. Keep the full server output tree when deploying, including files beside dynamic chunks. Client and web worker builds reject native imports.
+Server modules can import `./math.blood`. During development a successful rebuild replaces the previous loaded addon for that source. A failed compile leaves the last good build intact. Functions you already hold keep their original behavior. The plugin removes old files and Node cache entries on replacement and cleans up pending builds when the server closes. Restart Node to reclaim mapped native code.
+
+Production builds optimize by default. Use `/// @js async` on individual functions when modules have different exports. The optional `blood({ async: ["sum"] })` requires each imported module to export `sum`. Keep the full server output tree when deploying, including files beside dynamic chunks. Client and web worker builds reject native imports.
 
 ## Browser WebAssembly
 

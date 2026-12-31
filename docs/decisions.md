@@ -361,3 +361,11 @@
 **Decision.** Resolve paths containing a slash from the caller's working directory, just as for `BLOOD_BIN` and `CC`. Keep plain executable names on `PATH` and preserve target-specific compiler overrides.
 
 **Verification.** Run the host diagnostic with a relative wrapper path containing a space, check the wrapper ran, then call the resulting native function.
+
+## D044. Retire loaded Vite addons after a successful rebuild.
+
+**Problem.** Each SSR edit needs a fresh native path. Keeping every build directory until shutdown and leaving its CommonJS modules in Node's cache makes a long development session accumulate stale files and entries.
+
+**Decision.** Track temporary builds by source and Vite environment. Once a replacement compiles, remove the prior loaded build's directory and its two private cache entries. A transform can be evaluated late, so retain builds that have yet to load. Closing the environment releases its remaining files and cache entries. This does not unload native code or revoke functions that callers already hold.
+
+**Verification.** Exercise successive edits around a compilation failure, independent sources, delayed module evaluation and server shutdown. Check the files and module cache separately. Re-run a relocated production bundle.

@@ -12,8 +12,9 @@ import {
 } from "node:fs"
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import test from "node:test"
+import { pathToFileURL } from "node:url"
 import { build, createServer } from "vite"
 import { blood } from "@farming-labs/blood-js/vite"
 
@@ -92,43 +93,120 @@ test("Vite emits relocatable native addons for SSR entries and dynamic imports",
   )
 })
 
-test("Vite SSR loads edits from a new binary and removes temporary builds on close", async (t) => {
-  const config = project(t)
-  const server = await createServer({
+const cache = createRequire(import.meta.url).cache
+
+function devServer(config, plugin = blood()) {
+  return createServer({
     ...config,
-    plugins: [blood()],
+    plugins: [plugin],
     server: { middlewareMode: true, watch: null, hmr: false },
     optimizeDeps: { noDiscovery: true },
   })
+}
 
-  const cache = createRequire(import.meta.url).cache
+function binaryFor(mod) {
+  const binary = Object.values(cache).find(
+    (m) => m.filename.endsWith(".node") && m.exports.add === mod.add,
+  )
+  assert.ok(binary)
+  return binary.filename
+}
+
+function checkBuild(binary, present) {
+  for (const file of [binary, join(dirname(binary), "index.cjs")]) {
+    assert.equal(existsSync(file), present, file)
+    assert.equal(Object.hasOwn(cache, file), present, file)
+  }
+}
+
+test("Vite SSR retires replaced builds, keeps the last good edit and cleans up on close", async (t) => {
+  const config = project(t)
+  const server = await devServer(config)
+
   const binaries = []
+  const retained = []
+  let other
   try {
+    writeFileSync(join(config.root, "other.blood"), add)
+    other = binaryFor(await server.ssrLoadModule("/other.blood"))
     for (const [source, expected] of [
       [add, 42],
       ["namespace math\npub fn add<T>(a: T) -> T { a }", null],
       [subtract, -2],
+      [add, 42],
     ]) {
       const file = join(config.root, "math.blood")
       writeFileSync(file, source)
       server.environments.ssr.moduleGraph.onFileChange(file)
       if (expected === null) {
         await assert.rejects(server.ssrLoadModule("/entry.mjs"), /generic/)
+        checkBuild(binaries[0], true)
+        assert.equal(retained[0](20, 22), 42)
         continue
       }
       const mod = await server.ssrLoadModule("/entry.mjs")
       assert.equal(mod.add(20, 22), expected)
-      const binary = Object.values(cache).find(
-        (m) => m.filename.endsWith(".node") && m.exports.add === mod.add,
-      )
-      assert.ok(binary)
-      binaries.push(binary.filename)
+      const binary = binaryFor(mod)
+      checkBuild(binary, true)
+      checkBuild(other, true)
+      for (const old of binaries) checkBuild(old, false)
+      binaries.push(binary)
+      retained.push(mod.add)
     }
-    assert.notEqual(binaries[0], binaries[1])
+    assert.equal(new Set(binaries).size, 3)
   } finally {
     await server.close()
   }
-  for (const binary of binaries) assert.equal(existsSync(binary), false)
+  for (const binary of [...binaries, other]) checkBuild(binary, false)
+  assert.deepEqual(
+    retained.map((fn) => fn(20, 22)),
+    [42, -2, 42],
+  )
+})
+
+test("Vite keeps a pending transform loadable across edits", async (t) => {
+  const config = project(t)
+  const server = await devServer(config)
+  const file = join(config.root, "math.blood")
+  const delayed = join(config.root, "delayed.mjs")
+  let old
+  try {
+    const ssr = server.environments.ssr
+    const pending = await ssr.pluginContainer.load(file)
+    writeFileSync(delayed, pending.code)
+    writeFileSync(file, subtract)
+    ssr.moduleGraph.onFileChange(file)
+    const next = await server.ssrLoadModule("/entry.mjs")
+    assert.equal(next.add(20, 22), -2)
+    const original = await import(pathToFileURL(delayed).href)
+    assert.equal(original.add(20, 22), 42)
+    old = binaryFor(original)
+  } finally {
+    await server.close()
+  }
+  checkBuild(old, false)
+})
+
+test("Vite servers sharing a plugin release only their own addons", async (t) => {
+  const config = project(t)
+  const plugin = blood()
+  const first = await devServer(config, plugin)
+  try {
+    const original = binaryFor(await first.ssrLoadModule("/entry.mjs"))
+    const second = await devServer(config, plugin)
+    let another
+    try {
+      another = binaryFor(await second.ssrLoadModule("/entry.mjs"))
+      assert.notEqual(original, another)
+      checkBuild(original, true)
+    } finally {
+      await second.close()
+    }
+    checkBuild(another, false)
+    checkBuild(original, true)
+  } finally {
+    await first.close()
+  }
 })
 
 test("Vite refuses native imports in browser and web worker builds", async (t) => {

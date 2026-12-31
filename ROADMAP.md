@@ -43,7 +43,7 @@ See the [packaging test](test/pack.test.mjs), [example](examples/release.mjs) an
 
 ## 6. Extend the toolchain
 
-- [x] Support Vite Node SSR in development and deployed ESM and CommonJS bundles, including dynamic chunks. Reject native imports in a client build.
+- [x] Support Vite Node SSR in development and deployed ESM and CommonJS bundles, including dynamic chunks. Clean up replaced development addons and reject native imports in a client build.
 - [x] Transfer UTF-8 strings, byte buffers and optional scalars across the boundary, preserving `0`, `false` and `null`.
 - [x] Provide an explicit WebAssembly target. Test memory growth, instance recovery and execution in Chrome. A native load failure never changes targets.
 

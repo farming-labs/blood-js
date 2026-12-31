@@ -1,9 +1,10 @@
 import { hash } from "node:crypto"
-import { mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs"
+import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { basename, isAbsolute, join, posix } from "node:path"
-import type { Plugin } from "vite"
-import { build, BuildError, type BuildOptions } from "./index.js"
+import type { Environment, Plugin } from "vite"
+import { build, BuildError, type BuildOptions, type BuildResult } from "./index.js"
 import { renderEsm } from "./loaders.js"
 
 export type BloodPluginOptions = Pick<BuildOptions, "async" | "release">
@@ -15,13 +16,27 @@ interface Addon {
   loader: string
 }
 
+interface DevAddon extends Pick<BuildResult, "outDir" | "cjs" | "binary"> {
+  environment: Environment
+  id: string
+}
+
+const cache = createRequire(import.meta.url).cache
+
 /**
  * Compile .blood imports for Vite's Node server. Production builds default to release mode.
  * Each imported module must export every function selected by `async`.
  */
 export function blood(options: BloodPluginOptions = {}): Plugin {
   const addons = new Map<string, Addon>()
-  const temporary = new Set<string>()
+  const temporary = new Set<DevAddon>()
+
+  function dispose(addon: DevAddon) {
+    rmSync(addon.outDir, { recursive: true, force: true })
+    delete cache[addon.cjs]
+    delete cache[addon.binary]
+    temporary.delete(addon)
+  }
 
   return {
     name: "blood-js",
@@ -38,7 +53,8 @@ export function blood(options: BloodPluginOptions = {}): Plugin {
 
       this.addWatchFile(id)
       // A new path on each reload keeps Node from returning the previous native module.
-      const outDir = mkdtempSync(join(tmpdir(), "blood-js-vite-"))
+      const outDir = mkdtempSync(join(realpathSync(tmpdir()), "blood-js-vite-"))
+      let retained = false
       try {
         const result = build({
           ...options,
@@ -58,12 +74,27 @@ export function blood(options: BloodPluginOptions = {}): Plugin {
             loader: readFileSync(loader, "utf8"),
           })
           loader = "./" + folder + "/index.cjs"
-        } else {
-          temporary.add(outDir)
         }
-        return { moduleType: "js", code: renderEsm(result.exports, loader) }
+        const code = renderEsm(result.exports, loader)
+        if (mode !== "build") {
+          for (const old of temporary) {
+            // A transformed module can still be waiting for its first evaluation.
+            if (old.environment === this.environment && old.id === id && cache[old.cjs]?.loaded) {
+              dispose(old)
+            }
+          }
+          temporary.add({
+            environment: this.environment,
+            id,
+            outDir,
+            cjs: result.cjs,
+            binary: result.binary,
+          })
+          retained = true
+        }
+        return { moduleType: "js", code }
       } finally {
-        if (!temporary.has(outDir)) rmSync(outDir, { recursive: true, force: true })
+        if (!retained) rmSync(outDir, { recursive: true, force: true })
       }
     },
 
@@ -92,9 +123,10 @@ export function blood(options: BloodPluginOptions = {}): Plugin {
     },
 
     closeBundle() {
-      for (const dir of temporary) rmSync(dir, { recursive: true, force: true })
-      temporary.clear()
-      addons.clear()
+      for (const addon of temporary) {
+        if (addon.environment === this.environment) dispose(addon)
+      }
+      if (this.environment.mode === "build") addons.clear()
     },
   }
 }
