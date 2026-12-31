@@ -1,4 +1,39 @@
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import { isMarkedAsUntransferable } from "node:worker_threads"
+
+export function checkOwned({ rust, before, blood }, sets) {
+  const body = (path) => {
+    const source = readFileSync(new URL(path, import.meta.url), "utf8")
+    assert.match(source, /pub fn copy\(/)
+    return source.slice(source.indexOf("pub fn copy("))
+  }
+  assert.equal(
+    body("../examples/owned.blood"),
+    body("copy.blood"),
+    "Use the same Blood function for both ownership modes.",
+  )
+  for (const { bytes } of sets) {
+    for (const [name, api] of Object.entries({ rust, before, blood })) {
+      const first = api.copy(bytes)
+      const second = api.copy(bytes)
+      assert.notEqual(
+        first.buffer,
+        second.buffer,
+        name + " must return independently owned storage.",
+      )
+      assert.equal(first.byteOffset, 0)
+      assert.equal(first.buffer.byteLength, bytes.length)
+      assert.equal(
+        isMarkedAsUntransferable(first.buffer),
+        name !== "before",
+        name + " returned a different backing store kind.",
+      )
+      first.fill(255)
+      assert.deepEqual(second, bytes)
+    }
+  }
+}
 
 export function copyCases() {
   return [

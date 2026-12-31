@@ -75,13 +75,15 @@ function metricTable(results, metric, profile) {
   if (baseline) {
     rows.push(
       "",
-      profile === "inplace"
-        ? "### Blood slice helper and direct loop"
-        : profile === "buffers"
-          ? "### Blood block loop and sumBytes"
-          : profile === "sums"
-            ? "### Plain Blood loop and optimized Blood loop"
-            : "### Blood before and after the adapter changes",
+      profile === "owned"
+        ? "### Transferable and external Blood vectors"
+        : profile === "inplace"
+          ? "### Blood slice helper and direct loop"
+          : profile === "buffers"
+            ? "### Blood block loop and sumBytes"
+            : profile === "sums"
+              ? "### Plain Blood loop and optimized Blood loop"
+              : "### Blood before and after the adapter changes",
       "",
       "| Work | Before | After | Ratio | A/A p95 | Outcome |",
       "| --- | ---: | ---: | ---: | ---: | --- |",
@@ -104,15 +106,17 @@ export function report({ environment: e, results }) {
           ? "Before uses std.slice.copy_from. The new loop copies one element per source index. Both versions use the same fill loop as a control. "
           : "") +
         "Both addons reuse the same offset destination Buffer. copyInto copies a disjoint source, returns a bigint and leaves both guard ranges intact. fill writes a byte value over the visible range. The controls check every byte before timing. Each timed call consumes both endpoints. No destination is allocated in the timed loop."
-      : e.profile === "copy"
-        ? "Each addon copies an offset Buffer into a new Node Buffer. Vector returns an owned Blood vector. Slice selects the same bytes in Blood without an intermediate vector. Both rows reuse the same Rust samples. Before, when present, is the earlier adapter returning an owned vector. Each call consumes the length and first and last bytes. The harness checks every byte and independent storage before timing. It yields to the event loop after each mirrored pair for native finalizers."
-        : e.profile === "buffers"
-          ? "All three functions read the same one-byte-offset view and return a bigint. The comparison uses Rust’s blocked sum and Blood’s sumBytes. Before is Blood’s blocked sum. Each length is in bytes. Each batch reuses its input."
-          : e.profile === "sums"
-            ? "All five implementations sum offset views. Blocks compares the Blood block sum with the ordinary Rust loop. Matched uses 8 MiB blocks on both sides. Vector compares the Blood dot product with the ordinary Rust loop. Rows with the same function and size reuse its measurements. Before is the plain Blood loop."
-            : e.profile === "text"
-              ? `Each input has ${e.bytes[0]} UTF-8 bytes. Only the character mix changes.`
-              : `The greetings use ${e.bytes.join(" and ")} bytes of UTF-8. The sums read offset byte views of the indicated lengths. Async calls are awaited one at a time. The Rust asyncAdd uses Tokio and poolAdd uses Node’s worker pool. Blood uses its same worker-pool export in both cases.`
+      : e.profile === "owned"
+        ? "Both addons copy a one-byte-offset Buffer into a new owned byte vector and give its storage to Node. Before uses the same Blood function with the ordinary transferable Buffer result. Preflight compares the Blood bodies, every byte, independent live outputs and transfer flags. Timed calls consume the length and both endpoints. The loop yields after each mirrored pair for native finalizers."
+        : e.profile === "copy"
+          ? "Each addon copies an offset Buffer into a new Node Buffer. Vector returns an owned Blood vector. Slice selects the same bytes in Blood without an intermediate vector. Both rows reuse the same Rust samples. Before, when present, is the earlier adapter returning an owned vector. Each call consumes the length and first and last bytes. The harness checks every byte and independent storage before timing. It yields to the event loop after each mirrored pair for native finalizers."
+          : e.profile === "buffers"
+            ? "All three functions read the same one-byte-offset view and return a bigint. The comparison uses Rust’s blocked sum and Blood’s sumBytes. Before is Blood’s blocked sum. Each length is in bytes. Each batch reuses its input."
+            : e.profile === "sums"
+              ? "All five implementations sum offset views. Blocks compares the Blood block sum with the ordinary Rust loop. Matched uses 8 MiB blocks on both sides. Vector compares the Blood dot product with the ordinary Rust loop. Rows with the same function and size reuse its measurements. Before is the plain Blood loop."
+              : e.profile === "text"
+                ? `Each input has ${e.bytes[0]} UTF-8 bytes. Only the character mix changes.`
+                : `The greetings use ${e.bytes.join(" and ")} bytes of UTF-8. The sums read offset byte views of the indicated lengths. Async calls are awaited one at a time. The Rust asyncAdd uses Tokio and poolAdd uses Node’s worker pool. Blood uses its same worker-pool export in both cases.`
   return `# Native Node addon measurements
 
 ${e.cpu}, ${e.os} ${e.release} ${e.arch}, Node ${e.node}. ${e.blood}, ${e.cc}, ${e.rust}, napi-rs ${e.napi}. Release builds use the default generic CPU targets.

@@ -116,6 +116,16 @@ node "$previous/dist/cli.js" build bench/copy.blood --release -o "$previous/out"
 pnpm bench --copy --baseline "$previous"/out/copy.*.node
 ```
 
+## Compare owned byte vectors
+
+Run `pnpm bench --owned` or `pnpm bench --owned --extended`. The [external result](../examples/owned.blood) and [ordinary result](copy.blood) have the same Blood function body. Both allocate a fresh `Vec<u8>` with `bytes.to_vec()`. The external result keeps its allocation. The ordinary result copies into transferable Node storage. The [napi-rs function](reference/src/lib.rs) gives Node the bytes of a new Rust vector. All three calls receive the same one-byte-offset view. No caller supplies a destination.
+
+Preflight checks the function bodies, byte contents, independent live results, visible byte range and backing store transfer flags. The timed calls consume the length and endpoints. The loop returns to the event loop after each mirrored pair so finalizers can run. The standard run records 1,922 batches per size and implementation. The extended run records 7,874. The files under `.blood-js/bench` use `owned` or `owned-extended` with `.md` and `.json` extensions.
+
+The [first run](owned-first.md) and [repeat](owned.md) used identical binaries on a busy Apple M1. In the first run, switching to external storage reduced the 1 MiB median from 59.01 to 33.76 µs and the 8 MiB + 13 median from 1,040.40 to 502.98 µs. Both improvements exceeded the same-addon spread. The repeat had much higher variance. Both large medians improved again, but neither wall-time change exceeded the spread in that run. The 4 KiB median rose in both runs. Neither run established a lead over napi-rs at any size.
+
+On pushes to the default branch, the Linux x64 job runs the extended comparison on Node 24. Its summary records all outcomes, including inconclusive results. A wrong answer fails CI. Timing differences do not.
+
 ## Reuse a destination buffer
 
 Run `pnpm bench --inplace` to measure `copyInto` and `fill`. Both addons receive the same offset Node Buffer as the destination. The Rust reference uses a borrowed `BufferSlice`. Blood takes a mutable slice. Both versions of `copyInto` require a disjoint source and enough room to copy every byte. Each returns the byte count as a bigint. The harness verifies every byte, a short target and the untouched guard bytes before timing. It checks both ends of the destination after every call.

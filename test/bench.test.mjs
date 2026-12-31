@@ -6,7 +6,7 @@ import { join } from "node:path"
 import test from "node:test"
 import { build } from "blood-js"
 import { bufferAddons, checkSums, sumAddons, sumPairs } from "../bench/sums.mjs"
-import { checkCopy, copyPairs, checkInplace, inplaceCases } from "../bench/copy.mjs"
+import { checkOwned, checkCopy, copyPairs, checkInplace, inplaceCases } from "../bench/copy.mjs"
 import { summarize, verdict } from "../bench/stats.mjs"
 
 test("paired benchmark keeps every sample and compares mirrored medians", () => {
@@ -95,6 +95,14 @@ test("the native byte sum examples agree across block boundaries and vector tail
     view[512] = 207
     assert.equal(api.sumBytes(view), 207n)
   }
+})
+
+test("the owned comparison rejects aliased results and transferable substitutes", () => {
+  const sets = [{ bytes: Buffer.of(1, 2, 3) }]
+  const repeated = Buffer.from(sets[0].bytes)
+  assert.throws(() => checkOwned({ rust: { copy: () => repeated } }, sets), /independently owned/)
+  const transferable = { copy: (bytes) => Buffer.from(new Uint8Array(bytes).buffer) }
+  assert.throws(() => checkOwned({ rust: transferable }, sets), /backing store/)
 })
 
 test("both byte copy comparisons use the same Rust and baseline batches", () => {

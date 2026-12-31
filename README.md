@@ -393,6 +393,6 @@ The programmatic equivalent is `buildWasm({ entry, outDir, release: true })`. Ca
 
 Run `pnpm bench` with a Rust toolchain to build the same calls with Blood and napi-rs. The [benchmark guide](bench/README.md) includes repeated runs, six text inputs of equal byte length, slower cases and the same-addon noise check. The reference crate is only for development.
 
-Try the [byte sum](examples/sums.blood) with `pnpm bench --buffers`. The `sumBytes` export takes a `Buffer` or `Uint8Array` and returns a `bigint`. The [larger run](bench/buffers-extended.md) compares the optimized loops on a reused offset buffer. Compare [copying into a new buffer](bench/copy.md) with `pnpm bench --copy` or [reusing a destination](bench/inplace.md) with `pnpm bench --inplace`.
+Try the [byte sum](examples/sums.blood) with `pnpm bench --buffers`. The `sumBytes` export takes a `Buffer` or `Uint8Array` and returns a `bigint`. The [larger run](bench/buffers-extended.md) compares the optimized loops on a reused offset buffer. Run `pnpm bench --owned` to compare [ordinary and external byte vectors](bench/README.md#compare-owned-byte-vectors) with napi-rs. Compare [copying into a new buffer](bench/copy.md) with `pnpm bench --copy` or [reusing a destination](bench/inplace.md) with `pnpm bench --inplace`.
 
 See the [roadmap](ROADMAP.md), [design decisions](docs/decisions.md) and [deployment guide](docs/deployment.md). Licensed under [MIT](LICENSE).

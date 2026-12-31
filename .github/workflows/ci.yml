@@ -87,6 +87,11 @@ jobs:
       - name: Run the browser module in Chrome
         if: matrix.runner == 'ubuntu-24.04' && matrix.node == 24
         run: pnpm test:browser
+      - name: Compare owned vectors with the Rust release addon
+        if: github.event_name == 'push' && matrix.runner == 'ubuntu-24.04' && matrix.node == 24
+        run: |
+          pnpm bench --owned --extended
+          cat .blood-js/bench/owned-extended.md >> "$GITHUB_STEP_SUMMARY"
       - name: Compile and load the release example
         run: |
           node dist/cli.js build examples/math.blood --release --async sum -o .blood-js/math

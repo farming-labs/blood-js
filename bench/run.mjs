@@ -8,7 +8,7 @@ import { setImmediate as nextTurn } from "node:timers/promises"
 import { parseArgs, stripVTControlCharacters } from "node:util"
 import { build } from "blood-js"
 import { bufferAddons, bufferCases, checkSums, sumAddons, sumPairs } from "./sums.mjs"
-import { copyCases, copyPairs, checkCopy, checkInplace, inplaceCases } from "./copy.mjs"
+import { copyCases, copyPairs, checkCopy, checkOwned, checkInplace, inplaceCases } from "./copy.mjs"
 import { report, summarize } from "./stats.mjs"
 import { digest } from "../dist/artifacts.js"
 
@@ -19,16 +19,22 @@ const { values } = parseArgs({
     sums: { type: "boolean" },
     buffers: { type: "boolean" },
     extended: { type: "boolean" },
+    owned: { type: "boolean" },
     copy: { type: "boolean" },
     inplace: { type: "boolean" },
   },
 })
-if (values.extended && !values.buffers) throw new Error("Use --extended with --buffers.")
+if (values.extended && !values.buffers && !values.owned)
+  throw new Error("Use --extended with --buffers or --owned.")
+const copying = values.owned || values.copy
 const sumOnly = values.sums || values.buffers
 if (
-  [values.sums, values.buffers, values.copy, values.inplace, values.text].filter(Boolean).length > 1
+  [values.sums, values.buffers, values.owned, values.copy, values.inplace, values.text].filter(
+    Boolean,
+  ).length > 1
 )
-  throw new Error("Select just one of --sums, --buffers, --copy, --inplace or --text.")
+  throw new Error("Select just one of --sums, --buffers, --owned, --copy, --inplace or --text.")
+if (values.owned && values.baseline) throw new Error("Run --owned separately from --baseline.")
 if (values.inplace && values.baseline) throw new Error("Run --inplace separately from --baseline.")
 if (sumOnly && values.baseline)
   throw new Error("Run --sums or --buffers separately. Each includes its own Blood baseline.")
@@ -45,7 +51,7 @@ if (
   throw new Error(
     "Unset RUSTFLAGS, CARGO_ENCODED_RUSTFLAGS and BLOOD_CPU to compare the generic release builds.",
   )
-const feature = sumOnly ? "sums" : values.copy ? "copy" : values.inplace ? "inplace" : ""
+const feature = sumOnly ? "sums" : copying ? "copy" : values.inplace ? "inplace" : ""
 const env = { ...process.env, CARGO_TARGET_DIR: join(rust, "target") }
 execFileSync(
   "cargo",
@@ -55,17 +61,20 @@ execFileSync(
 const ext = process.platform === "darwin" ? "dylib" : "so"
 const reference = join(out, feature ? `reference-${feature}.node` : "reference.node")
 copyFileSync(join(env.CARGO_TARGET_DIR, "release", "libaddon_reference." + ext), reference)
+const profile = values.owned ? "owned" : values.buffers ? "buffers" : feature
 const entry = join(
   root,
-  sumOnly || values.inplace
-    ? `../examples/${feature}.blood`
-    : values.copy
-      ? "copy.blood"
-      : "bindings.blood",
+  values.owned
+    ? "../examples/owned.blood"
+    : sumOnly || values.inplace
+      ? `../examples/${feature}.blood`
+      : values.copy
+        ? "copy.blood"
+        : "bindings.blood",
 )
 const current = build({
   entry,
-  outDir: join(out, feature || "blood"),
+  outDir: join(out, values.owned ? "owned" : feature || "blood"),
   release: true,
 })
 if (values.baseline) {
@@ -84,10 +93,10 @@ if (values.baseline) {
   )
 }
 const original =
-  values.inplace &&
+  (values.inplace || values.owned) &&
   build({
-    entry: join(root, "inplace-before.blood"),
-    outDir: join(out, "inplace-before"),
+    entry: join(root, values.owned ? "copy.blood" : "inplace-before.blood"),
+    outDir: join(out, profile + "-before"),
     release: true,
   })
 const slices =
@@ -128,7 +137,7 @@ const profiles = values.text
 const greetings = profiles.map(([, input]) => input)
 if (values.text) for (const input of greetings) assert.equal(Buffer.byteLength(input), 3328)
 const sets =
-  values.copy || values.inplace
+  copying || values.inplace
     ? copyCases()
     : values.buffers
       ? bufferCases()
@@ -142,12 +151,13 @@ const sets =
           }
         })
 if (sumOnly) checkSums(addons)
+if (values.owned) checkOwned(addons, sets)
 for (const api of Object.values(addons)) {
   if (values.inplace) {
     checkInplace(api, sets)
     continue
   }
-  if (values.copy) {
+  if (copying) {
     checkCopy(api, sets)
     continue
   }
@@ -202,7 +212,7 @@ const standardCases = [
     (n) => n * ("Hello, " + input + "!").length,
   ]),
   ...sets.map(({ name, bytes, expected, count }) =>
-    values.copy
+    copying
       ? [
           name,
           count,
@@ -260,11 +270,13 @@ const environment = {
   rounds,
   batches,
   repeats: 2,
-  bytes: greetings.map((input) => Buffer.byteLength(input)),
+  bytes: copying
+    ? sets.map(({ bytes }) => bytes.length)
+    : greetings.map((input) => Buffer.byteLength(input)),
   ...(values.text && { profile: "text" }),
   ...(values.sums && { profile: "sums" }),
-  ...((values.buffers || values.copy || values.inplace) && {
-    profile: values.buffers ? "buffers" : feature,
+  ...((values.buffers || copying || values.inplace) && {
+    profile,
     ...(original && { baselineBinary: digest(readFileSync(original.binary)) }),
     ...(values.baseline && { baselineBinary: digest(readFileSync(values.baseline)) }),
     rustBinary: digest(readFileSync(reference)),
@@ -276,7 +288,7 @@ const results = {}
 for (const [name, count, method, run, expected] of cases) {
   if (values.text && method !== "greet") continue
   if (sumOnly && method !== "sum") continue
-  if (values.copy && method !== "copy") continue
+  if (copying && method !== "copy") continue
   const answer = expected(count)
   const sync = method !== "asyncAdd"
   const samples = Object.fromEntries(keys.map((key) => [key, []]))
@@ -300,7 +312,7 @@ for (const [name, count, method, run, expected] of cases) {
       }
     }
     // Native finalizers can run between mirrored pairs without becoming part of either time.
-    if (values.copy) await nextTurn()
+    if (copying) await nextTurn()
   }
   function comparisons(data) {
     if (values.copy) return copyPairs(data)
@@ -324,10 +336,10 @@ for (const [name, count, method, run, expected] of cases) {
     )
   }
 }
-if (values.copy) environment.maxRssKiB = process.resourceUsage().maxRSS
+if (copying) environment.maxRssKiB = process.resourceUsage().maxRSS
 const data = { environment, results }
 const summary = report(data)
-const filename = values.extended ? "buffers-extended" : (environment.profile ?? "results")
+const filename = values.extended ? profile + "-extended" : (environment.profile ?? "results")
 writeFileSync(join(out, filename + ".json"), JSON.stringify(data, null, 2) + "\n")
 writeFileSync(join(out, filename + ".md"), summary)
 console.log(summary)
