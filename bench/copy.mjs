@@ -27,3 +27,55 @@ export function checkCopy(api, sets) {
 export function copyPairs({ slice, ...vector }) {
   return { vector, slice: { ...vector, blood: slice } }
 }
+
+export function inplaceCases(sets) {
+  return sets.flatMap(({ bytes, count }) => {
+    const destination = Buffer.alloc(bytes.length + 4, 255).subarray(3, bytes.length + 3)
+    return [
+      [
+        "copyInto-" + bytes.length,
+        count,
+        "copyInto",
+        (fn, n) => {
+          let total = 0
+          for (let i = 0; i < n; i++)
+            total += Number(fn(bytes, destination)) + destination[0] + destination.at(-1)
+          return total
+        },
+        (n) => n * (bytes.length + bytes[0] + bytes.at(-1)),
+      ],
+      [
+        "fill-" + bytes.length,
+        count,
+        "fill",
+        (fn, n) => {
+          let total = 0
+          for (let i = 0; i < n; i++) {
+            fn(destination, (i + 1) & 255)
+            total += destination[0] + destination.at(-1)
+          }
+          return total
+        },
+        (n) => Array.from({ length: n }, (_, i) => 2 * ((i + 1) & 255)).reduce((a, b) => a + b, 0),
+      ],
+    ]
+  })
+}
+
+export function checkInplace(api, sets) {
+  assert.equal(api.copyInto(Buffer.alloc(0), Buffer.alloc(0)), 0n)
+  for (const { bytes } of sets) {
+    const source = Buffer.from(bytes)
+    const storage = Buffer.alloc(bytes.length + 4, 251)
+    const target = storage.subarray(3, -1)
+    assert.throws(() => api.copyInto(bytes, target.subarray(1)))
+    assert.ok(storage.every((b) => b === 251))
+    assert.equal(api.copyInto(bytes, target), BigInt(bytes.length))
+    assert.deepEqual(target, source)
+    assert.deepEqual(bytes, source)
+    api.fill(target, 77)
+    assert.deepEqual(target, Buffer.alloc(bytes.length, 77))
+    assert.deepEqual(storage.subarray(0, 3), Buffer.alloc(3, 251))
+    assert.equal(storage.at(-1), 251)
+  }
+}

@@ -1,3 +1,5 @@
+#[cfg(feature = "inplace")]
+use napi::bindgen_prelude::BufferSlice;
 use napi::bindgen_prelude::{AsyncTask, BigInt};
 use napi::{Env, Result, Task};
 use napi_derive::napi;
@@ -26,6 +28,27 @@ pub fn sum(bytes: &[u8]) -> BigInt {
 #[napi]
 pub fn copy(bytes: &[u8]) -> napi::bindgen_prelude::Buffer {
     bytes.to_vec().into()
+}
+
+#[cfg(feature = "inplace")]
+#[napi]
+pub fn copy_into(source: BufferSlice<'_>, mut target: BufferSlice<'_>) -> Result<BigInt> {
+    let input = source.as_ptr_range();
+    let destination = target.as_ptr_range();
+    if !source.is_empty() && input.start < destination.end && destination.start < input.end {
+        return Err(napi::Error::from_reason("Pass disjoint buffers."));
+    }
+    let Some(output) = target.get_mut(..source.len()) else {
+        return Err(napi::Error::from_reason("The target is too small."));
+    };
+    output.copy_from_slice(&source);
+    Ok(BigInt::from(source.len() as u64))
+}
+
+#[cfg(feature = "inplace")]
+#[napi]
+pub fn fill(mut bytes: BufferSlice<'_>, value: u8) {
+    bytes.fill(value);
 }
 
 #[cfg(feature = "sums")]

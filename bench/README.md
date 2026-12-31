@@ -85,7 +85,9 @@ Check every tail up to two unrolled iterations, sentinel bytes outside each view
 
 Run `pnpm bench --buffers` for the standard 31 pairs per round. For a busy host, use `pnpm bench --buffers --extended` for 127 pairs per round. Keep the same controls, rounds and 8 warmup batches. A longer round makes the median less sensitive to a short scheduling interruption. Save the standard and extended runs separately. Never pool their samples. The output files are `buffers.json` and `buffers.md` for the standard run, and `buffers-extended.json` and `buffers-extended.md` for the longer run. Both JSON reports include the SHA-256 digest of each measured binary.
 
-The [first](buffers-first.md), [second](buffers-second.md) and [third](buffers-third.md) standard runs all favored `sumBytes` over the Rust block loop at 4 KiB. At 1 MiB all three Node Buffer results were within the measured spread. The third run separated the two at 8 MiB + 13 bytes. In the [extended run](buffers-extended.md) on an Apple M1, the paired ratios were 1.424× at 4 KiB, 1.287× at 1 MiB and 1.143× at 8 MiB + 13. Neither implementation had a clear lead at 16 or 32 MiB + 13. These measurements include the arithmetic. They cannot isolate the cost of crossing Node-API.
+The [first](buffers-first.md), [second](buffers-second.md) and [third](buffers-third.md) standard runs all favored `sumBytes` over the Rust block loop at 4 KiB. At 1 MiB all three Node Buffer results were within the measured spread. The third run separated the two at 8 MiB + 13 bytes. In the [extended run](buffers-extended.md) on an Apple M1, the paired ratios were 1.424× at 4 KiB, 1.287× at 1 MiB and 1.143× at 8 MiB + 13. Neither implementation had a clear lead at 16 or 32 MiB + 13. A [second extended run](buffers-repeat.md) rebuilt both addons. It measured 1.525× at 4 KiB, 1.287× at 1 MiB and 1.135× at 8 MiB + 13. Again the two largest cases were within the spread. The machine was shared, with a virtual machine running during the repeat. Read the individual p95 values before using these numbers for a latency budget.
+
+These measurements include the arithmetic. They cannot isolate the cost of crossing Node-API.
 
 `sumBytes` reads 256 bytes per iteration using eight independent accumulators. The Blood function multiplies bytes by one and sums adjacent groups of four using `std.simd.u8x16.udot`. It reduces the lanes once per block and adds the remaining bytes. A block holds at most 8 MiB, so the maximum subtotal is 2,139,095,040. The outer sum is 64-bit. The builder leaves other functions unchanged.
 
@@ -113,3 +115,11 @@ pnpm exec tsc -p "$previous/tsconfig.json"
 node "$previous/dist/cli.js" build bench/copy.blood --release -o "$previous/out"
 pnpm bench --copy --baseline "$previous"/out/copy.*.node
 ```
+
+## Reuse a destination buffer
+
+Run `pnpm bench --inplace` to measure `copyInto` and `fill`. Both addons receive the same offset Node Buffer as the destination. The Rust reference uses a borrowed `BufferSlice`. Blood takes a mutable slice. Both versions of `copyInto` require a disjoint source and enough room to copy every byte. Each returns the byte count as a bigint. The harness verifies every byte, a short target and the untouched guard bytes before timing. It checks both ends of the destination after every call.
+
+The [first run](inplace-first.md) used Blood's `std.slice.copy_from` and favored Rust at all three copy sizes. The [paired run](inplace.md) kept [that implementation](inplace-before.blood) and added the [direct loop](../examples/inplace.blood). At 1 MiB the old Blood median was 40.42 µs, the direct loop took 20.29 µs and Rust took 20.13 µs. The new loop improved on the old one by 1.951× in the paired comparison. At 8 MiB + 13 the spread was too large to attribute the difference in wall time. The direct loop and Rust were within the spread at all sizes. Both Blood addons used the same fill function as a control.
+
+Reusing a destination requires different caller code from returning a fresh Buffer. Keep the two experiments separate. The JSON report includes the digest of each binary. All runs used a shared host. The in-place tests overlapped a virtual machine and other CPU work.

@@ -8,7 +8,7 @@ import { setImmediate as nextTurn } from "node:timers/promises"
 import { parseArgs, stripVTControlCharacters } from "node:util"
 import { build } from "blood-js"
 import { bufferAddons, bufferCases, checkSums, sumAddons, sumPairs } from "./sums.mjs"
-import { copyCases, copyPairs, checkCopy } from "./copy.mjs"
+import { copyCases, copyPairs, checkCopy, checkInplace, inplaceCases } from "./copy.mjs"
 import { report, summarize } from "./stats.mjs"
 import { digest } from "../dist/artifacts.js"
 
@@ -20,12 +20,16 @@ const { values } = parseArgs({
     buffers: { type: "boolean" },
     extended: { type: "boolean" },
     copy: { type: "boolean" },
+    inplace: { type: "boolean" },
   },
 })
 if (values.extended && !values.buffers) throw new Error("Use --extended with --buffers.")
 const sumOnly = values.sums || values.buffers
-if ([values.sums, values.buffers, values.copy, values.text].filter(Boolean).length > 1)
-  throw new Error("Select just one of --sums, --buffers, --copy or --text.")
+if (
+  [values.sums, values.buffers, values.copy, values.inplace, values.text].filter(Boolean).length > 1
+)
+  throw new Error("Select just one of --sums, --buffers, --copy, --inplace or --text.")
+if (values.inplace && values.baseline) throw new Error("Run --inplace separately from --baseline.")
 if (sumOnly && values.baseline)
   throw new Error("Run --sums or --buffers separately. Each includes its own Blood baseline.")
 const root = import.meta.dirname
@@ -41,7 +45,7 @@ if (
   throw new Error(
     "Unset RUSTFLAGS, CARGO_ENCODED_RUSTFLAGS and BLOOD_CPU to compare the generic release builds.",
   )
-const feature = sumOnly ? "sums" : values.copy ? "copy" : ""
+const feature = sumOnly ? "sums" : values.copy ? "copy" : values.inplace ? "inplace" : ""
 const env = { ...process.env, CARGO_TARGET_DIR: join(rust, "target") }
 execFileSync(
   "cargo",
@@ -53,7 +57,11 @@ const reference = join(out, feature ? `reference-${feature}.node` : "reference.n
 copyFileSync(join(env.CARGO_TARGET_DIR, "release", "libaddon_reference." + ext), reference)
 const entry = join(
   root,
-  sumOnly ? "../examples/sums.blood" : values.copy ? "copy.blood" : "bindings.blood",
+  sumOnly || values.inplace
+    ? `../examples/${feature}.blood`
+    : values.copy
+      ? "copy.blood"
+      : "bindings.blood",
 )
 const current = build({
   entry,
@@ -75,6 +83,13 @@ if (values.baseline) {
     "Rebuild the baseline to restore its binary.",
   )
 }
+const original =
+  values.inplace &&
+  build({
+    entry: join(root, "inplace-before.blood"),
+    outDir: join(out, "inplace-before"),
+    release: true,
+  })
 const slices =
   values.copy &&
   build({
@@ -87,6 +102,7 @@ const addons = sumOnly
   : {
       rust: require(reference),
       ...(values.baseline && { before: require(resolve(values.baseline)) }),
+      ...(original && { before: require(original.binary) }),
       blood: require(current.binary),
       ...(slices && { slice: require(slices.binary) }),
     }
@@ -111,21 +127,26 @@ const profiles = values.text
     ])
 const greetings = profiles.map(([, input]) => input)
 if (values.text) for (const input of greetings) assert.equal(Buffer.byteLength(input), 3328)
-const sets = values.copy
-  ? copyCases()
-  : values.buffers
-    ? bufferCases()
-    : [32, 4096, 1048576].map((n, i) => {
-        const bytes = Uint8Array.from({ length: n + 4 }, (_, i) => i % 251).subarray(1, n + 1)
-        return {
-          name: "sum-" + n,
-          count: [12000, 3000, 24][i],
-          bytes,
-          expected: BigInt(bytes.reduce((a, b) => a + b, 0)),
-        }
-      })
+const sets =
+  values.copy || values.inplace
+    ? copyCases()
+    : values.buffers
+      ? bufferCases()
+      : [32, 4096, 1048576].map((n, i) => {
+          const bytes = Uint8Array.from({ length: n + 4 }, (_, i) => i % 251).subarray(1, n + 1)
+          return {
+            name: "sum-" + n,
+            count: [12000, 3000, 24][i],
+            bytes,
+            expected: BigInt(bytes.reduce((a, b) => a + b, 0)),
+          }
+        })
 if (sumOnly) checkSums(addons)
 for (const api of Object.values(addons)) {
+  if (values.inplace) {
+    checkInplace(api, sets)
+    continue
+  }
   if (values.copy) {
     checkCopy(api, sets)
     continue
@@ -146,7 +167,7 @@ for (const api of Object.values(addons)) {
   }
   for (const s of [...greetings, "", "world"]) assert.equal(api.greet(s), "Hello, " + s + "!")
 }
-const cases = [
+const standardCases = [
   [
     "add",
     12000,
@@ -220,6 +241,7 @@ const cases = [
     (n) => (n * (n - 1)) / 2 + 2 * n,
   ]),
 ]
+const cases = values.inplace ? inplaceCases(sets) : standardCases
 function version(command, args = ["--version"]) {
   return stripVTControlCharacters(execFileSync(command, args, { encoding: "utf8" })).split("\n")[0]
 }
@@ -241,8 +263,9 @@ const environment = {
   bytes: greetings.map((input) => Buffer.byteLength(input)),
   ...(values.text && { profile: "text" }),
   ...(values.sums && { profile: "sums" }),
-  ...((values.buffers || values.copy) && {
-    profile: values.copy ? "copy" : "buffers",
+  ...((values.buffers || values.copy || values.inplace) && {
+    profile: values.buffers ? "buffers" : feature,
+    ...(original && { baselineBinary: digest(readFileSync(original.binary)) }),
     ...(values.baseline && { baselineBinary: digest(readFileSync(values.baseline)) }),
     rustBinary: digest(readFileSync(reference)),
     bloodBinary: digest(readFileSync(current.binary)),

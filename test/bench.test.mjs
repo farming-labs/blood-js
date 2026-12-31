@@ -6,7 +6,7 @@ import { join } from "node:path"
 import test from "node:test"
 import { build } from "blood-js"
 import { bufferAddons, checkSums, sumAddons, sumPairs } from "../bench/sums.mjs"
-import { checkCopy, copyPairs } from "../bench/copy.mjs"
+import { checkCopy, copyPairs, checkInplace, inplaceCases } from "../bench/copy.mjs"
 import { summarize, verdict } from "../bench/stats.mjs"
 
 test("paired benchmark keeps every sample and compares mirrored medians", () => {
@@ -108,4 +108,47 @@ test("both byte copy comparisons use the same Rust and baseline batches", () => 
     checkCopy({ copy: (bytes) => Buffer.alloc(bytes.length) }, [{ bytes: Buffer.of(42) }]),
   )
   checkCopy({ copy: (bytes) => Buffer.from(bytes) }, [{ bytes: Buffer.of(42) }])
+})
+
+test("in-place controls catch writes outside the view and short copies", () => {
+  const sets = [{ bytes: Buffer.of(9, 4, 71, 81), count: 256 }]
+  const api = {
+    copyInto(source, target) {
+      if (target.length < source.length) throw new RangeError()
+      return BigInt(source.copy(target))
+    },
+    fill(target, value) {
+      target.fill(value)
+    },
+  }
+  checkInplace(api, sets)
+  for (const [, count, key, run, expected] of inplaceCases(sets))
+    assert.equal(run(api[key], count), expected(count))
+  assert.throws(
+    () =>
+      checkInplace(
+        {
+          ...api,
+          fill(target, value) {
+            Buffer.from(target.buffer).fill(value)
+          },
+        },
+        sets,
+      ),
+    { code: "ERR_ASSERTION" },
+  )
+  assert.throws(
+    () =>
+      checkInplace(
+        {
+          ...api,
+          copyInto(source, target) {
+            api.copyInto(source, target)
+            return 0n
+          },
+        },
+        sets,
+      ),
+    { code: "ERR_ASSERTION" },
+  )
 })

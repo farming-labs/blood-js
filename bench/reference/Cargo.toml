@@ -11,6 +11,7 @@ crate-type = ["cdylib"]
 [features]
 sums = []
 copy = []
+inplace = []
 
 [dependencies]
 napi = { version = "3", default-features = false, features = ["napi8", "tokio_rt"] }
