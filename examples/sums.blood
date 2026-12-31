@@ -43,3 +43,71 @@ pub fn dot(bytes: [u8]) -> u64 {
     for byte in bytes[offset..] { total += byte.to_u64() }
     total
 }
+
+priv fn add_bytes(acc: simd<u32, 4>, group: [u8], index: u64) -> simd<u32, 4> {
+    let bytes = std.simd.u8x16.load_slice(group, index)
+    std.simd.u8x16.udot(acc, bytes, std.simd.u8x16.splat(1u8))
+}
+
+// The same 8 MiB limit bounds the sum across all lanes to 2,139,095,040.
+@overflow(wrap)
+priv fn wide_block(bytes: [u8]) -> u32 {
+    assert bytes.len() <= 8388608u64
+    let position = 0u64
+    // Independent accumulators let the CPU issue several dot products at once.
+    let s0 = std.simd.u32x4.splat(0u32)
+    let s1 = std.simd.u32x4.splat(0u32)
+    let s2 = std.simd.u32x4.splat(0u32)
+    let s3 = std.simd.u32x4.splat(0u32)
+    let s4 = std.simd.u32x4.splat(0u32)
+    let s5 = std.simd.u32x4.splat(0u32)
+    let s6 = std.simd.u32x4.splat(0u32)
+    let s7 = std.simd.u32x4.splat(0u32)
+    while bytes.len() - position >= 256u64 {
+        let group = bytes[position..position + 256u64]
+        s0 = add_bytes(s0, group, 0u64)
+        s1 = add_bytes(s1, group, 16u64)
+        s2 = add_bytes(s2, group, 32u64)
+        s3 = add_bytes(s3, group, 48u64)
+        s4 = add_bytes(s4, group, 64u64)
+        s5 = add_bytes(s5, group, 80u64)
+        s6 = add_bytes(s6, group, 96u64)
+        s7 = add_bytes(s7, group, 112u64)
+        s0 = add_bytes(s0, group, 128u64)
+        s1 = add_bytes(s1, group, 144u64)
+        s2 = add_bytes(s2, group, 160u64)
+        s3 = add_bytes(s3, group, 176u64)
+        s4 = add_bytes(s4, group, 192u64)
+        s5 = add_bytes(s5, group, 208u64)
+        s6 = add_bytes(s6, group, 224u64)
+        s7 = add_bytes(s7, group, 240u64)
+        position += 256u64
+    }
+    let a = std.simd.u32x4.wrapping_add(s0, s4)
+    let b = std.simd.u32x4.wrapping_add(s1, s5)
+    let c = std.simd.u32x4.wrapping_add(s2, s6)
+    let d = std.simd.u32x4.wrapping_add(s3, s7)
+    let low = std.simd.u32x4.wrapping_add(a, b)
+    let high = std.simd.u32x4.wrapping_add(c, d)
+    let lanes = std.simd.u32x4.wrapping_add(low, high)
+    while bytes.len() - position >= 16u64 {
+        lanes = add_bytes(lanes, bytes, position)
+        position += 16u64
+    }
+    let total = std.simd.u32x4.reduce_add(lanes)
+    for byte in bytes[position..] { total += byte.to_u32() }
+    total
+}
+
+/// Sum a Buffer or Uint8Array without changing the byte view.
+/// @js name=sumBytes
+pub fn sum_bytes(bytes: [u8]) -> u64 {
+    let total = 0u64
+    let offset = 0u64
+    while offset < bytes.len() {
+        let end = if bytes.len() - offset > 8388608u64 { offset + 8388608u64 } else { bytes.len() }
+        total += wide_block(bytes[offset..end]).to_u64()
+        offset = end
+    }
+    total
+}

@@ -1,0 +1,5 @@
+namespace copy
+
+pub fn copy(bytes: [u8]) -> Vec<u8> {
+    bytes.to_vec()
+}

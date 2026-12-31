@@ -53,7 +53,7 @@ Every addon must first pass the same expected results for arithmetic, negative n
 Warm each case for eight batches per addon. Then run 31 rounds of 31 mirrored pairs per addon. Rotate which implementation starts and reverse the order. For example, a two-way pair can run A, B, B, A. The first and second appearances of A are the same-addon control, as are the two B calls.
 
 - Report the median and nearest-rank p95 of **all** batch times divided by calls per batch. Measure elapsed time with `process.hrtime.bigint()`. Where available, also report `process.threadCpuUsage()` for synchronous cases.
-- Within each round, take the median of the 31 first positions and the median of the 31 second positions for each implementation. Divide reference by Blood at matching positions. The median of these 62 ratios is the paired ratio. Above one favors Blood.
+- Within each round, take the median of the first positions and the median of the second positions for each implementation. Divide reference by Blood at matching positions. The median of these 62 ratios is the paired ratio. Above one favors Blood.
 - For A/A, divide each round's larger same-addon median by the smaller and subtract one. Use the larger p95 spread of the two implementations. If the ratio's distance from parity, measured the same way, falls inside that spread, report **too unstable to attribute**. This repeatability check does not estimate a statistical confidence interval.
 
 No samples were discarded. Keep slow results and unstable cases in the report. Performance numbers inform decisions and never gate CI. A result describes the measured task, machine and runtime only.
@@ -75,4 +75,41 @@ const bytes = Uint8Array.of(0, 20, 22, 0).subarray(1, 3)
 console.log(sum(bytes), blocked(bytes), dot(bytes)) // 42n 42n 42n
 ```
 
-Run the example from the repository root with `node --import blood-js/register`. The Rust `sums` feature adds a second function only for `pnpm bench --sums`. That command writes `sums.json` and `sums.md` alongside the standard results. Repeated rows use identical samples when they share the same function at the same input size.
+Run the example from the repository root with `node --import blood-js/register`. The Rust `sums` feature adds a second function for the two byte sum profiles. That command writes `sums.json` and `sums.md` alongside the standard results. Repeated rows use identical samples when they share the same function at the same input size.
+
+## Measure large Node buffers
+
+The blocked Rust sum is the faster Rust control at 4 KiB and 1 MiB. Compare it with a Blood implementation that adds bytes in parallel, keeping the previous Blood block loop as the baseline. Use the same offset `Buffer` for all three native calls. Test 4 KiB, 1 MiB and three larger sizes with a 13-byte tail beyond 8, 16 and 32 MiB. Repeat the original 4 KiB and 1 MiB `Uint8Array` cases separately.
+
+Check every tail up to two unrolled iterations, sentinel bytes outside each view, changed input and a result above 32 bits. Keep every timing. Report a win only when the paired difference exceeds the larger A/A p95 in that case. A result on a reused input describes that workload only.
+
+Run `pnpm bench --buffers` for the standard 31 pairs per round. For a busy host, use `pnpm bench --buffers --extended` for 127 pairs per round. Keep the same controls, rounds and 8 warmup batches. A longer round makes the median less sensitive to a short scheduling interruption. Save the standard and extended runs separately. Never pool their samples. The output files are `buffers.json` and `buffers.md` for the standard run, and `buffers-extended.json` and `buffers-extended.md` for the longer run. Both JSON reports include the SHA-256 digest of each measured binary.
+
+The [first](buffers-first.md), [second](buffers-second.md) and [third](buffers-third.md) standard runs all favored `sumBytes` over the Rust block loop at 4 KiB. At 1 MiB all three Node Buffer results were within the measured spread. The third run separated the two at 8 MiB + 13 bytes. In the [extended run](buffers-extended.md) on an Apple M1, the paired ratios were 1.424× at 4 KiB, 1.287× at 1 MiB and 1.143× at 8 MiB + 13. Neither implementation had a clear lead at 16 or 32 MiB + 13. These measurements include the arithmetic. They cannot isolate the cost of crossing Node-API.
+
+`sumBytes` reads 256 bytes per iteration using eight independent accumulators. The Blood function multiplies bytes by one and sums adjacent groups of four using `std.simd.u8x16.udot`. It reduces the lanes once per block and adds the remaining bytes. A block holds at most 8 MiB, so the maximum subtotal is 2,139,095,040. The outer sum is 64-bit. The builder leaves other functions unchanged.
+
+```js
+import { sumBytes } from "./examples/sums.blood"
+
+const input = Buffer.alloc(20_000_000, 255)
+console.log(sumBytes(input)) // 5100000000n
+```
+
+## Measure an independent buffer copy
+
+Run `pnpm bench --copy`. The [Rust reference](reference/src/lib.rs) returns a new Buffer from `bytes.to_vec()`. The [Blood vector](copy.blood) makes an owned vector. The [Blood slice](../examples/slices.blood) borrows the input until the adapter copies the selected range into a new Buffer. The harness compares every byte before timing and checks that changing the output leaves the input intact. It gives Node a turn between mirrored pairs so that native finalizers can run. The reports are `copy.md` and `copy.json` under `.blood-js/bench`.
+
+In the [copy run](copy.md), the 1 MiB vector median fell from 165.79 µs with the prior adapter to 117.36 µs. The Rust median was 74.94 µs. Rust had a clear lead over the owned vector at 1 MiB and 8 MiB + 13. The slice returned the same bytes in 70.94 µs at 1 MiB. All three slice comparisons with Rust fell within the measured spread. An earlier harness without the turn between pairs ran out of memory during repeated allocations. Its incomplete run is excluded from these comparisons.
+
+To reproduce the prior adapter comparison, build the identical vector fixture from the earlier builder source.
+
+```sh
+mkdir -p .blood-js
+previous=$(mktemp -d "$PWD/.blood-js/previous.XXXXXXXX")
+git archive cffa319 -- src native tsconfig.json package.json | tar -x -C "$previous"
+ln -s "$PWD/node_modules" "$previous/node_modules"
+pnpm exec tsc -p "$previous/tsconfig.json"
+node "$previous/dist/cli.js" build bench/copy.blood --release -o "$previous/out"
+pnpm bench --copy --baseline "$previous"/out/copy.*.node
+```

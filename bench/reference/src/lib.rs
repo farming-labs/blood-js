@@ -22,6 +22,12 @@ pub fn sum(bytes: &[u8]) -> BigInt {
     BigInt::from(bytes.iter().map(|&n| u64::from(n)).sum::<u64>())
 }
 
+#[cfg(feature = "copy")]
+#[napi]
+pub fn copy(bytes: &[u8]) -> napi::bindgen_prelude::Buffer {
+    bytes.to_vec().into()
+}
+
 #[cfg(feature = "sums")]
 #[napi]
 pub fn blocked(bytes: &[u8]) -> BigInt {

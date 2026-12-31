@@ -10,6 +10,41 @@ export function sumAddons(rust, blood) {
   }
 }
 
+export function bufferAddons(rust, blood) {
+  return {
+    rust: { sum: rust.blocked },
+    before: { sum: blood.blocked },
+    blood: { sum: blood.sumBytes },
+  }
+}
+
+export function bufferCases() {
+  const mib = 1024 * 1024
+  const cases = [
+    [4096, 3000],
+    [mib, 24],
+    [8 * mib + 13, 3],
+    [16 * mib + 13, 2],
+    [32 * mib + 13, 1],
+  ]
+  const storage = Buffer.alloc(cases.at(-1)[0] + 4)
+  for (let i = 0; i < storage.length; i++) storage[i] = i % 251
+  const sets = []
+  for (const [size, count] of cases) {
+    const bytes = storage.subarray(1, size + 1)
+    const expected = BigInt(bytes.reduce((sum, n) => sum + n, 0))
+    sets.push({ name: "Buffer-" + size, bytes, expected, count })
+  }
+  for (const { bytes, expected, count } of sets.slice(0, 2))
+    sets.push({
+      name: "Uint8Array-" + bytes.length,
+      bytes: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.length),
+      expected,
+      count,
+    })
+  return sets
+}
+
 export function checkSums(addons) {
   const block = 8 * 1024 * 1024
   const lengths = [

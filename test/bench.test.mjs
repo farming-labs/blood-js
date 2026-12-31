@@ -5,7 +5,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
 import { build } from "blood-js"
-import { checkSums, sumAddons, sumPairs } from "../bench/sums.mjs"
+import { bufferAddons, checkSums, sumAddons, sumPairs } from "../bench/sums.mjs"
+import { checkCopy, copyPairs } from "../bench/copy.mjs"
 import { summarize, verdict } from "../bench/stats.mjs"
 
 test("paired benchmark keeps every sample and compares mirrored medians", () => {
@@ -46,6 +47,11 @@ test("byte sum comparisons keep the original and matched Rust loops distinct", (
   assert.deepEqual(vector, { rust: ["ordinary"], before: ["plain"], blood: ["vectors"] })
   assert.equal(matched.blood, blocks.blood)
   assert.equal(blocks.rust, vector.rust)
+  assert.deepEqual(bufferAddons(rust, { ...blood, sumBytes: "byte sum" }), {
+    rust: { sum: "rust blocks" },
+    before: { sum: "blood blocks" },
+    blood: { sum: "byte sum" },
+  })
 })
 
 test("a 32-bit result cannot pass the byte sum controls", () => {
@@ -62,11 +68,44 @@ test("the native byte sum examples agree across block boundaries and vector tail
     release: true,
   })
   const api = createRequire(import.meta.url)(binary)
-  checkSums({ plain: api, blocked: { sum: api.blocked }, vector: { sum: api.dot } })
+  checkSums({
+    plain: api,
+    blocked: { sum: api.blocked },
+    vector: { sum: api.dot },
+    wide: { sum: api.sumBytes },
+  })
   const bytes = Uint8Array.from({ length: 4130 }, (_, i) => i % 251)
   for (let n = 4096; n <= 4128; n++) {
     const view = bytes.subarray(1, n + 1)
     const expected = BigInt(view.reduce((total, byte) => total + byte, 0))
-    for (const sum of [api.sum, api.blocked, api.dot]) assert.equal(sum(view), expected)
+    for (const sum of [api.sum, api.blocked, api.dot, api.sumBytes])
+      assert.equal(sum(view), expected)
   }
+  for (const storage of [Buffer.alloc(545), new Uint8Array(545)]) {
+    for (let i = 0; i < storage.length; i++) storage[i] = (i * 13 + 17) % 256
+    for (let n = 0; n <= 512; n++) {
+      const offset = 1 + (n % 31)
+      const view = storage.subarray(offset, offset + n)
+      const expected = BigInt(view.reduce((a, b) => a + b, 0))
+      assert.equal(api.sumBytes(view), expected)
+    }
+    const view = storage.subarray(1, 514)
+    view.fill(0)
+    assert.equal(api.sumBytes(view), 0n)
+    view[512] = 207
+    assert.equal(api.sumBytes(view), 207n)
+  }
+})
+
+test("both byte copy comparisons use the same Rust and baseline batches", () => {
+  const { vector, slice } = copyPairs({ rust: [1], before: [2], blood: [3], slice: [4] })
+  assert.deepEqual(vector, { rust: [1], before: [2], blood: [3] })
+  assert.deepEqual(slice, { rust: [1], before: [2], blood: [4] })
+  assert.equal(slice.rust, vector.rust)
+  assert.equal(slice.before, vector.before)
+  assert.throws(() => checkCopy({ copy: (bytes) => bytes }, [{ bytes: Buffer.of(42) }]), /alias/)
+  assert.throws(() =>
+    checkCopy({ copy: (bytes) => Buffer.alloc(bytes.length) }, [{ bytes: Buffer.of(42) }]),
+  )
+  checkCopy({ copy: (bytes) => Buffer.from(bytes) }, [{ bytes: Buffer.of(42) }])
 })

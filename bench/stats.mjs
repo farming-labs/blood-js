@@ -56,7 +56,7 @@ function ns(n) {
   return n.toLocaleString("en-US", { maximumFractionDigits: 2 })
 }
 
-function metricTable(results, metric, sums) {
+function metricTable(results, metric, profile) {
   const data = Object.entries(results).filter(([, r]) => r[metric])
   if (!data.length) return ""
   const baseline = !!data[0][1][metric].before
@@ -75,9 +75,11 @@ function metricTable(results, metric, sums) {
   if (baseline) {
     rows.push(
       "",
-      sums
-        ? "### Plain Blood loop and optimized Blood loop"
-        : "### Blood before and after the adapter changes",
+      profile === "buffers"
+        ? "### Blood block loop and sumBytes"
+        : profile === "sums"
+          ? "### Plain Blood loop and optimized Blood loop"
+          : "### Blood before and after the adapter changes",
       "",
       "| Work | Before | After | Ratio | A/A p95 | Outcome |",
       "| --- | ---: | ---: | ---: | ---: | --- |",
@@ -93,13 +95,17 @@ function metricTable(results, metric, sums) {
 }
 
 export function report({ environment: e, results }) {
-  const sums = e.profile === "sums"
-  const thread = metricTable(results, "cpu", sums)
-  const workloads = sums
-    ? "All five implementations sum offset views. Blocks compares the Blood block sum with the ordinary Rust loop. Matched uses 8 MiB blocks on both sides. Vector compares the Blood dot product with the ordinary Rust loop. Rows with the same function and size reuse its measurements. Before is the plain Blood loop."
-    : e.profile === "text"
-      ? `Each input has ${e.bytes[0]} UTF-8 bytes. Only the character mix changes.`
-      : `The greetings use ${e.bytes.join(" and ")} bytes of UTF-8. The sums read offset byte views of the indicated lengths. Async calls are awaited one at a time. The Rust asyncAdd uses Tokio and poolAdd uses Node’s worker pool. Blood uses its same worker-pool export in both cases.`
+  const thread = metricTable(results, "cpu", e.profile)
+  const workloads =
+    e.profile === "copy"
+      ? "Each addon copies an offset Buffer into a new Node Buffer. Vector returns an owned Blood vector. Slice selects the same bytes in Blood without an intermediate vector. Both rows reuse the same Rust samples. Before, when present, is the earlier adapter returning an owned vector. Each call consumes the length and first and last bytes. The harness checks every byte and independent storage before timing. It yields to the event loop after each mirrored pair for native finalizers."
+      : e.profile === "buffers"
+        ? "All three functions read the same one-byte-offset view and return a bigint. The comparison uses Rust’s blocked sum and Blood’s sumBytes. Before is Blood’s blocked sum. Each length is in bytes. Each batch reuses its input."
+        : e.profile === "sums"
+          ? "All five implementations sum offset views. Blocks compares the Blood block sum with the ordinary Rust loop. Matched uses 8 MiB blocks on both sides. Vector compares the Blood dot product with the ordinary Rust loop. Rows with the same function and size reuse its measurements. Before is the plain Blood loop."
+          : e.profile === "text"
+            ? `Each input has ${e.bytes[0]} UTF-8 bytes. Only the character mix changes.`
+            : `The greetings use ${e.bytes.join(" and ")} bytes of UTF-8. The sums read offset byte views of the indicated lengths. Async calls are awaited one at a time. The Rust asyncAdd uses Tokio and poolAdd uses Node’s worker pool. Blood uses its same worker-pool export in both cases.`
   return `# Native Node addon measurements
 
 ${e.cpu}, ${e.os} ${e.release} ${e.arch}, Node ${e.node}. ${e.blood}, ${e.cc}, ${e.rust}, napi-rs ${e.napi}. Release builds use the default generic CPU targets.
@@ -110,6 +116,6 @@ Each case warmed up for ${e.warmups} batches per addon before ${e.rounds} rounds
 
 ## Wall time
 
-${metricTable(results, "wall", sums)}
+${metricTable(results, "wall", e.profile)}
 ${thread ? "\n## Calling thread CPU time\n\nThis diagnostic excludes time waiting to run. It covers synchronous calls only.\n\n" + thread + "\n" : ""}`
 }

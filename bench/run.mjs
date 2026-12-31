@@ -4,17 +4,30 @@ import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { cpus, release } from "node:os"
 import { join, resolve } from "node:path"
+import { setImmediate as nextTurn } from "node:timers/promises"
 import { parseArgs, stripVTControlCharacters } from "node:util"
 import { build } from "blood-js"
-import { checkSums, sumAddons, sumPairs } from "./sums.mjs"
+import { bufferAddons, bufferCases, checkSums, sumAddons, sumPairs } from "./sums.mjs"
+import { copyCases, copyPairs, checkCopy } from "./copy.mjs"
 import { report, summarize } from "./stats.mjs"
 import { digest } from "../dist/artifacts.js"
 
 const { values } = parseArgs({
-  options: { baseline: { type: "string" }, text: { type: "boolean" }, sums: { type: "boolean" } },
+  options: {
+    baseline: { type: "string" },
+    text: { type: "boolean" },
+    sums: { type: "boolean" },
+    buffers: { type: "boolean" },
+    extended: { type: "boolean" },
+    copy: { type: "boolean" },
+  },
 })
-if (values.sums && (values.baseline || values.text))
-  throw new Error("Run --sums separately. It includes its own plain Blood loop as a baseline.")
+if (values.extended && !values.buffers) throw new Error("Use --extended with --buffers.")
+const sumOnly = values.sums || values.buffers
+if ([values.sums, values.buffers, values.copy, values.text].filter(Boolean).length > 1)
+  throw new Error("Select just one of --sums, --buffers, --copy or --text.")
+if (sumOnly && values.baseline)
+  throw new Error("Run --sums or --buffers separately. Each includes its own Blood baseline.")
 const root = import.meta.dirname
 const out = join(root, "../.blood-js/bench")
 const rust = join(root, "reference")
@@ -28,18 +41,23 @@ if (
   throw new Error(
     "Unset RUSTFLAGS, CARGO_ENCODED_RUSTFLAGS and BLOOD_CPU to compare the generic release builds.",
   )
+const feature = sumOnly ? "sums" : values.copy ? "copy" : ""
 const env = { ...process.env, CARGO_TARGET_DIR: join(rust, "target") }
 execFileSync(
   "cargo",
-  ["build", "--release", "--locked", ...(values.sums ? ["--features", "sums"] : [])],
+  ["build", "--release", "--locked", ...(feature ? ["--features", feature] : [])],
   { cwd: rust, env, stdio: "inherit" },
 )
 const ext = process.platform === "darwin" ? "dylib" : "so"
-const reference = join(out, values.sums ? "reference-sums.node" : "reference.node")
+const reference = join(out, feature ? `reference-${feature}.node` : "reference.node")
 copyFileSync(join(env.CARGO_TARGET_DIR, "release", "libaddon_reference." + ext), reference)
+const entry = join(
+  root,
+  sumOnly ? "../examples/sums.blood" : values.copy ? "copy.blood" : "bindings.blood",
+)
 const current = build({
-  entry: join(root, values.sums ? "../examples/sums.blood" : "bindings.blood"),
-  outDir: join(out, values.sums ? "sums" : "blood"),
+  entry,
+  outDir: join(out, feature || "blood"),
   release: true,
 })
 if (values.baseline) {
@@ -48,7 +66,7 @@ if (values.baseline) {
   assert.equal(resolve(values.baseline), join(dir, bloodJs.binary))
   assert.equal(
     bloodJs.sourceHash,
-    digest(readFileSync(join(root, "bindings.blood"))),
+    digest(readFileSync(entry)),
     "Rebuild the baseline using the same Blood source.",
   )
   assert.equal(
@@ -57,17 +75,25 @@ if (values.baseline) {
     "Rebuild the baseline to restore its binary.",
   )
 }
-const addons = values.sums
-  ? sumAddons(require(reference), require(current.binary))
+const slices =
+  values.copy &&
+  build({
+    entry: join(root, "../examples/slices.blood"),
+    outDir: join(out, "slices"),
+    release: true,
+  })
+const addons = sumOnly
+  ? (values.buffers ? bufferAddons : sumAddons)(require(reference), require(current.binary))
   : {
       rust: require(reference),
       ...(values.baseline && { before: require(resolve(values.baseline)) }),
       blood: require(current.binary),
+      ...(slices && { slice: require(slices.binary) }),
     }
 const keys = Object.keys(addons)
 const warmups = 8,
   rounds = 31,
-  batches = 31
+  batches = values.extended ? 127 : 31
 const text = "ሰላም\0海"
 const profiles = values.text
   ? [
@@ -85,15 +111,28 @@ const profiles = values.text
     ])
 const greetings = profiles.map(([, input]) => input)
 if (values.text) for (const input of greetings) assert.equal(Buffer.byteLength(input), 3328)
-const sets = [32, 4096, 1048576].map((n) => {
-  const bytes = Uint8Array.from({ length: n + 4 }, (_, i) => i % 251).subarray(1, n + 1)
-  return { bytes, expected: BigInt(bytes.reduce((a, b) => a + b, 0)) }
-})
-if (values.sums) checkSums(addons)
+const sets = values.copy
+  ? copyCases()
+  : values.buffers
+    ? bufferCases()
+    : [32, 4096, 1048576].map((n, i) => {
+        const bytes = Uint8Array.from({ length: n + 4 }, (_, i) => i % 251).subarray(1, n + 1)
+        return {
+          name: "sum-" + n,
+          count: [12000, 3000, 24][i],
+          bytes,
+          expected: BigInt(bytes.reduce((a, b) => a + b, 0)),
+        }
+      })
+if (sumOnly) checkSums(addons)
 for (const api of Object.values(addons)) {
+  if (values.copy) {
+    checkCopy(api, sets)
+    continue
+  }
   assert.equal(api.sum(new Uint8Array()), 0n)
   for (const { bytes, expected } of sets) assert.equal(api.sum(bytes), expected)
-  if (values.sums) continue
+  if (sumOnly) continue
   for (const [a, b] of [
     [20, 22],
     [-65536, 1],
@@ -141,17 +180,34 @@ const cases = [
     },
     (n) => n * ("Hello, " + input + "!").length,
   ]),
-  ...sets.map(({ bytes, expected }, i) => [
-    "sum-" + bytes.length,
-    [12000, 3000, 24][i],
-    "sum",
-    (f, n) => {
-      let total = 0
-      for (let i = 0; i < n; i++) total += Number(f(bytes))
-      return total
-    },
-    (n) => n * Number(expected),
-  ]),
+  ...sets.map(({ name, bytes, expected, count }) =>
+    values.copy
+      ? [
+          name,
+          count,
+          "copy",
+          (f, n) => {
+            let total = 0
+            for (let i = 0; i < n; i++) {
+              const value = f(bytes)
+              total += value.length + value[0] + value[value.length - 1]
+            }
+            return total
+          },
+          (n) => n * (bytes.length + bytes[0] + bytes[bytes.length - 1]),
+        ]
+      : [
+          name,
+          count,
+          "sum",
+          (f, n) => {
+            let total = 0
+            for (let i = 0; i < n; i++) total += Number(f(bytes))
+            return total
+          },
+          (n) => n * Number(expected),
+        ],
+  ),
   ...["asyncAdd", "poolAdd"].map((name) => [
     name,
     70,
@@ -185,11 +241,19 @@ const environment = {
   bytes: greetings.map((input) => Buffer.byteLength(input)),
   ...(values.text && { profile: "text" }),
   ...(values.sums && { profile: "sums" }),
+  ...((values.buffers || values.copy) && {
+    profile: values.copy ? "copy" : "buffers",
+    ...(values.baseline && { baselineBinary: digest(readFileSync(values.baseline)) }),
+    rustBinary: digest(readFileSync(reference)),
+    bloodBinary: digest(readFileSync(current.binary)),
+    ...(slices && { sliceBinary: digest(readFileSync(slices.binary)) }),
+  }),
 }
 const results = {}
 for (const [name, count, method, run, expected] of cases) {
   if (values.text && method !== "greet") continue
-  if (values.sums && method !== "sum") continue
+  if (sumOnly && method !== "sum") continue
+  if (values.copy && method !== "copy") continue
   const answer = expected(count)
   const sync = method !== "asyncAdd"
   const samples = Object.fromEntries(keys.map((key) => [key, []]))
@@ -212,11 +276,18 @@ for (const [name, count, method, run, expected] of cases) {
         if (cpu) cpu[key].push(((cost.user + cost.system) * 1000) / count)
       }
     }
+    // Native finalizers can run between mirrored pairs without becoming part of either time.
+    if (values.copy) await nextTurn()
   }
-  const runs = values.sums ? sumPairs(samples) : { [name]: samples }
-  const costs = cpu && (values.sums ? sumPairs(cpu) : { [name]: cpu })
+  function comparisons(data) {
+    if (values.copy) return copyPairs(data)
+    if (values.sums) return sumPairs(data)
+    return { [name]: data }
+  }
+  const runs = comparisons(samples)
+  const costs = cpu && comparisons(cpu)
   for (const [key, times] of Object.entries(runs)) {
-    const id = values.sums ? name.replace("sum", key) : name
+    const id = values.sums || values.copy ? name.replace(method, key) : name
     const wall = summarize(times, environment)
     results[id] = {
       count,
@@ -230,9 +301,10 @@ for (const [name, count, method, run, expected] of cases) {
     )
   }
 }
+if (values.copy) environment.maxRssKiB = process.resourceUsage().maxRSS
 const data = { environment, results }
 const summary = report(data)
-const filename = environment.profile ?? "results"
+const filename = values.extended ? "buffers-extended" : (environment.profile ?? "results")
 writeFileSync(join(out, filename + ".json"), JSON.stringify(data, null, 2) + "\n")
 writeFileSync(join(out, filename + ".md"), summary)
 console.log(summary)
