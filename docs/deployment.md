@@ -22,6 +22,8 @@ npx blood-js build math/src/lib.blood --release -o math/dist
 node --test math/test.mjs
 ```
 
+If you built the CLI from this repository, you can also [start a standalone project](usage.md#start-a-project) with `npm run dev` and `npm test`. The npm 0.2.0 starter predates these scripts.
+
 To upgrade, run `npm install -D @farming-labs/blood-js@latest`. To remove the builder, run `npm uninstall @farming-labs/blood-js`. The generated addon continues to work on its own.
 
 ### Switch from the GitHub tarball

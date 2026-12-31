@@ -47,6 +47,17 @@ Examples
 
 class UsageError extends Error {}
 
+function cliVersion(): string {
+  return JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version
+}
+
+const starterSource = `namespace math
+
+pub fn add(a: i32, b: i32) -> i32 {
+    a + b
+}
+`
+
 function createProject(directory: string) {
   const root = resolve(directory)
   try {
@@ -58,14 +69,26 @@ function createProject(directory: string) {
     throw error
   }
 
+  const manifest = {
+    private: true,
+    type: "module",
+    scripts: {
+      dev: "node --import @farming-labs/blood-js/register demo.mjs",
+      build: "blood-js build --release",
+      test: "npm run build && node --test test.mjs",
+    },
+    devDependencies: { "@farming-labs/blood-js": cliVersion() },
+  }
+  writeFileSync(join(root, "package.json"), JSON.stringify(manifest, null, 2) + "\n", {
+    flag: "wx",
+  })
   mkdirSync(join(root, "src"))
+  writeFileSync(join(root, "src/lib.blood"), starterSource, { flag: "wx" })
   writeFileSync(
-    join(root, "src/lib.blood"),
-    `namespace math
+    join(root, "demo.mjs"),
+    `import { add } from "./src/lib.blood"
 
-pub fn add(a: i32, b: i32) -> i32 {
-    a + b
-}
+console.log(add(20, 22))
 `,
     { flag: "wx" },
   )
@@ -81,9 +104,9 @@ test("add runs in Blood", () => {
 `,
     { flag: "wx" },
   )
-  writeFileSync(join(root, ".gitignore"), "dist/\n", { flag: "wx" })
+  writeFileSync(join(root, ".gitignore"), "dist/\nnode_modules/\n", { flag: "wx" })
   console.log(
-    `Created ${root}. Run these commands in that directory.\n\n  blood-js build --release\n  node --test test.mjs`,
+    `Created ${root}. Run these commands in that directory.\n\n  npm install\n  npm run dev\n  npm test`,
   )
 }
 
@@ -160,13 +183,11 @@ function main(args: string[]) {
     return
   }
   if (cmd === "--version" || cmd === "-v") {
-    console.log(
-      JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version,
-    )
+    console.log(cliVersion())
     return
   }
   if (cmd === "new") {
-    if (!rest[0] || rest.length !== 1 || rest[0].startsWith("-")) {
+    if (!rest[0]?.trim() || rest.length !== 1 || rest[0].startsWith("-")) {
       throw new UsageError("Pass a new directory to `blood-js new <dir>`.")
     }
     return createProject(rest[0])

@@ -60,7 +60,21 @@ const raw = require("./.blood-js/math/" + binary)
 console.log(raw.add === math.add) // true
 ```
 
-To use the CLI in another project, [install the builder](deployment.md#use-the-cli-in-another-project). Run `blood-js new math` to create a source file and a test. Inside that directory run `blood-js build --release`, then `node --test test.mjs`. The default entry is `src/lib.blood` and output is `dist`. Use a dedicated output directory. `--watch` rebuilds after saves and preserves the last successful build if compilation fails. Restart a running process to load new code.
+### Start a project
+
+For the published CLI, follow the [npm quickstart](deployment.md#use-the-cli-in-another-project). The [source build](../README.md#try-it-from-source) also generates a private npm project with its own scripts. From the repository root, run these commands.
+
+```sh
+node dist/cli.js new math
+cd math
+npm install
+npm run dev
+npm test
+```
+
+`new` requires a fresh directory and writes files without installing packages. The starter pins the builder to the CLI version that created it. `npm run dev` imports `src/lib.blood` directly and prints `42`. After editing the source, run it again. `npm test` runs `npm run build` to compile a release addon, then tests the generated ESM entry point.
+
+The default entry is `src/lib.blood` and output is `dist`. Use a dedicated output directory. `--watch` rebuilds after saves and preserves the last successful build if compilation fails. Restart a running process to load new code.
 
 ### Package several native targets
 

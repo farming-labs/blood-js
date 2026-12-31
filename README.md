@@ -48,6 +48,8 @@ For the `add` example, run `npx blood-js build math.blood --release -o dist/math
 
 ## Try it from source
 
+To try the [standalone starter](https://github.com/farming-labs/blood-js/blob/main/docs/usage.md#start-a-project), run `node dist/cli.js new math` after `pnpm build`. Inside `math`, run `npm install`, `npm run dev` and `npm test`.
+
 To try an asynchronous export, build the [repository example](https://github.com/farming-labs/blood-js/blob/main/examples/math.blood) from source with pnpm.
 
 ```sh

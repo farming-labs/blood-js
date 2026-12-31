@@ -9,6 +9,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs"
@@ -72,16 +73,21 @@ test("the packed CLI builds an addon that installs and runs with Node alone", (t
     )
   }
 
-  function install(source, name) {
+  function pack(source) {
     const [packed] = JSON.parse(npm(source, "pack", "--json", "--pack-destination", tmp))
+    return join(tmp, packed.filename)
+  }
+
+  function install(archive, name) {
     const project = join(tmp, name)
     mkdirSync(project)
     writeFileSync(join(project, "package.json"), '{"private":true}')
-    npm(project, "install", join(tmp, packed.filename))
+    npm(project, "install", archive)
     return project
   }
 
-  const builder = install(new URL("../", import.meta.url), "builder")
+  const archive = pack(new URL("../", import.meta.url))
+  const builder = install(archive, "builder")
   for (const name of ["android-arm64.sh", "darwin-x64.sh", "windows.sh", "windows-x64.h"]) {
     accessSync(join(builder, "node_modules/@farming-labs/blood-js/native", name))
   }
@@ -118,14 +124,15 @@ const browser: string = buildWasm({ entry: "math.blood" }).binary
   accessSync(cli, constants.X_OK)
   execFileSync(cli, ["new", "math"], { cwd: builder })
   const cwd = join(builder, "math")
-  execFileSync(cli, ["build", "--release"], { cwd })
-  const env = { ...process.env }
+  assert.equal(realpathSync(npm(cwd, "prefix").trim()), realpathSync(cwd))
+  npm(cwd, "install", "--no-save", archive)
+  accessSync(join(cwd, "node_modules/.bin/blood-js"), constants.X_OK)
+  const env = { ...process.env, npm_config_offline: "true" }
   delete env.NODE_TEST_CONTEXT
-  const result = execFileSync(process.execPath, ["--test", "test.mjs"], {
-    cwd,
-    env,
-    encoding: "utf8",
-  })
+  const options = { cwd, env, encoding: "utf8" }
+  assert.equal(execFileSync("npm", ["run", "--silent", "dev"], options).trim(), "42")
+  const result = execFileSync("npm", ["test"], options)
+  assert.match(result, /Built .*\.node/)
   assert.match(result, /add runs in Blood/)
 
   for (const name of ["inplace", "events", "views", "references", "externals", "eager"]) {
@@ -157,7 +164,7 @@ const browser: string = buildWasm({ entry: "math.blood" }).binary
   )
 
   execFileSync(cli, ["artifacts", "async", "-o", "combined"], { cwd })
-  const combined = install(join(cwd, "combined"), "multi")
+  const combined = install(pack(join(cwd, "combined")), "multi")
   execFileSync(
     process.execPath,
     [
@@ -181,7 +188,7 @@ const browser: string = buildWasm({ entry: "math.blood" }).binary
     { cwd: combined, env: { HOME: combined, PATH: "" } },
   )
 
-  const consumer = install(join(cwd, "async"), "consumer")
+  const consumer = install(pack(join(cwd, "async")), "consumer")
   for (const file of ["index.d.ts", "index.d.cts"]) {
     accessSync(join(consumer, "node_modules/math", file))
   }

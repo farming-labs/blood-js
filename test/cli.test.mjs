@@ -31,6 +31,7 @@ test("help and version run without a project and invalid usage exits 2", (t) => 
   }
   for (const args of [
     ["new"],
+    ["new", "  "],
     ["new", "a", "b"],
     ["new", "app", "--release"],
     ["build", "--unknown"],
@@ -51,6 +52,13 @@ test("new creates a runnable addon and leaves an existing directory untouched", 
   const created = run(cwd, "new", name)
   assert.equal(created.status, 0, created.stderr)
   const dir = join(cwd, name)
+  assert.match(created.stdout, /npm install\s+npm run dev\s+npm test/)
+  const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"))
+  const pkg = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"))
+  assert.equal(pkg.private, true)
+  assert.equal(pkg.type, "module")
+  assert.deepEqual(pkg.devDependencies, { "@farming-labs/blood-js": version })
+  assert.match(readFileSync(join(dir, ".gitignore"), "utf8"), /^node_modules\/$/m)
   const build = run(dir, "build", "--release")
   assert.equal(build.status, 0, build.stderr)
   assert.match(build.stdout, /\.node/)
