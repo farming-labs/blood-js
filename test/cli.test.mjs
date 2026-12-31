@@ -3,7 +3,7 @@ import { execFileSync, spawn, spawnSync } from "node:child_process"
 import { once } from "node:events"
 import { mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
 import { createInterface } from "node:readline"
 import test from "node:test"
 import { fileURLToPath } from "node:url"
@@ -72,6 +72,30 @@ test("doctor checks the host addon outside the current Blood project and cleans 
     assert.match(failure.stderr, new RegExp(key))
     assert.doesNotMatch(failure.stdout, /= 42/)
   }
+})
+
+test("host builds resolve a relative BLOOD_CC before entering the temporary build", (t) => {
+  const cwd = fixture(t)
+  writeFileSync(
+    join(cwd, "cc wrapper"),
+    '#!/bin/sh\necho called > "$CC_MARKER"\nexec "$HOST_CLANG" "$@"\n',
+    { mode: 0o755 },
+  )
+  const marker = join(cwd, "called")
+  const cc = process.env.BLOOD_CC ?? "clang"
+  const result = spawnSync(process.execPath, [cli, "doctor"], {
+    cwd,
+    env: {
+      ...process.env,
+      BLOOD_CC: "./cc wrapper",
+      HOST_CLANG: cc.includes("/") ? resolve(cc) : cc,
+      CC_MARKER: marker,
+    },
+    encoding: "utf8",
+  })
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(readFileSync(marker, "utf8").trim(), "called")
+  assert.match(result.stdout, /\.node.*add\(20, 22\) = 42/)
 })
 
 test("new creates a runnable addon and leaves an existing directory untouched", (t) => {

@@ -353,3 +353,11 @@
 **Decision.** Only an explicit `blood-js doctor` invocation builds the starter function in a private temporary directory outside Blood package discovery. Use the normal offline release build and host target, load its raw `.node` file and check the result. Use the configured toolchain and never install missing tools. Remove the directory on success and on error.
 
 **Verification.** Run the installed command and exercise an invalid surrounding project, missing tools and missing headers. Check the call result, exit statuses and temporary directory cleanup.
+
+## D043. Resolve compiler paths before staging a build.
+
+**Problem.** A host build forwards a relative `BLOOD_CC` to Blood after moving into a temporary directory. A working compiler path such as `./tools/clang` then fails.
+
+**Decision.** Resolve paths containing a slash from the caller's working directory, just as for `BLOOD_BIN` and `CC`. Keep plain executable names on `PATH` and preserve target-specific compiler overrides.
+
+**Verification.** Run the host diagnostic with a relative wrapper path containing a space, check the wrapper ran, then call the resulting native function.

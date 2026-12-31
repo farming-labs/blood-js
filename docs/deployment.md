@@ -9,6 +9,8 @@ Start on Apple silicon or Linux x64 or arm64 with glibc. Build for [Intel macOS]
 3. Install Clang 16 or newer for Blood. On macOS use the Command Line Tools. On Ubuntu install Clang, LLD and the build-essential packages. Set `BLOOD_CC` to the Clang executable if it is outside `PATH`. The Node adapter uses `cc` unless you set `CC`. Set `NODE_INCLUDE_DIR` to the directory containing `node_api.h` if your headers live outside the Node installation.
 4. If you build the CLI from source, run `pnpm install --frozen-lockfile` and `pnpm build` in this repository.
 
+For `BLOOD_BIN`, `BLOOD_CC` and `CC`, use an executable name on `PATH` or a path such as `./tools/clang`. Relative paths start at the directory where you run the builder. With the published 0.2.0 CLI, use an absolute path for `BLOOD_CC`.
+
 To check a source build, run `node dist/cli.js doctor`. It prints the Node version, host target, header path and Blood version, then compiles a sample in a temporary directory and loads the raw `.node` file. A working setup prints `add(20, 22) = 42`. The check uses the configured local toolchain, skips your project and removes its temporary build. It checks only the native host. The published 0.2.0 CLI predates `doctor`.
 
 Native builds use the Blood compiler's generic CPU selection unless you set `BLOOD_CPU`. The generated package uses Node-API 8. The operating system, architecture and system library versions still matter. Build on your deployment image or the oldest compatible target you support.

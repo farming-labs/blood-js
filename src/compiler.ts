@@ -69,6 +69,7 @@ function executable(value: string): string {
 }
 
 function bloodTool(cwd: string, args: string[], env?: NodeJS.ProcessEnv) {
+  const cc = env?.BLOOD_CC ?? process.env.BLOOD_CC
   const paths = (process.env.PATH ?? "").split(delimiter).filter(Boolean)
   const blood =
     process.env.BLOOD_BIN ??
@@ -81,7 +82,12 @@ function bloodTool(cwd: string, args: string[], env?: NodeJS.ProcessEnv) {
     args,
     cwd,
     "Install Blood or set BLOOD_BIN to the compiler executable.",
-    { ...env, BLOOD_OFFLINE: "1", BLOOD_TOOLCHAIN_AUTO: "0" },
+    {
+      ...env,
+      ...(cc !== undefined && { BLOOD_CC: executable(cc) }),
+      BLOOD_OFFLINE: "1",
+      BLOOD_TOOLCHAIN_AUTO: "0",
+    },
   )
 }
 
@@ -193,7 +199,7 @@ export function compileWasm(
       binary,
     ],
     {
-      ...(cc !== undefined && { BLOOD_CC: executable(cc) }),
+      ...(cc !== undefined && { BLOOD_CC: cc }),
       ...(ld !== undefined && { BLOOD_WASM_LD: executable(ld) }),
     },
   )
