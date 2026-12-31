@@ -237,3 +237,11 @@
 **Alternatives.** Retaining a pointer into a borrowed slice would outlive the borrow. Calling C `free` on a Blood allocation would bypass its allocator. A per-environment cache of completed results added retained memory without a repeatable improvement in a local trial.
 
 **Verification.** Check the public signature, rejected types, unchanged transferable returns, shared subviews after collection, more live buffers than available handles, constants, exceptions, asynchronous handoff, cancellation, worker shutdown, loader identity, direct imports and a packed build. Compare the same Blood body with the two ownership rules and the Rust release addon. Keep all observations and repeat the experiment independently.
+
+## D029. Move an owned vector into a Blood function.
+
+**Problem.** A binding rejects `move bytes: Vec<u8>`. A caller who wants to edit a private copy and return it has to write a separate slice wrapper.
+
+**Scope.** Accept `move` on a numeric vector parameter of a free function. Copy the selected range into a fresh Blood vector, then move that local into the function. JavaScript retains its original view. On plain synchronous calls, borrow the view only until Blood initializes the vector. Keep the existing snapshot when a worker, getter or JS callback can intervene. Preserve the normal and external result policies. A slice or an optional vector cannot supply an unconditional owned vector.
+
+**Verification.** Require a typed-array parameter in the declaration. Check a release addon and WebAssembly for offset and empty views, same-view inputs, a modified copy, a non-byte element type and mismatched views. Check async snapshotting, reject mixed ownership modifiers and inspect the generated native calls for intermediate copies.

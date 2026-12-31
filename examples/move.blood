@@ -1,0 +1,8 @@
+namespace transform
+
+/// Replace the first byte in a private copy of the selected range.
+/// @js external name=withFirst
+pub fn with_first(move bytes: Vec<u8>, first: u8) -> Vec<u8> {
+    if bytes.len() > 0u64 { bytes[0] = first }
+    bytes
+}

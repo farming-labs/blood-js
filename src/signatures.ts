@@ -612,8 +612,9 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     if ((member?.kind === "static" || member?.external) && ["name", "length"].includes(member.name))
       error(`Rename the reserved static member '${member.name}'.`)
     while (!take(")")) {
-      if (peek() === "move") error("Remove the move modifier from the parameter.")
+      const move = take("move")
       const mutable = take("mut")
+      if (move && mutable) error("Use `move` or `mut` on a parameter, never both.")
       const paramStart = tokens[cursor]?.start ?? source.length
       const param = name("parameter")
       if (params.some((p) => p.name === param))
@@ -650,7 +651,18 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       }
       if (mutable && !(typeof input === "string" && input.startsWith("[")))
         fail(paramStart, "Use mut only on a numeric slice such as mut bytes: [u8].")
-      params.push({ name: param, type: input, ...(mutable && { mutable }) })
+      if (
+        move &&
+        (member ||
+          typeof input !== "string" ||
+          !input.startsWith("Vec<") ||
+          !isNumeric(input.slice(4, -1)))
+      )
+        fail(
+          paramStart,
+          "Use `move` on a numeric vector of a free function, such as `move bytes: Vec<u8>`.",
+        )
+      params.push({ name: param, type: input, ...(move && { move }), ...(mutable && { mutable }) })
       if (!take(",")) {
         expect(")")
         break

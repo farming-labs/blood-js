@@ -207,7 +207,13 @@ function wrapper(
   const receiver = local("receiver")
   const handle = local("handle")
   if (member?.kind === "method") params.push(handle + ": u64")
-  const args = fn.params.map(({ value, mutable }) => input(value, mutable))
+  const args = fn.params.map(({ value, mutable, move }) => {
+    const arg = input(value, mutable)
+    if (!move) return arg
+    const owned = local("owned")
+    prelude.push(`let ${owned} = ${arg}`)
+    return `move ${owned}`
+  })
   if (member?.kind === "method") args.unshift((member.mutable ? "mut " : "") + receiver)
   const typeArgs = fn.typeArgs ? `<${fn.typeArgs.join(", ")}>` : ""
   let call = `${fn.error === "fails" ? "try " : ""}${namespace}.${fn.bloodName ?? fn.name}${typeArgs}(${args.join(", ")})`
