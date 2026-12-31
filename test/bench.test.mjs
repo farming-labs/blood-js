@@ -9,6 +9,25 @@ import { bufferAddons, checkSums, sumAddons, sumPairs } from "../bench/sums.mjs"
 import { checkOwned, checkCopy, copyPairs, checkInplace, inplaceCases } from "../bench/copy.mjs"
 import { summarize, verdict } from "../bench/stats.mjs"
 
+test("the native thread clock resolves short batches without discarding samples", async (t) => {
+  const { nativeThreadClock } = await import("../bench/clock.mjs")
+  const root = mkdtempSync(join(tmpdir(), "blood-clock-"))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const now = nativeThreadClock(root)
+  const source = Buffer.alloc(4096, 42)
+  const samples = []
+  for (let i = 0; i < 64; i++) {
+    const start = now()
+    let sum = 0
+    for (let j = 0; j < 256; j++) sum += Buffer.from(source)[j]
+    samples.push((now() - start) / 256)
+    assert.equal(sum, 42 * 256)
+  }
+  const stats = summarize({ rust: samples, blood: samples }, { rounds: 4, batches: 8 })
+  assert.equal(stats.blood.ratio, 1)
+  assert.ok(stats.blood.medianNs > 0)
+})
+
 test("paired benchmark keeps every sample and compares mirrored medians", () => {
   const stats = summarize(
     {

@@ -102,7 +102,7 @@ function compileBlood(cwd: string, args: string[], env?: NodeJS.ProcessEnv) {
   bloodTool(cwd, ["build", ...args, "--offline", "--db", ".store"], env)
 }
 
-function nodeHeaders(): string {
+export function nodeHeaders(): string {
   const dirs =
     process.env.NODE_INCLUDE_DIR !== undefined
       ? [resolve(process.env.NODE_INCLUDE_DIR)]

@@ -10,6 +10,7 @@ import { build } from "blood-js"
 import { bufferAddons, bufferCases, checkSums, sumAddons, sumPairs } from "./sums.mjs"
 import { copyCases, copyPairs, checkCopy, checkOwned, checkInplace, inplaceCases } from "./copy.mjs"
 import { report, summarize } from "./stats.mjs"
+import { nativeThreadClock, nodeThreadClock } from "./clock.mjs"
 import { digest } from "../dist/artifacts.js"
 
 const { values } = parseArgs({
@@ -256,7 +257,10 @@ function version(command, args = ["--version"]) {
   return stripVTControlCharacters(execFileSync(command, args, { encoding: "utf8" })).split("\n")[0]
 }
 const lock = readFileSync(join(rust, "Cargo.lock"), "utf8")
+const nativeClock = process.platform === "linux"
+const cpuNow = nativeClock ? nativeThreadClock(out) : process.threadCpuUsage && nodeThreadClock
 const environment = {
+  ...(cpuNow && { cpuClock: nativeClock ? "CLOCK_THREAD_CPUTIME_ID" : "process.threadCpuUsage" }),
   cpu: cpus()[0].model,
   os: process.platform,
   release: release(),
@@ -292,23 +296,22 @@ for (const [name, count, method, run, expected] of cases) {
   const answer = expected(count)
   const sync = method !== "asyncAdd"
   const samples = Object.fromEntries(keys.map((key) => [key, []]))
-  const cpu =
-    sync && process.threadCpuUsage ? Object.fromEntries(keys.map((key) => [key, []])) : null
+  const cpu = sync && cpuNow ? Object.fromEntries(keys.map((key) => [key, []])) : null
   for (let i = -warmups; i < rounds * batches; i++) {
     const rotation = Math.floor((i + warmups) / 2) % keys.length
     const order = keys.slice(rotation).concat(keys.slice(0, rotation))
     if (i % 2) order.reverse()
     for (const key of i < 0 ? order : [...order, ...order.toReversed()]) {
       const fn = addons[key][key === "rust" && name === "poolAdd" ? "poolAdd" : method]
-      const usage = cpu && process.threadCpuUsage()
+      const usage = cpu && cpuNow()
       const start = process.hrtime.bigint()
       const actual = sync ? run(fn, count) : await run(fn, count)
       const elapsed = Number(process.hrtime.bigint() - start) / count
-      const cost = cpu && process.threadCpuUsage(usage)
+      const cost = cpu && cpuNow() - usage
       assert.equal(actual, answer, name + " " + key)
       if (i >= 0) {
         samples[key].push(elapsed)
-        if (cpu) cpu[key].push(((cost.user + cost.system) * 1000) / count)
+        if (cpu) cpu[key].push(cost / count)
       }
     }
     // Native finalizers can run between mirrored pairs without becoming part of either time.

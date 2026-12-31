@@ -52,7 +52,7 @@ Every addon must first pass the same expected results for arithmetic, negative n
 
 Warm each case for eight batches per addon. Then run 31 rounds of 31 mirrored pairs per addon. Rotate which implementation starts and reverse the order. For example, a two-way pair can run A, B, B, A. The first and second appearances of A are the same-addon control, as are the two B calls.
 
-- Report the median and nearest-rank p95 of **all** batch times divided by calls per batch. Measure elapsed time with `process.hrtime.bigint()`. Where available, also report `process.threadCpuUsage()` for synchronous cases.
+- Report the median and nearest-rank p95 of **all** batch times divided by calls per batch. Measure elapsed time with `process.hrtime.bigint()`. For synchronous calls on Linux use [the calling thread’s CPU clock](https://man7.org/linux/man-pages/man3/clock_gettime.3.html) in a separate local addon. The first hosted run using Node’s resource usage counters produced a nonpositive CPU interval. Keep rejecting nonpositive timings. On macOS use `process.threadCpuUsage()` where available. The JSON report identifies the clock. Both readings surround the wall-time measurement.
 - Within each round, take the median of the first positions and the median of the second positions for each implementation. Divide reference by Blood at matching positions. The median of these 62 ratios is the paired ratio. Above one favors Blood.
 - For A/A, divide each round's larger same-addon median by the smaller and subtract one. Use the larger p95 spread of the two implementations. If the ratio's distance from parity, measured the same way, falls inside that spread, report **too unstable to attribute**. This repeatability check does not estimate a statistical confidence interval.
 
