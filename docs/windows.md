@@ -46,7 +46,13 @@ node target-host.mjs ./combined win32-arm64
 
 The [desktop CI jobs](../.github/workflows/ci.yml) pack both Windows builds with the Intel Mac build. Each destination installs the same tarball offline and runs the consumer above. Check the individual jobs for your revision before relying on a target.
 
-Release builds for math, byte sums, slices and collections linked on Apple silicon for both targets. The workspace example also built for both CPUs in development mode without changing its lockfile. The math package contains both Windows binaries. Neither CPU has been verified on a native Windows host. Check your deployment image before relying on it.
+Release builds for math, byte sums, slices and collections linked on Apple silicon for both targets. The workspace example also built for both CPUs in development mode without changing its lockfile. The math package contains both Windows binaries.
+
+Official Windows x64 Node 22.23.5 ran all four addons under Wine 10 in a Linux guest. The checks covered raw binaries, CommonJS, ESM, Unicode with an embedded NUL, argument errors, offset buffers, asynchronous ownership, callbacks, references, disposal and recovery after a trap. A separate Node worker exercised cancellation, shutdown and reuse. Summing 20 million bytes of 255 returned `5100000000n`.
+
+The four Windows x64 binaries matched the SHA-256 digests of the corresponding files in the nine-target tarballs. The guest used separate Windows package directories. The test covers those binaries and the Windows loaders.
+
+Check the Windows jobs for your CPU and run the consumer in your deployment image. The local Wine test cannot verify a Windows kernel or Windows ARM64.
 
 ## Build decision
 

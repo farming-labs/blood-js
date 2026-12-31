@@ -105,19 +105,39 @@ See [Linux build options](docs/deployment.md#cross-compile-for-linux), [target c
 
 - [x] Bind [ragged typed rows, arrays of records and heterogeneous values](docs/arrays.md). Preserve 64-bit integers, typed views and element identity on the JS thread.
 - [x] Check [arrays of tagged enums, tuples and nullable values](test/events.test.mjs) in release builds, worker snapshots, WebAssembly and generated TypeScript.
-- [x] Distinguish [symbols, objects, the current global, null and undefined](docs/typed-values.md). Keep JavaScript values alive across calls with [explicit references](docs/references.md).
+- [x] Distinguish [symbols, arbitrary-size bigints, objects, the current global, null and undefined](docs/typed-values.md). Keep JavaScript values alive across calls with [explicit references](docs/references.md).
 - [x] Store private Blood state in a [typed external](docs/externals.md). Check the originating factory and retire disposed or trapped handles.
 - [x] Return [input-backed slices](examples/slices.blood) as independent JavaScript allocations. Keep byte offsets and container types for [ArrayBuffer, DataView and Uint8ClampedArray](examples/views.blood).
 
 ## 14. Package native targets and check large buffers
 
-- [x] Assemble the same addon for [macOS arm64 and x64](docs/deployment.md#build-for-intel-macos), [four Linux targets](docs/deployment.md#cross-compile-for-linux) and [experimental Windows x64 and arm64](docs/windows.md). Check target metadata and the binary format before combining builds.
+- [x] Assemble the same addon for [macOS arm64 and x64](docs/deployment.md#build-for-intel-macos), [four Linux targets](docs/deployment.md#cross-compile-for-linux), [experimental Windows x64 and arm64](docs/windows.md) and [Android arm64](docs/android.md). Check target metadata and the binary format before combining builds.
 - [x] Compare [sumBytes](examples/sums.blood) against both blocked loops. Keep the [three standard runs and extended run](bench/README.md#measure-large-node-buffers) separate. Include odd lengths, offset views and totals above 32 bits.
 - [x] Remove one intermediate allocation for synchronous top-level vector results. Compare [copying a vector and returning a slice](bench/copy.md) with the same Rust output contract.
 - [x] Accept [mutable numeric slices](examples/inplace.blood) for synchronous in-place operations. Check [overlap, offsets, errors and recovery](test/inplace.test.mjs).
 
 ## Remaining coverage
 
-The [CI matrix](.github/workflows/ci.yml) covers macOS arm64 and glibc Linux x64 and arm64. Local Linux guest checks cover math, byte sums, slice results and collections on x64 and arm64 with glibc and musl. Running [the math consumer](test/target-host.mjs) under Rosetta checks x64 Node on Apple silicon. Native Intel hardware and native Windows execution still need verification. The Windows toolchain is a cross-builder.
+The [CI matrix](.github/workflows/ci.yml) runs the full suite on macOS arm64 and glibc Linux x64 and arm64. A separate job builds the desktop math package on Apple silicon. Intel macOS and both Windows runners install the same tarball and run [the consumer](test/target-host.mjs). See the [per-revision results](https://github.com/farming-labs/blood-js/actions/workflows/ci.yml) for completed checks.
 
-The [reference table](https://github.com/napi-rs/napi-rs#features-table) covers additional targets. The builder has no target for 32-bit Windows or Linux, Android, FreeBSD or the other Linux CPU families. The binding API gives JavaScript checked handles and keeps raw memory addresses private. Each new target needs a compiler, a linker, a binary check and a Node consumer run. Registry publication is separate.
+### Native package checks
+
+The loader selects one binary for the Node process. A successful cross-build checks the file format and metadata. Run the consumer on the intended destination to check the system libraries and Node runtime.
+
+| Target              | Local evidence                                                                                           | Limits                                                                                  |
+| ------------------- | -------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| macOS arm64         | Math, byte sums, slices and collections ran on Apple silicon with Node 22, 24 and 26.                    | These runs used one Mac.                                                                |
+| macOS x64           | The same packages ran with Intel Node under Rosetta.                                                     | The local machine used Apple silicon.                                                   |
+| Linux arm64 and x64 | All four packages ran under both glibc and musl on each CPU.                                             | The checks used offline QEMU guests.                                                    |
+| Android arm64       | [Termux Node and AOSP Bionic](docs/android.md#verification-limits) loaded all 30 exports.                | The Linux guest used 4 KiB pages. Android devices and 16 KiB kernels remain unverified. |
+| Windows x64         | [Windows Node under Wine](docs/windows.md#build-and-check-the-package) ran all four addons and a worker. | Wine runs Windows user-space code on Linux.                                             |
+| Windows arm64       | The desktop packages cross-linked and passed PE checks.                                                  | Local checks stop before running Node on Windows arm64.                                 |
+
+### API boundaries
+
+- [Integer bindings](docs/typed-values.md#preserve-large-integers) use JS `bigint` for exact `i64` and `u64` values. A `JSBigInt` slot can carry any size through Blood. JavaScript handles arithmetic beyond the 64-bit bindings.
+- [Callbacks and scheduling](docs/concurrency.md) have distinct lifetimes. Use `@js async` for a Node worker, `@js async tasks` for parallel Blood computation and `@js await` to wait for a JavaScript Promise. Aborting a running native job discards its reply. Side effects can still finish.
+- [References](docs/references.md) and [externals](docs/externals.md) keep raw addresses private. Pass handles back to their owning addon and dispose of them. Using a native handle as an object prototype can terminate Node 24 before addon code runs.
+- [Mutable slices](examples/inplace.blood) require disjoint ranges for every write and a synchronous call. Use a [slice result](examples/slices.blood) for a new independent buffer. [Measurements](bench/README.md#measure-an-independent-buffer-copy) distinguish the cost of an owned vector from a slice copy or a reused destination.
+
+The [napi-rs target list](https://github.com/napi-rs/napi-rs#platform-support) covers additional platforms. Blood 0.0.27 lists no 32-bit Windows, 32-bit Linux, 32-bit Android, FreeBSD, RISC-V, LoongArch, PowerPC or s390x targets. The builder does not offer those targets. Each new target needs a compiler, a linker, a binary check and a Node consumer run. Registry publication is separate.
