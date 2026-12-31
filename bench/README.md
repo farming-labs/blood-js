@@ -124,6 +124,10 @@ Preflight checks the function bodies, byte contents, independent live results, v
 
 The [first run](owned-first.md) and [repeat](owned.md) used identical binaries on a busy Apple M1. In the first run, switching to external storage reduced the 1 MiB median from 59.01 to 33.76 µs and the 8 MiB + 13 median from 1,040.40 to 502.98 µs. Both improvements exceeded the same-addon spread. The repeat had much higher variance. Both large medians improved again, but neither wall-time change exceeded the spread in that run. The 4 KiB median rose in both runs. Neither run established a lead over napi-rs at any size.
 
+The [extended M1 run](owned-extended.md) measured 1.719× and 1.999× improvements over ordinary Blood at 1 MiB and 8 MiB + 13. Both comparisons with Rust stayed within the measured spread. The Mac was shared with other CPU work. A four-worker Blood prototype also had higher medians than Rust at both sizes in a short exploratory run. It is excluded from the single-threaded comparisons.
+
+The two Linux x64 extended runs used Node 24 and an AMD EPYC 9V74. In the [first run](owned-linux-first.md) ([CI](https://github.com/farming-labs/blood-js/actions/runs/52907651739)), external returns were 1.934× faster than ordinary Blood returns at 1 MiB and 2.125× faster at 8 MiB + 13 by paired ratio. The [repeat](owned-linux.md) ([CI](https://github.com/farming-labs/blood-js/actions/runs/52907812901)) measured 1.832× and 2.099×. The Rust median was lower at both large sizes on both runs. The difference was within the same-addon spread. At 4 KiB, Rust and ordinary Blood were each faster than external Blood on both runs. Use the ordinary result for small copies and worker transfers.
+
 On pushes to the default branch, the Linux x64 job runs the extended comparison on Node 24. Its summary records all outcomes, including inconclusive results. A wrong answer fails CI. Timing differences do not.
 
 ## Reuse a destination buffer

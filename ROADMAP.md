@@ -114,12 +114,13 @@ See [Linux build options](docs/deployment.md#cross-compile-for-linux), [target c
 - [x] Assemble the same addon for [macOS arm64 and x64](docs/deployment.md#build-for-intel-macos), [four Linux targets](docs/deployment.md#cross-compile-for-linux), [experimental Windows x64 and arm64](docs/windows.md) and [Android arm64](docs/android.md). Check target metadata and the binary format before combining builds.
 - [x] Compare [sumBytes](examples/sums.blood) against both blocked loops. Keep the [three standard runs and extended run](bench/README.md#measure-large-node-buffers) separate. Include odd lengths, offset views and totals above 32 bits.
 - [x] Remove one intermediate allocation for synchronous top-level vector results. Compare [copying a vector and returning a slice](bench/copy.md) with the same Rust output contract.
-- [x] Let [owned byte vectors](examples/owned.blood) keep their allocation as an external Node Buffer. Check [live subviews, handle exhaustion, cancellation and teardown](test/owned.test.mjs).
+- [x] Let [owned byte vectors](examples/owned.blood) keep their allocation as an external Node Buffer. Check [live subviews, handle exhaustion, cancellation and teardown](test/owned.test.mjs). [Compare both ownership modes](bench/README.md#compare-owned-byte-vectors) with the Rust addon.
+- [x] Accept [moved numeric vectors](examples/move.blood) on free functions. [Test private input copies](test/move.test.mjs) across Node, WebAssembly, callbacks and worker calls.
 - [x] Accept [mutable numeric slices](examples/inplace.blood) for synchronous in-place operations. Check [overlap, offsets, errors and recovery](test/inplace.test.mjs).
 
 ## Remaining coverage
 
-The [CI matrix](.github/workflows/ci.yml) runs the full suite on macOS arm64 and glibc Linux x64 and arm64. The [first complete desktop run](https://github.com/farming-labs/blood-js/actions/runs/52889824858) passed the installed [math package](test/target-host.mjs) on Intel macOS, Windows x64 and Windows arm64 with Node 24. Those jobs now also install the [owned byte vector package](test/owned-host.mjs). See the [per-revision results](https://github.com/farming-labs/blood-js/actions/workflows/ci.yml) for completed checks.
+The [CI matrix](.github/workflows/ci.yml) runs the full suite on macOS arm64 and glibc Linux x64 and arm64. The [first complete desktop run](https://github.com/farming-labs/blood-js/actions/runs/52889824858) passed the installed [math package](test/target-host.mjs) on Intel macOS, Windows x64 and Windows arm64 with Node 24. The [owned byte vector package](test/owned-host.mjs) passed on all three desktop runners in [the expanded run](https://github.com/farming-labs/blood-js/actions/runs/52907812901). The packed vector example also passed in local glibc and musl guests on Linux x64 and arm64. See the [per-revision results](https://github.com/farming-labs/blood-js/actions/workflows/ci.yml) for completed checks.
 
 ### Native package checks
 
