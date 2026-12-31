@@ -127,7 +127,7 @@ const browser: string = buildWasm({ entry: "math.blood" }).binary
   })
   assert.match(result, /add runs in Blood/)
 
-  for (const name of ["inplace", "events", "views", "references", "externals"]) {
+  for (const name of ["inplace", "events", "views", "references", "externals", "eager"]) {
     const source = readFileSync(new URL(`../examples/${name}.blood`, import.meta.url), "utf8")
     appendFileSync(join(cwd, "src/lib.blood"), "\n" + source.replace(/^namespace \w+\s*/, ""))
   }
@@ -142,12 +142,14 @@ const browser: string = buildWasm({ entry: "math.blood" }).binary
       `
         import assert from "node:assert/strict"
         import { build } from "blood-js"
-        import { add, fill } from "./src/lib.blood"
+        import { add, fill, copy } from "./src/lib.blood"
         const data = Buffer.alloc(2)
+        const saved = copy(data)
         fill(data, 21)
+        assert.deepEqual(saved, Buffer.of(0,0))
         assert.deepEqual(data, Buffer.of(21,21))
         assert.equal(add(20, 22), 42)
-        build({ entry: "src/lib.blood", outDir: "async", async: ["add"], release: true })
+        build({ entry: "src/lib.blood", outDir: "async", async: ["add", "range"], release: true })
       `,
     ],
     { cwd },
@@ -163,12 +165,16 @@ const browser: string = buildWasm({ entry: "math.blood" }).binary
       `
     import assert from "node:assert/strict"
     import { createRequire } from "node:module"
-    import { add } from "math"
+    import { add, range } from "math"
     const require=createRequire(import.meta.url)
     const {binaries}=require("./node_modules/math/package.json").bloodJs
     assert.equal(Object.keys(binaries).length,1)
     assert.equal(require("math").add,add)
     assert.equal(await add(20,22),42)
+    const source=Buffer.of(0,20,22,0)
+    const result=range(source,1n,3n)
+    source.fill(42)
+    assert.deepEqual(await result,Buffer.of(20,22))
   `,
     ],
     { cwd: combined, env: { HOME: combined, PATH: "" } },
@@ -186,7 +192,17 @@ const browser: string = buildWasm({ entry: "math.blood" }).binary
       `
         import assert from "node:assert/strict"
         import { createRequire } from "node:module"
-        import { add, copyInto, extract, events, createReference, getReference, disposeReference, Counter } from "math"
+        import { isMarkedAsUntransferable } from "node:worker_threads"
+        import { add, copy, copyInto, extract, events, createReference, getReference, disposeReference, Counter } from "math"
+        const input = Buffer.alloc(8388625, 17).subarray(1, -3)
+        const output = copy(input)
+        assert.ok(Buffer.isBuffer(output) && isMarkedAsUntransferable(output.buffer))
+        assert.equal(output.byteOffset, 0)
+        assert.equal(output.buffer.byteLength, input.length)
+        input.fill(23)
+        assert.deepEqual(output, Buffer.alloc(input.length, 17))
+        output.fill(42)
+        assert.deepEqual(input, Buffer.alloc(input.length, 23))
         const dst = Buffer.alloc(4)
         assert.equal(copyInto(Buffer.of(20,22),dst.subarray(1)),2n)
         assert.deepEqual(dst,Buffer.of(0,20,22,0))
@@ -205,7 +221,9 @@ const browser: string = buildWasm({ entry: "math.blood" }).binary
         const { binary } = require("./node_modules/math/package.json").bloodJs
         assert.match(binary, /[.]node$/)
         assert.equal(add, require("math").add)
-        assert.equal(add, require("./node_modules/math/" + binary).add)
+        const raw = require("./node_modules/math/" + binary)
+        assert.equal(add, raw.add)
+        assert.equal(copy, raw.copy)
         const result = add(20, 22)
         assert.ok(result instanceof Promise)
         assert.equal(await result, 42)
