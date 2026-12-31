@@ -293,3 +293,11 @@
 **Scope.** Use the metadata query to reject non-typed values. Preserve the public type error, check the exact element kind, reject shared backing stores at every length and reject a missing address on a nonempty view. Distinguish an attached empty view from a detached view through the explicit detachment query. No property access or callback may intervene.
 
 **Verification.** Count Node-API calls in the built adapter. Test ordinary and offset views, proxies, forged prototypes, shared and transferred storage, invalid arguments and empty views through each supported Node major. Repeat the unmodified owned-copy benchmark.
+
+## D036. Copy byte containers straight into the list.
+
+**Problem.** A nested byte container is copied into a temporary native allocation and immediately copied again into the list writer. Each element adds one allocation the size of the selected range.
+
+**Scope.** Use the same immediate copy as numeric typed rows. Validate the current view, then append its element count and visible bytes before reading the next JS property. The list owns the copy. Keep text conversion and the list wire format unchanged.
+
+**Verification.** Count the temporary allocations for pairs of large buffers, data views and clamped arrays. Test a later getter that detaches the preceding input, independent results, empty rows, shared backing stores and queued lists. Exercise the packed addon.

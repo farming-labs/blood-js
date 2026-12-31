@@ -83,17 +83,9 @@ static bool bj_list_write(napi_env env, napi_value value, const char *path,
     }
 #endif
     case BJ_L_latin1:
-    case BJ_L_utf16:
-    case BJ_L_ArrayBuffer:
-    case BJ_L_DataView:
-    case BJ_L_Uint8ClampedArray: {
+    case BJ_L_utf16: {
         bj_bytes bytes = {0};
-        bool ok;
-        if (spec->kind == BJ_L_latin1 || spec->kind == BJ_L_utf16)
-            ok = bj_read_units(env, value, path, &bytes, spec->kind == BJ_L_utf16);
-        else if (spec->kind == BJ_L_Uint8ClampedArray)
-            ok = bj_read_array(env, value, path, &bytes, napi_uint8_clamped_array, 1, "a Uint8ClampedArray");
-        else ok = bj_read_buffer(env, value, path, &bytes, spec->kind == BJ_L_DataView);
+        bool ok = bj_read_units(env, value, path, &bytes, spec->kind == BJ_L_utf16);
         size_t width = spec->kind == BJ_L_utf16 ? 2 : 1;
         ok = ok && bj_list_length(env, writer, bytes.len) && bj_list_append(env, writer, bytes.data, bytes.len * width);
         free(bytes.data);
@@ -135,12 +127,21 @@ static bool bj_list_write(napi_env env, napi_value value, const char *path,
         return bj_read_enum(env, value, path, &index, spec->names, spec->count) &&
                bj_list_append(env, writer, &index, sizeof(index));
     }
+    case BJ_L_ArrayBuffer:
+    case BJ_L_DataView:
+    case BJ_L_Uint8ClampedArray:
     case BJ_L_array: {
         // Copy the exact view before the next getter can detach its buffer.
         bj_bytes view;
-        return bj_borrow_array(env, value, path, &view, spec->view, spec->width, spec->description) &&
-               bj_list_length(env, writer, view.len) &&
-               bj_list_append(env, writer, view.data, view.len * spec->width);
+        size_t width = spec->kind == BJ_L_array ? spec->width : 1;
+        bool ok;
+        if (spec->kind == BJ_L_array)
+            ok = bj_borrow_array(env, value, path, &view, spec->view, width, spec->description);
+        else if (spec->kind == BJ_L_Uint8ClampedArray)
+            ok = bj_borrow_array(env, value, path, &view, napi_uint8_clamped_array, 1, "a Uint8ClampedArray");
+        else ok = bj_borrow_buffer(env, value, path, &view, spec->kind == BJ_L_DataView);
+        return ok && bj_list_length(env, writer, view.len) &&
+               bj_list_append(env, writer, view.data, view.len * width);
     }
     case BJ_L_str:
     case BJ_L_json: {

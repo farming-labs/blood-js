@@ -177,3 +177,56 @@ pixels({bytes: image})
   )
   assert.throws(() => generateTypes({ entry: bad }), /Vec<u8>/)
 })
+
+test("lists copy byte containers before the next getter runs", async (t) => {
+  const work = mkdtempSync(join(tmpdir(), "blood-view-list-"))
+  t.after(() => rmSync(work, { force: true, recursive: true }))
+  const file = join(work, "views.blood")
+  writeFileSync(
+    file,
+    readFileSync(entry, "utf8") +
+      `
+pub fn buffers(rows: Vec<ArrayBuffer>) -> Vec<ArrayBuffer> { rows.clone() }
+pub fn views_of(rows: Vec<DataView>) -> Vec<DataView> { rows.clone() }
+pub fn images(rows: Vec<Uint8ClampedArray>) -> Vec<Uint8ClampedArray> { rows.clone() }
+`,
+  )
+  const { binary } = build({
+    entry: file,
+    release: true,
+    async: ["images"],
+    outDir: join(work, "native"),
+  })
+  const api = require(binary)
+  for (const [name, make] of [
+    ["buffers", (b) => b],
+    ["views_of", (b) => new DataView(b, 1, b.byteLength - 2)],
+    ["images", (b) => new Uint8ClampedArray(b, 1, b.byteLength - 2)],
+  ]) {
+    const first = Uint8Array.of(1, 20, 22, 2)
+    const last = Uint8Array.of(3, 8, 9, 4)
+    const rows = [make(first.buffer), null, make(last.buffer)]
+    let reads = 0
+    Object.defineProperty(rows, 1, {
+      get() {
+        reads++
+        structuredClone(first.buffer, { transfer: [first.buffer] })
+        return make(new ArrayBuffer(name === "buffers" ? 0 : 2))
+      },
+    })
+    const pending = api[name](rows)
+    last.fill(0)
+    const result = await pending
+    assert.equal(reads, 1)
+    assert.equal(result[1].byteLength, 0)
+    const bytes = result.map((row) => Array.from(new Uint8Array(row.buffer ?? row)))
+    assert.deepEqual(
+      bytes,
+      name === "buffers" ? [[1, 20, 22, 2], [], [3, 8, 9, 4]] : [[20, 22], [], [8, 9]],
+    )
+    await assert.rejects(async () => api[name]([make(new SharedArrayBuffer(4))]), {
+      code: "ERR_INVALID_ARG_TYPE",
+    })
+    assert.deepEqual(await api[name]([]), [])
+  }
+})
