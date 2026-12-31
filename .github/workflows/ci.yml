@@ -39,7 +39,8 @@ jobs:
           pnpm typecheck
           pnpm lint
           pnpm format:check
-      - name: Install Blood and select the WebAssembly toolchain
+      - &install-blood
+        name: Install Blood and select the WebAssembly toolchain
         shell: bash
         working-directory: ${{ runner.temp }}
         run: |
@@ -156,3 +157,68 @@ jobs:
         with:
           name: combined
       - run: node test/hosts.mjs tasks-*.tgz
+
+  desktop-build:
+    name: Cross-compile the desktop math package
+    runs-on: macos-15
+    timeout-minutes: 15
+    env:
+      CC: clang
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - run: pnpm install --frozen-lockfile
+      - *install-blood
+      - run: pnpm build
+      - name: Pack the Intel Mac and Windows builds together
+        shell: bash
+        run: |
+          BLOOD_WINDOWS_SDK="$(sh .github/windows-sdk.sh)"
+          export BLOOD_WINDOWS_SDK
+          trap 'rm -rf -- "$BLOOD_WINDOWS_SDK"' EXIT
+          export PATH="$(dirname "$BLOOD_WASM_LD"):$PATH:$(dirname "$BLOOD_WASM_CC")"
+          for target in darwin-x64 win32-x64 win32-arm64; do
+            node dist/cli.js build examples/math.blood --release --async sum --target "$target" -o "desktop-build/$target"
+          done
+          node dist/cli.js artifacts desktop-build/* -o desktop-combined
+          archive="$(npm pack ./desktop-combined --silent --offline --ignore-scripts)"
+          mv "$archive" math.tgz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop
+          path: math.tgz
+          if-no-files-found: error
+          retention-days: 1
+
+  desktop-consumer:
+    name: ${{ matrix.target }} / desktop package
+    needs: desktop-build
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: macos-15-intel, arch: x64, target: darwin-x64 }
+          - { runner: windows-2025, arch: x64, target: win32-x64 }
+          - { runner: windows-11-arm, arch: arm64, target: win32-arm64 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          architecture: ${{ matrix.arch }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: desktop
+          path: desktop
+      - run: npm install --prefix . --offline --ignore-scripts --no-audit --no-fund ./math.tgz
+        working-directory: desktop
+      - run: node test/target-host.mjs ./desktop/node_modules/math ${{ matrix.target }}
