@@ -23,6 +23,7 @@ function wrapper(
   imports: Imports,
   callbacks: Imports,
   lists: Map<string, { name: string; source: string }>,
+  wasm: boolean,
 ): string {
   // Blood resolves locals before namespace-qualified names.
   const prefix = namespace.startsWith("bj_") ? "js_" : "bj_"
@@ -168,6 +169,11 @@ function wrapper(
     }
     if (value.type === "()") return expression
     const ctx = context()
+    if (!wasm && fn.externalBuffer && value === fn.result) {
+      imports.set("write_u8", "context: u64, data: [u8]")
+      imports.set("adopt", "context: u64, owner: u64, mut bytes: [u8]")
+      return `blood_js_publish_vector(${ctx}, move ${expression})`
+    }
     const v = value.optional ? local("some") : expression
     const data = value.view
       ? v + ".bytes"
@@ -273,7 +279,7 @@ export function renderBridge(
   const callbacks: Imports = new Map()
   const lists = new Map<string, { name: string; source: string }>()
   const wrappers = mod.functions.map((fn, i) =>
-    wrapper(binding(fn), i, mod.namespace, imports, callbacks, lists),
+    wrapper(binding(fn), i, mod.namespace, imports, callbacks, lists, wasm),
   )
   const symbols = mod.functions.map((_, i) => `bj_fn_${i}`)
   const sections = [`namespace ${mod.namespace}.blood_js_bridge`]
@@ -288,6 +294,30 @@ export function renderBridge(
     false
 }`,
     )
+  }
+  if (imports.has("adopt")) {
+    symbols.push("bj_vector_drop")
+    wrappers.push(`@export("bj_vector_drop")
+pub fn blood_js_drop_vector(owner: u64) -> bool {
+    std.hot.try_box_drop<Vec<u8>>(owner)
+}
+
+priv fn blood_js_publish_vector(context: u64, move data: Vec<u8>) needs { BloodJsOutput } {
+    if data.len() == 0u64 { return () }
+    match std.hot.try_box_new_shared<Vec<u8>>(move data) {
+        .Err(original) => BloodJsOutput.write_u8(context, original),
+        .Ok(owner) => {
+            let published = std.hot.try_with_box_mut<Vec<u8>, bool>(owner) { mut bytes =>
+                BloodJsOutput.adopt(context, owner, mut bytes)
+                true
+            }
+            if published.is_none() {
+                let _ = std.hot.try_box_drop<Vec<u8>>(owner)
+                assert false
+            }
+        },
+    }
+}`)
   }
   if (imports.size) {
     const methods = Array.from(imports, ([name, params]) => {

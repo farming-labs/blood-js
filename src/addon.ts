@@ -300,6 +300,12 @@ function renderFunction(
     }
     const { type, element, enumeration } = value
     if (type === "()") return "bj_make_void(env)"
+    if (root && fn.externalBuffer) {
+      const ref = field("bj_vector")
+      args.push(`(uint64_t)(uintptr_t)&${ref}`)
+      cleanup.push(`bj_release_vector(&${ref});`)
+      return `bj_vector_result(env, &${ref})`
+    }
     // The outer Blood wrapper writes a synchronous result before releasing the source vector.
     if (root && !async && element && !value.encoding) {
       const target =
@@ -440,10 +446,12 @@ export function renderAddon(
   )
   // The Windows compiler needs Blood's imports at link time, before it emits bridge.h.
   const imports = [...bridges.values()].join("\n\n")
+  const external = mod.functions.some((fn) => fn.externalBuffer)
   if (mode === "imports")
     return `#include "runtime.h"
 #include "opaque.h"
 #include "callback.h"
+${external ? '#define BJ_IMPORTS_ONLY\n#include "vector.h"' : ""}
 ${imports}
 `
   const descriptors = mod.functions.flatMap(({ name, member }, i) =>
@@ -494,6 +502,7 @@ ${imports}
 #include "json.h"
 #include "opaque.h"
 #include "text.h"
+${external ? '#include "vector.h"' : ""}
 ${mod.references ? '#include "reference.h"' : ""}
 ${lists.size ? '#include "lists.h"' : ""}
 ${Array.from(lists, ([spec, name]) => `static const bj_list_spec ${name} = ${spec};`).join("\n")}

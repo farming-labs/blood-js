@@ -157,6 +157,8 @@ function declaration(type: BloodType): string {
 
 function documentation(fn: BloodFunction, indent = "") {
   const docs = [...(fn.docs ?? [])]
+  if (fn.externalBuffer)
+    docs.push("In Node, copy a nonempty result before transferring its backing store.")
   for (const param of fn.params) if (param.mutable) docs.push(`Mutates ${param.name} in place.`)
   if (!docs.length) return ""
   const lines = docs.map((line) => indent + " * " + line.replaceAll("*/", "*\\/"))

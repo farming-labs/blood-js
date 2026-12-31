@@ -161,6 +161,10 @@ Wrong arity or type throws a `TypeError`. Out-of-range values throw a `RangeErro
 
 A `[f64]` parameter accepts a `Float64Array`, and `Vec<i64>` returns a `BigInt64Array`. A `[u8]` parameter also accepts a Node `Buffer`. A synchronous native free function with plain inputs reads a `[T]` view directly. The adapter copies the selected range for async work, callbacks, methods, object arguments and WebAssembly. Use `Vec<T>` for an owned copy in Blood. Pass `null` for a missing `Option<Vec<T>>` or a zero-length typed array for an empty vector. Typed arrays preserve their binary contents. Floating-point scalar arguments require finite values.
 
+For a large owned result, mark a free function with [`/// @js external`](examples/owned.blood). Return `Vec<u8>` or `Result<Vec<u8>, str>`. Node wraps the nonempty vector in a writable Buffer. Blood releases it when the last view goes away. This saves the copy from Blood to Node while Blood has a free handle. If all handles are busy, the adapter copies into independent native storage with the same transfer rules. An async call still copies its input, and WebAssembly still returns a fresh `Uint8Array`.
+
+Node cannot transfer this backing store to a worker. Use a plain vector result if you need transfers. To transfer a copy, use `const bytes = new Uint8Array(result)` and `worker.postMessage(bytes, [bytes.buffer])`. If the host disallows external buffers, remove the annotation and rebuild to resolve `ERR_BLOOD_EXTERNAL_BUFFER`.
+
 A [slice result](examples/slices.blood) can select a range of a matching input. The returned array owns its bytes. Synchronous native calls copy the result directly into JS storage. For other byte containers, the [view wrappers](examples/views.blood) map `/// @js arraybuffer`, `/// @js dataview` and `/// @js clamped` to `ArrayBuffer`, `DataView` and `Uint8ClampedArray`. Each wrapper has one public `bytes: Vec<u8>` field. Only the visible range crosses the boundary. Shared and detached inputs are rejected.
 
 ```js

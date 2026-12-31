@@ -1,0 +1,183 @@
+import assert from "node:assert/strict"
+import { execFileSync } from "node:child_process"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { createRequire } from "node:module"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { test } from "node:test"
+import { fileURLToPath, pathToFileURL } from "node:url"
+import { isMarkedAsUntransferable, Worker } from "node:worker_threads"
+import { build, buildWasm, generateTypes } from "blood-js"
+import { parseModule } from "../dist/signatures.js"
+
+const require = createRequire(import.meta.url)
+const example = fileURLToPath(new URL("../examples/owned.blood", import.meta.url))
+const source = readFileSync(example, "utf8")
+
+test("external byte vectors require an owned result and preserve the public signature", () => {
+  assert.match(
+    generateTypes({ entry: example }),
+    /copy\(bytes: globalThis.Uint8Array\): globalThis.Uint8Array/,
+  )
+  for (const type of ["[u8]", "Vec<i32>", "str", "Option<Vec<u8>>", "()"]) {
+    assert.throws(
+      () => parseModule(source.replace("-> Vec<u8>", "-> " + type)),
+      /external.*Vec<u8>/,
+    )
+  }
+  assert.throws(() => parseModule(source.replace("@js external", "@js external external")), /once/)
+})
+
+test("external results own live writable bytes and retain subviews across collection", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "blood-owned-"))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const entry = join(root, "owned.blood")
+  writeFileSync(
+    entry,
+    source +
+      `
+pub fn plain(bytes:[u8]) -> Vec<u8> { bytes.to_vec() }
+/// @js external
+pub fn literal() -> Vec<u8> {
+    let out = std.Vec.new<u8>()
+    out.push(42u8)
+    out
+}
+/// @js external name=checked
+pub fn checked_copy(bytes:[u8], ok:bool) -> Result<Vec<u8>, str> {
+    if ok { .Ok(bytes.to_vec()) } else { .Err("rejected") }
+}
+/// @js external
+pub fn change(bytes:[u8]) -> Vec<u8> {
+    let out = bytes.to_vec()
+    out[0] = 42u8
+    out
+}
+`,
+  )
+  const result = build({ entry, release: true, outDir: join(root, "native") })
+  const direct = require(result.binary)
+  const esm = await import(pathToFileURL(result.esm))
+  assert.equal(require(result.cjs).copy, direct.copy)
+  assert.equal(esm.copy, direct.copy)
+  const input = Buffer.alloc(8388625, 17).subarray(3, -1)
+  const output = direct.copy(input)
+  const literal = direct.literal()
+  literal[0] = 3
+  assert.deepEqual(direct.literal(), Buffer.of(42))
+  assert.equal(literal[0], 3)
+  const second = direct.checked(input, true)
+  assert.ok(Buffer.isBuffer(output))
+  assert.equal(output.byteOffset, 0)
+  assert.equal(output.buffer.byteLength, input.length)
+  assert.deepEqual(output, input)
+  assert.notEqual(output.buffer, second.buffer)
+  assert.equal(isMarkedAsUntransferable(output.buffer), true)
+  assert.throws(() => structuredClone(output.buffer, { transfer: [output.buffer] }), {
+    name: "DataCloneError",
+  })
+  const plain = direct.plain(input)
+  assert.equal(structuredClone(plain.buffer, { transfer: [plain.buffer] }).byteLength, input.length)
+  assert.equal(plain.byteLength, 0)
+  input.fill(1)
+  second.fill(2)
+  assert.deepEqual(output, Buffer.alloc(output.length, 17))
+  assert.throws(() => direct.checked(input, false), { code: "ERR_BLOOD_RESULT" })
+  assert.throws(() => direct.change(Buffer.alloc(0)), { code: "ERR_BLOOD_TRAP" })
+  assert.deepEqual(direct.change(Buffer.of(1, 2)), Buffer.of(42, 2))
+  assert.deepEqual(direct.copy(Buffer.alloc(0)), Buffer.alloc(0))
+  const wasm = buildWasm({ entry, outDir: join(root, "web") })
+  const web = await (await import(pathToFileURL(wasm.esm))).instantiate(readFileSync(wasm.binary))
+  const small = Uint8Array.of(1, 2, 3)
+  const returned = web.copy(small)
+  small.fill(0)
+  assert.deepEqual(returned, Uint8Array.of(1, 2, 3))
+  execFileSync(process.execPath, [
+    "--expose-gc",
+    "-e",
+    `
+    const assert=require("node:assert/strict")
+    const {copy}=require(process.argv[1])
+    const {isMarkedAsUntransferable}=require("node:worker_threads")
+    const bytes=Buffer.alloc(4)
+    const live=Array.from({length:65537},(_,i)=>{
+      bytes.writeUInt32LE(i)
+      return copy(bytes)
+    })
+    assert.ok(isMarkedAsUntransferable(live.at(-1).buffer))
+    global.gc()
+    for (const [i,buf] of live.entries()) assert.equal(buf.readUInt32LE(),i)
+    live.length=0
+    const view=copy(Buffer.alloc(1048576,93)).subarray(4,-4)
+    for(let i=0;i<30;i++) {
+      const other=copy(Buffer.alloc(1048576,i))
+      other.fill(i)
+      global.gc()
+    }
+    assert.deepEqual(view,Buffer.alloc(1048568,93))
+    view.fill(44)
+    assert.equal(view.at(-1),44)
+  `,
+    result.binary,
+  ])
+})
+
+test("worker results survive collection, cancellation and environment shutdown", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "blood-owner-worker-"))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const { binary } = build({
+    entry: example,
+    release: true,
+    async: ["copy"],
+    outDir: join(root, "async"),
+  })
+  const { copy } = require(binary)
+  const input = Buffer.alloc(1024 * 1024, 65)
+  const pending = copy(input)
+  input.fill(0)
+  const out = await pending
+  assert.deepEqual(out, Buffer.alloc(input.length, 65))
+  assert.equal(isMarkedAsUntransferable(out.buffer), true)
+  const controller = new AbortController()
+  const active = copy(input, controller.signal)
+  controller.abort()
+  await assert.rejects(active, { code: "ERR_BLOOD_CANCELLED" })
+  await assert.rejects(copy(input, AbortSignal.abort()), { code: "ERR_BLOOD_CANCELLED" })
+  const worker = new Worker(
+    `
+    const {parentPort,workerData}=require("node:worker_threads")
+    const {copy}=require(workerData)
+    copy(Buffer.alloc(1024*1024,42)).then(bytes=>{
+      globalThis.live=bytes
+      parentPort.postMessage(bytes[0])
+    })
+  `,
+    { eval: true, workerData: binary },
+  )
+  const values = []
+  worker.on("message", (value) => values.push(value))
+  await new Promise((resolve, reject) => {
+    worker.once("error", reject)
+    worker.once("exit", (code) =>
+      code === 0 ? resolve() : reject(new Error("Worker exited with " + code)),
+    )
+  })
+  assert.deepEqual(values, [42])
+  assert.deepEqual(await copy(Buffer.of(42)), Buffer.of(42))
+  execFileSync(
+    process.execPath,
+    [
+      "--import",
+      "blood-js/register",
+      "--input-type=module",
+      "-e",
+      `
+    import {copy} from "./examples/owned.blood"
+    import {isMarkedAsUntransferable} from "node:worker_threads"
+    import assert from "node:assert/strict"
+    assert.equal(isMarkedAsUntransferable(copy(Buffer.of(1)).buffer),true)
+  `,
+    ],
+    { cwd: fileURLToPath(new URL("..", import.meta.url)) },
+  )
+})

@@ -108,6 +108,7 @@ type Settings = {
   async?: boolean
   awaited?: boolean
   tasks?: boolean
+  externalBuffer?: boolean
   types?: Token
 }
 
@@ -128,6 +129,7 @@ function annotation(source: string, start: number, fail: Fail) {
       for (const word of words) {
         if (word === "async" && !settings.async) settings.async = true
         else if (word === "await" && !settings.awaited) settings.awaited = true
+        else if (word === "external" && !settings.externalBuffer) settings.externalBuffer = true
         else if (word === "tasks" && !settings.tasks) settings.tasks = true
         else if ((word === "get" || word === "set") && !settings.access) settings.access = word
         else if (word.startsWith("name=") && !settings.alias && isExportName(word.slice(5)))
@@ -546,7 +548,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
 
   function parseBinding(
     docs: string[],
-    { alias, access, async, awaited, tasks, types }: Settings,
+    { alias, access, async, awaited, tasks, externalBuffer, types }: Settings,
     before: number,
   ) {
     const start = tokens[cursor]?.start ?? source.length
@@ -721,8 +723,14 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         setters.set(publicName, start)
       }
     }
+    if (externalBuffer && (member || result !== "Vec<u8>"))
+      fail(
+        start,
+        "Use `@js external` on a free function returning `Vec<u8>` or `Result<Vec<u8>, str>`.",
+      )
     functions.push({
       name: publicName,
+      ...(externalBuffer && { externalBuffer: true }),
       ...(publicName !== id && { bloodName: id }),
       ...(docs.length && { docs }),
       ...(typeArgs && { typeArgs }),

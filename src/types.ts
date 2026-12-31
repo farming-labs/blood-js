@@ -121,6 +121,7 @@ export interface BloodFunction {
   name: string
   bloodName?: string
   typeArgs?: string[]
+  externalBuffer?: boolean
   docs?: string[]
   async?: boolean
   tasks?: boolean
@@ -163,6 +164,7 @@ export interface Binding {
   name: string
   bloodName?: string
   typeArgs?: string[]
+  externalBuffer?: boolean
   tasks?: boolean
   params: { name: string; value: Shape; mutable?: boolean }[]
   result: Shape
@@ -247,6 +249,7 @@ export function binding(fn: BloodFunction): Binding {
     ...(fn.bloodName && { bloodName: fn.bloodName }),
     ...(fn.typeArgs && { typeArgs: fn.typeArgs }),
     ...(fn.tasks && { tasks: true }),
+    ...(fn.externalBuffer && { externalBuffer: true }),
     params: fn.params.map(({ name, type, mutable }) => ({
       name,
       value: shape(type),

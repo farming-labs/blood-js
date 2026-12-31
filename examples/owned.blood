@@ -1,0 +1,7 @@
+namespace owned
+
+/// Return an independent Buffer without copying its bytes out of Blood.
+/// @js external
+pub fn copy(bytes: [u8]) -> Vec<u8> {
+    bytes.to_vec()
+}
