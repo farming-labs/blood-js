@@ -306,6 +306,7 @@ function renderFunction(
       const [c, , kind] = numeric[fn.externalElement]
       const finalize = "bj_finalize_" + fn.externalElement
       const ref = field("bj_vector")
+      directResult = ref + ".owner"
       args.push(`(uint64_t)(uintptr_t)&${ref}`)
       cleanup.push(`bj_release_vector(&${ref}, ${finalize});`)
       return `bj_vector_result(env, &${ref}, ${kind}, sizeof(${c}), ${finalize})`

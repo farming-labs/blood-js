@@ -6,16 +6,16 @@
 typedef struct {
     // The first member accepts a staged copy when Blood has no free handle.
     bj_slot slot;
+    // A trap or a full handle table leaves this view unowned and unusable.
+    bj_bytes view;
     uint64_t owner;
 } bj_vector;
 
-// Blood keeps the vector boxed. A pool worker only records the writable view.
-#define BJ_VECTOR(tag, type)                                                            \
-    void bj_adopt_##tag(uint64_t context, uint64_t owner, type *data, size_t len) {      \
-        bj_vector *result = (bj_vector *)(uintptr_t)context;                             \
-        result->owner = owner;                                                          \
-        result->slot.bytes = (bj_bytes){ .data = data, .len = len };                     \
-    }                                                                                   \
+#define BJ_VECTOR(tag, type)                                                          \
+    void bj_view_##tag(uint64_t context, type *data, size_t len) {                    \
+        bj_vector *result = (bj_vector *)(uintptr_t)context;                          \
+        result->view = (bj_bytes){ .data = data, .len = len };                        \
+    }                                                                                 \
     BJ_VECTOR_FINALIZER(tag)
 
 #ifdef BJ_IMPORTS_ONLY
@@ -31,12 +31,13 @@ _Static_assert(sizeof(uintptr_t) >= sizeof(uint64_t), "Blood vector handles need
     }
 
 static void bj_release_vector(bj_vector *result, napi_finalize finalize) {
-    finalize(NULL, result->slot.bytes.data, (void *)(uintptr_t)result->owner);
+    if (result->owner) finalize(NULL, NULL, (void *)(uintptr_t)result->owner);
+    else if (result->slot.bytes.data) free(result->slot.bytes.data);
 }
 
 static napi_value bj_vector_result(napi_env env, bj_vector *result, napi_typedarray_type kind,
                                    size_t width, napi_finalize finalize) {
-    bj_bytes bytes = result->slot.bytes;
+    bj_bytes bytes = result->owner ? result->view : result->slot.bytes;
     if (bytes.failed || !bytes.len) return bj_make_array(env, bytes, kind, width);
     if (bytes.len > SIZE_MAX / width || !bytes.data) {
         bj_oom(env);

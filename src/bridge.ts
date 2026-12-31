@@ -221,6 +221,7 @@ function wrapper(
     call = `std.hot.box_new<Option<${namespace}.${member.owner}>>(.Some(move ${receiver}))`
   }
   const scalar = direct(fn.result) ? fn.result.type : undefined
+  const nativeReturn = !wasm && fn.externalElement ? "u64" : scalar
   const unit = fn.result.kind === "leaf" && fn.result.type === "()"
   const result = local("result")
   const success = scalar
@@ -239,7 +240,7 @@ ${emit(fn.result, result)}
     .Ok(${unit ? "_" : result}) => { ${success} },
     .Err(problem) => {
         provide { BloodJsOutput } { BloodJsOutput.failure(${ctx}, ${message}) }
-        ${scalar ? zero(scalar) : "()"}
+        ${nativeReturn ? zero(nativeReturn) : "()"}
     }
 }`
   } else if (
@@ -261,11 +262,11 @@ ${emit(fn.result, result)}
     body = `if std.hot.box_take<${state}>(${handle}) is .Some(${receiver}) {
     defer std.hot.box_put<${state}>(${handle}, .Some(move ${receiver}))
     ${body}
-} else { assert false; ${scalar ? zero(scalar) : "()"} }`
+} else { assert false; ${nativeReturn ? zero(nativeReturn) : "()"} }`
   }
   return [
     `@export("bj_fn_${index}")`,
-    `pub fn blood_js_call_${index}(${params.join(", ")})${scalar ? " -> " + scalar : ""} {`,
+    `pub fn blood_js_call_${index}(${params.join(", ")})${nativeReturn ? " -> " + nativeReturn : ""} {`,
     ...[...prelude, body]
       .join("\n")
       .split("\n")
@@ -302,27 +303,19 @@ export function renderBridge(
   if (!wasm)
     for (const element of externalElements(mod)) {
       imports.set(`write_${element}`, `context: u64, data: [${element}]`)
-      imports.set(`adopt_${element}`, `context: u64, owner: u64, mut bytes: [${element}]`)
+      imports.set(`view_${element}`, `context: u64, mut bytes: [${element}]`)
       symbols.push(`bj_vector_drop_${element}`)
       wrappers.push(`@export("bj_vector_drop_${element}")
 pub fn blood_js_drop_${element}(owner: u64) -> bool {
     std.hot.try_box_drop<Vec<${element}>>(owner)
 }
 
-priv fn blood_js_publish_${element}(context: u64, move data: Vec<${element}>) needs { BloodJsOutput } {
-    if data.len() == 0u64 { return () }
+priv fn blood_js_publish_${element}(context: u64, move data: Vec<${element}>) -> u64 needs { BloodJsOutput } {
+    if data.len() == 0u64 { return 0u64 }
+    BloodJsOutput.view_${element}(context, mut data)
     match std.hot.try_box_new_shared<Vec<${element}>>(move data) {
-        .Err(original) => BloodJsOutput.write_${element}(context, original),
-        .Ok(owner) => {
-            let published = std.hot.try_with_box_mut<Vec<${element}>, bool>(owner) { mut bytes =>
-                BloodJsOutput.adopt_${element}(context, owner, mut bytes)
-                true
-            }
-            if published.is_none() {
-                let _ = std.hot.try_box_drop<Vec<${element}>>(owner)
-                assert false
-            }
-        },
+        .Ok(owner) => owner,
+        .Err(original) => { BloodJsOutput.write_${element}(context, original); 0u64 },
     }
 }`)
     }

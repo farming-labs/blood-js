@@ -8,6 +8,8 @@ import { test } from "node:test"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { isMarkedAsUntransferable, Worker } from "node:worker_threads"
 import { build, buildWasm, generateTypes } from "blood-js"
+import { renderBridge } from "../dist/bridge.js"
+import { renderAddon } from "../dist/addon.js"
 import { parseModule } from "../dist/signatures.js"
 
 const require = createRequire(import.meta.url)
@@ -35,6 +37,25 @@ test("external vectors require an owned numeric result and preserve the public s
   }
   assert.doesNotThrow(() => parseModule(source.replaceAll("u8", "i32")))
   assert.throws(() => parseModule(source.replace("@js external", "@js external external")), /once/)
+})
+
+test("the native bridge returns the owner without reclaiming the handle", () => {
+  for (const element of ["u8", "f64"]) {
+    const mod = parseModule(source.replaceAll("u8", element))
+    const { bridge } = renderBridge(mod)
+    assert.match(bridge, /fn blood_js_call_0\(.*\) -> u64/)
+    assert.match(
+      bridge,
+      /BloodJsOutput\.view_\w+\(context, mut data\)\s+match std\.hot\.try_box_new_shared/,
+    )
+    assert.doesNotMatch(bridge, /try_with_box_mut/)
+    for (const workers of [new Set(), new Set(["copy"])])
+      assert.match(renderAddon(mod, workers), /\.owner = bj_fn_0\(/)
+    assert.doesNotMatch(
+      renderBridge(mod, true).bridge,
+      /try_box|blood_js_publish|BloodJsOutput\.view_/,
+    )
+  }
 })
 
 test("external results own live writable bytes and retain subviews across collection", async (t) => {

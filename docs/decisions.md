@@ -261,3 +261,11 @@
 **Scope.** Extend D018 to ordinary and optional numeric vectors using the same lifetime check as D029. The generated adapter can borrow the JS view until the Blood wrapper constructs its private vector. The Blood function still receives an owned vector. Keep copying for workers, JS callbacks, receivers and arguments that can run a getter. Preserve the separate conversion and release paths for encoded strings, byte containers and WebAssembly.
 
 **Verification.** Inspect generated native and Blood calls for a single vector initialization without staging. Test empty and offset inputs, absent optional vectors, independent results, shared and detached views, and detachment during a later getter or callback. Compare release builds from identical source before and after, then check a packed consumer.
+
+## D032. Return the owner with the external vector.
+
+**Problem.** D028 creates a shared handle, claims it again to obtain a writable view, then restores it. The wrapper already owns the vector exclusively when it starts this sequence.
+
+**Scope.** Ask Blood for writable storage before moving the vector into its shared box. A move transfers the vector's backing allocation. Keep the view separate from the native copy slot. Return the handle through the native function result. Only a nonzero handle permits Node to use the view. On a trap or failed allocation, never read or free the provisional pointer. An exhausted table still uses the independent native copy. Release either owner exactly once. WebAssembly and ordinary results keep the existing paths.
+
+**Verification.** Inspect both sides of the generated call for a single ownership transfer. Test writable constants, held subviews, more live results than available handles, rejected calls, worker teardown, typed arrays and packed consumers. Compare the release addon with the previous implementation and the Rust fixture.
