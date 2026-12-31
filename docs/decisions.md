@@ -401,3 +401,11 @@
 **Decision.** Expose `@js enum` as a frozen object of variant names. With `@js enum number` use the zero-based declaration order as the value. Check every input against the declared choices, including list elements. Unmarked enums keep their existing types and exports. Reject payloads, conflicts and unsupported settings before invoking a compiler. Check the enum contract when loading and combining native packages.
 
 **Verification.** Exercise raw Node, both loaders, source imports, TypeScript and WebAssembly. Check live enum values, invalid ordinals, nested uses and collected builds. Ensure packages without enum exports retain their existing format.
+
+## D049. Allow worker calls on static methods without class state.
+
+**Problem.** A static method can perform the same computation as a free function. The binding used to require a duplicate top-level function to return a Promise.
+
+**Decision.** Let a static method that takes and returns ordinary binding values use the existing worker, task or awaited callback paths. The CLI and build API use the qualified JavaScript name after aliasing. Keep constructors, factories that allocate owner state, properties and instance methods synchronous. An external handle follows the same rule. Never transfer a thread-local Blood box to another thread.
+
+**Verification.** Check release addons, type declarations, direct imports, callbacks, cancellation and errors. Check that the same method stays synchronous without selection and reject unsupported worker selections before building.

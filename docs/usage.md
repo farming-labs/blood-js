@@ -34,7 +34,7 @@ import { applyTwice } from "./examples/tasks.blood"
 console.log(await applyTwice(40, (n) => n + 1)) // 42
 ```
 
-Both settings are optional. `name=` also works on instance and static methods. The other documentation lines appear in the generated types. Use the JS name in `--async` and the build API. `@js async` applies to Node free functions and prevents building that source for WebAssembly.
+Both settings are optional. `name=` also works on instance and static methods. The other documentation lines appear in the generated types. Use the JS name in `--async` and the build API. `@js async` applies to free functions and static methods without class state. It requires Node and prevents building that source for WebAssembly.
 
 ### Build a native package
 
@@ -106,7 +106,7 @@ console.log(result.binary, result.exports)
 
 By default the caller waits for Blood to finish. Select CPU-intensive exports with `--async name` once per function. These functions and exports marked `@js async` return Promises. The addon validates arguments and copies input buffers before queueing work on [Node's worker pool](https://nodejs.org/api/n-api.html#simple-asynchronous-operations). For a numeric `Vec<T>`, the adapter builds the private vector before queueing. The worker takes ownership of it. If all shared handles are busy, the worker builds its vector from a native snapshot. The worker calls Blood and records the result or trap. Node resolves or rejects the Promise on the JavaScript thread.
 
-Node shares its pool with other work, including file I/O. For a CPU job that can split work across Blood threads, mark a free function with `/// @js async tasks` and declare `needs { std.tasks.Tasks }`. The [scheduler example](concurrency.md) computes a row with `std.tasks.par_map`. A package must grant `.Scheduler`. Set `BLOOD_THREADS` before launching Node. For callbacks that need to wait for JS I/O, use [`@js await`](#await-javascript-from-blood).
+Node shares its pool with other work, including file I/O. For a CPU job that can split work across Blood threads, mark a free function or stateless static method with `/// @js async tasks` and declare `needs { std.tasks.Tasks }`. The [scheduler example](concurrency.md) computes a row with `std.tasks.par_map`. A package must grant `.Scheduler`. Set `BLOOD_THREADS` before launching Node. For callbacks that need to wait for JS I/O, use [`@js await`](#await-javascript-from-blood).
 
 Pass an optional final `AbortSignal` to any async export. This works when requiring the raw binary too.
 
@@ -281,7 +281,7 @@ Throwing rejects the current Promise with the original exception. Aborting suppr
 
 ### Await JavaScript from Blood
 
-Use `/// @js await` on a free function with callbacks. The [example](../examples/await.blood) invokes the same callback twice. Each call waits for the previous result.
+Use `/// @js await` on a free function or stateless static method with callbacks. The [example](../examples/await.blood) invokes the same callback twice. Each call waits for the previous result.
 
 ```js
 import { applyTwice } from "./examples/await.blood"
@@ -383,9 +383,18 @@ try {
 }
 ```
 
-Use `node --import @farming-labs/blood-js/register` for this source import. The raw addon, packaged loaders and browser bindings expose the same class. Private fields stay in Blood. Methods are synchronous and cannot reenter the same instance. Use a separate public record for data you pass between functions.
+Use `node --import @farming-labs/blood-js/register` for this source import. The raw addon, packaged loaders and browser bindings expose the same class. Private fields stay in Blood. Instance methods are synchronous and cannot reenter the same instance. Use a separate public record for data you pass between functions.
 
-A constructor can return the class directly, return `Result<Score, str>` as in [Score](../examples/constructors.blood), or declare one `fails` type. The same choices apply to external constructors. Declared failures throw `ERR_BLOOD_RESULT` without creating a handle. Existing instances remain usable and you can retry with different arguments.
+A [static method](../examples/static.blood) that takes and returns ordinary values can run on a worker. Use `/// @js async` or select its public name with `--async Total.sumValues` or `async: ["Total.sumValues"]`. The method accepts the same optional final `AbortSignal` as a free function. Use `/// @js await` to wait for a JavaScript callback.
+
+```js
+import { Total } from "./examples/static.blood"
+
+const sum = await Total.sumValues(Int32Array.of(20, 22))
+console.log(await Total.transform(sum, async (n) => n * 2)) // 84
+```
+
+Constructors and methods returning new instances stay synchronous. A constructor can return the class directly, return `Result<Score, str>` as in [Score](../examples/constructors.blood), or declare one `fails` type. The same choices apply to external constructors. Declared failures throw `ERR_BLOOD_RESULT` without creating a handle. Existing instances remain usable and you can retry with different arguments.
 
 A static method that returns its own class becomes a factory. An instance method can also return a new instance of the same class. Each result owns separate state, even after you dispose of the original. The binding uses the value returned by Blood without running `new` again.
 

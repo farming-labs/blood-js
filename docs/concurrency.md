@@ -25,7 +25,7 @@ The result is `Uint32Array(5) [ 1, 42, 42, 2, 1 ]`. Each value is the number of 
 
 **Scope.** The generated entry point provides `std.tasks.PoolTasks` around that call. A standalone file opts into the package's `.Scheduler` capability with the directive. An existing package also has to list `.Scheduler` in `package.blood`. Use `caps: [.Scheduler]` for a package that needs only that capability.
 
-The binding accepts a free function with `needs { std.tasks.Tasks }`. Additional services, synchronous exports, methods and callback arguments are rejected. Parallel tasks could otherwise race to write a callback's reply. Pass data into Blood and handle the returned Promise in JS. For a fallible function, put `fails { Fault }` after `needs { std.tasks.Tasks }`.
+Declare `needs { std.tasks.Tasks }` on a free function or a static method without class state. Additional services, synchronous exports, instance methods and callback arguments are rejected. Parallel tasks could otherwise race to write a callback's reply. Pass data into Blood and handle the returned Promise in JS. For a fallible function, put `fails { Fault }` after `needs { std.tasks.Tasks }`.
 
 **Scheduling.** `async` queues one native job on Node's worker pool. `tasks` lets that job use Blood's scheduler. The caller can also help run queued tasks during a join. Keep stack usage modest, and bound the number of rows in flight to avoid occupying all of Node's workers. Use `std.tasks.Tasks.width()` to check the configured width. This example targets native Node addons. WebAssembly builds reject `@js async`.
 

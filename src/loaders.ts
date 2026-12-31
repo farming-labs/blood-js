@@ -211,19 +211,29 @@ function memberResult(fn: BloodFunction) {
   return fn.member?.factory ? fn.member.owner : declaration(fn.result)
 }
 
-function externalFactory(methods: BloodFunction[], owner: string, indent: string) {
+function memberSignature(fn: BloodFunction, asyncNames?: ReadonlySet<string>) {
+  const async = asyncNames?.has(fn.name)
+  const result = fn.member?.kind === "new" ? fn.member.owner : memberResult(fn)
+  return `${signature(fn, async)}: ${async ? `globalThis.Promise<${result}>` : result}`
+}
+
+function externalFactory(
+  methods: BloodFunction[],
+  owner: string,
+  indent: string,
+  asyncNames?: ReadonlySet<string>,
+) {
   const pad = indent + "  "
   const fields = methods.map((fn) => {
     const member = fn.member!
     const factory = member.kind === "new"
     const name = factory ? "" : member.name
-    const result = factory ? owner : memberResult(fn)
-    return `${documentation(fn, pad)}${pad}${name}${signature(fn)}: ${result}\n`
+    return `${documentation(fn, pad)}${pad}${name}${memberSignature(fn, asyncNames)}\n`
   })
   return `{\n${fields.join("")}${pad}dispose($handle: ${owner}): void\n${indent}}\n`
 }
 
-function declarations(mod: BloodModule, wasm = false) {
+function declarations(mod: BloodModule, wasm = false, asyncNames?: ReadonlySet<string>) {
   const types = new Map<string, string>()
   if (mod.references)
     types.set(
@@ -287,7 +297,9 @@ function declarations(mod: BloodModule, wasm = false) {
       types.set(
         owner,
         `declare const ${brand}: unique symbol\nexport interface ${owner} { readonly [${brand}]: true }\n` +
-          (wasm ? "" : `export declare const ${owner}: ${externalFactory(group, owner, "")}`),
+          (wasm
+            ? ""
+            : `export declare const ${owner}: ${externalFactory(group, owner, "", asyncNames)}`),
       )
       continue
     }
@@ -301,9 +313,7 @@ function declarations(mod: BloodModule, wasm = false) {
         return [`${documentation(fn, "  ")}  ${member.name}${signature(fn)}: ${memberResult(fn)}`]
       if (wasm) return []
       if (member.kind === "new") return [`${documentation(fn, "  ")}  constructor${signature(fn)}`]
-      return [
-        `${documentation(fn, "  ")}  static ${member.name}${signature(fn)}: ${memberResult(fn)}`,
-      ]
+      return [`${documentation(fn, "  ")}  static ${member.name}${memberSignature(fn, asyncNames)}`]
     })
     methods.push("  dispose(): void", "  [globalThis.Symbol.dispose](): void")
     types.set(
@@ -337,7 +347,7 @@ export function renderDeclarations(
     })
     return `  readonly ${owner}: {\n${statics.join("\n")}\n  }\n`
   })
-  const declared = prefix.startsWith("export") ? declarations(mod) : undefined
+  const declared = prefix.startsWith("export") ? declarations(mod, false, asyncNames) : undefined
   const promise = declared?.types.has("Promise") ? "globalThis.Promise" : "Promise"
   return (
     (declared?.text ?? constructors.join("")) +

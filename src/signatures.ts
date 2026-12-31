@@ -1,5 +1,6 @@
 import {
   isNumeric,
+  needsInstance,
   isOpaque,
   isScalar,
   referenceNames,
@@ -582,7 +583,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     const start = tokens[cursor]?.start ?? source.length
     const owner = name("function")
     if (tasks && !async)
-      fail(start, "Use `@js async tasks` on a free function that needs `std.tasks.Tasks`.")
+      fail(start, "Use `@js async tasks` on a function that needs `std.tasks.Tasks`.")
     let id = owner
     let member: Member | undefined
     if (take(".")) {
@@ -590,11 +591,6 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       if (definitions.get(owner)?.kind !== "record" || !classNames.has(owner))
         error(`Declare a public struct and a ${owner}.new constructor before exporting a method.`)
       const prop = take("new") ? "new" : name("function")
-      if (async || awaited)
-        fail(
-          start,
-          "Remove `async` and `await` from class members. Use a free function for worker calls.",
-        )
       if (prop === "new" && alias) fail(start, "Remove the alias from this constructor.")
       const key = alias ?? prop
       const external = externals.has(owner)
@@ -706,7 +702,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         fail(start, "Use only scalar and slice arguments alongside a mutable slice.")
     }
     if (awaited && !params.some((p) => typeof p.type === "object" && p.type.kind === "callback"))
-      fail(start, "Use `@js await` only on a free function with callback parameters.")
+      fail(start, "Use `@js await` only on a function with callback parameters.")
     const returns = take("->")
     const resultType = returns && take("Result")
     if (resultType) expect("<")
@@ -720,6 +716,11 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       member.factory = true
       result = "u64"
     } else result = returns ? type("return", 0, params) : "()"
+    if ((async || awaited) && needsInstance(member))
+      fail(
+        start,
+        "Keep constructors, instance methods and factories synchronous. Use a static method without class state for worker calls.",
+      )
     let failure: BloodFunction["error"]
     if (resultType) {
       expect(",")

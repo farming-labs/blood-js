@@ -128,6 +128,10 @@ export interface Member {
   access?: "get" | "set"
 }
 
+export function needsInstance(member?: Member) {
+  return !!member && (member.kind !== "static" || !!member.factory)
+}
+
 export interface BloodFunction {
   name: string
   bloodName?: string

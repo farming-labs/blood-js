@@ -1,0 +1,19 @@
+namespace statistics
+
+pub struct Total { priv amount: i32 }
+
+pub fn Total.new(initial: i32) -> Total { Total { amount: initial } }
+pub fn Total.value(total: Total) -> i32 { total.amount }
+
+/// Sum an independent snapshot of the input.
+/// @js async name=sumValues
+pub fn Total.sum_values(items: [i32]) -> i32 {
+    let total = 0
+    for item in items { total += item }
+    total
+}
+
+/// @js await
+pub fn Total.transform(value: i32, apply: i32 -> i32) -> i32 {
+    apply(value)
+}

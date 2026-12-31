@@ -41,7 +41,7 @@ try {
 }
 ```
 
-In TypeScript, `Counter` also names the handle type. Only a handle of that type can go into `Counter.add`. Static functions declared without the owner argument remain ordinary functions on the factory. Use explicit methods for reads and writes. Property accessors, asynchronous methods and passing the owner as a plain record are unsupported.
+In TypeScript, `Counter` also names the handle type. Only a handle of that type can go into `Counter.add`. Static functions declared without the owner argument remain ordinary functions on the factory. Use explicit methods for reads and writes. Static methods that do not return a handle can [run on a worker](usage.md#keep-state-in-blood). Operations on an existing handle and calls creating a handle stay synchronous. Property accessors and passing the owner as a plain record are unsupported.
 
 ## Handle lifetime
 

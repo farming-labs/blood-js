@@ -37,7 +37,7 @@ A package.blood above the entry enables offline package and workspace resolution
                        Experimental Windows cross builds require BLOOD_WINDOWS_SDK.
                        ${targets.join(", ")}
       --wasm           Build a browser WebAssembly module instead of a Node addon
-      --async <name>   Run one export on a worker and return a Promise (repeatable)
+      --async <name>   Run a function or Class.method on a worker (repeatable)
       --watch          Rebuild after source or dependency edits. Restart Node to reload.
   -h, --help           Show this help
   -v, --version        Print the CLI version
