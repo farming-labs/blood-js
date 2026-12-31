@@ -29,6 +29,7 @@ A package.blood above the entry enables offline package and workspace resolution
   -o, --out-dir <dir>  Write the addon, loaders and types here (default dist)
       --release        Build optimized code
       --target <tag>   Native destination (default host). Linux cross builds use Zig.
+                       Experimental Android ARM64 builds require an Android NDK.
                        Experimental Windows cross builds require BLOOD_WINDOWS_SDK.
                        ${targets.join(", ")}
       --wasm           Build a browser WebAssembly module instead of a Node addon

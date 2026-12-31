@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process"
-import { existsSync, readFileSync, writeFileSync } from "node:fs"
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { delimiter, dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -122,6 +122,11 @@ function nodeHeaders(): string {
 
 export function platformTag(): NativeTarget {
   const { platform, arch } = process
+  if (platform === "android")
+    throw new BuildError(
+      "ERR_BLOOD_TARGET",
+      "Build Android ARM64 addons on macOS or Linux with --target android-arm64 and ANDROID_NDK_HOME.",
+    )
   if (platform === "win32")
     throw new BuildError(
       "ERR_BLOOD_TARGET",
@@ -222,6 +227,78 @@ function compileIntelMac(cwd: string, dir: string, args: string[], release: bool
       "Blood did not supply the Intel macOS link inputs. Check the Blood version and BLOOD_CC.",
     )
   return target
+}
+
+function androidTools() {
+  const env = process.env
+  const configured = env.ANDROID_NDK_HOME || env.ANDROID_NDK_ROOT
+  const sdk = env.ANDROID_HOME || env.ANDROID_SDK_ROOT
+  const hint = "Set ANDROID_NDK_HOME to a complete Android NDK with ARM64 API 28 support."
+  let ndk = configured && resolve(configured)
+  if (!ndk && sdk) {
+    const versions = resolve(sdk, "ndk")
+    const roots = existsSync(versions)
+      ? readdirSync(versions, { withFileTypes: true })
+          .filter((item) => item.isDirectory() && !item.name.startsWith("."))
+          .map((item) => join(versions, item.name))
+      : []
+    const bundle = resolve(sdk, "ndk-bundle")
+    if (existsSync(bundle)) roots.push(bundle)
+    if (roots.length > 1)
+      throw new BuildError("ERR_BLOOD_TARGET", `Found multiple NDKs in ${sdk}. ${hint}`)
+    ndk = roots[0]
+  }
+  if (!ndk) throw new BuildError("ERR_BLOOD_TARGET", hint)
+  const host = process.platform === "darwin" ? "darwin-x86_64" : "linux-x86_64"
+  const base = join(ndk, "toolchains/llvm/prebuilt", host)
+  const bin = join(base, "bin")
+  const libs = join(base, "sysroot/usr/lib/aarch64-linux-android/28")
+  const required = [
+    join(bin, "clang"),
+    join(bin, "ld.lld"),
+    join(libs, "crtbegin_so.o"),
+    join(libs, "libc.so"),
+  ]
+  const missing = required.filter((file) => !existsSync(file))
+  if (missing.length)
+    throw new BuildError("ERR_BLOOD_TARGET", `Missing ${missing.join(", ")}. ${hint}`)
+  return { ndk, bin }
+}
+
+function compileAndroid(cwd: string, dir: string, args: string[], release: boolean) {
+  const { ndk, bin } = androidTools()
+  const driver = join(cwd, "clang")
+  writeFileSync(driver, readFileSync(join(native, "android-arm64.sh")), { flag: "wx", mode: 0o700 })
+  compileBlood(
+    dir,
+    [
+      ...args,
+      release ? "--release" : "--dev",
+      "--lto",
+      "off",
+      "--target",
+      "aarch64-linux-android",
+      "--emit",
+      "cdylib",
+      "--emit-header",
+      join(cwd, "bridge.h"),
+      "-o",
+      join(cwd, "bridge.so"),
+    ],
+    {
+      ANDROID_NDK_HOME: ndk,
+      BLOOD_JS_NDK_BIN: bin,
+      BLOOD_LLVM_BIN: bin,
+      BLOOD_CC: driver,
+      BLOOD_DIRECT_LD: "0",
+    },
+  )
+  if (!existsSync(join(cwd, "bridge.o")) || !existsSync(join(cwd, "bridge.h")))
+    throw new BuildError(
+      "ERR_BLOOD_TARGET",
+      "Blood did not supply the Android link inputs. Check the Blood version and ANDROID_NDK_HOME.",
+    )
+  return join(bin, "clang")
 }
 
 function compileWindows(
@@ -376,8 +453,16 @@ export function compileNative(
     )
     return verifyTarget(binary, target)
   }
+  const androidCC =
+    target === "android-arm64" ? compileAndroid(cwd, bloodDir, args, release) : undefined
   const ccArgs: string[] = []
-  if (intelMac) {
+  if (androidCC) {
+    ccArgs.push(
+      "--target=aarch64-unknown-linux-android28",
+      "-Wl,-z,max-page-size=16384",
+      "-Wl,--gc-sections",
+    )
+  } else if (intelMac) {
     ccArgs.push(compileIntelMac(cwd, bloodDir, args, release), "-Wl,-fatal_warnings")
   } else {
     compileBlood(bloodDir, [
@@ -394,7 +479,9 @@ export function compileNative(
   }
   if (linuxCross) {
     ccArgs.push("cc", "-target", `${arch}-linux-${libc === "gnu" ? "gnu.2.28" : "musl"}`)
-    // Zig does not accept --exclude-libs. Only Node's two registration symbols are public.
+  }
+  if (linuxCross || androidCC) {
+    // Only Node's two registration symbols are public.
     writeFileSync(
       join(cwd, "exports.map"),
       "{ global: napi_register_module_v1; node_api_module_get_api_version_v1; local: *; };\n",
@@ -410,13 +497,13 @@ export function compileNative(
       ]
     : [
         "-shared",
-        linuxCross ? "-Wl,--version-script=exports.map" : "-Wl,--exclude-libs,ALL",
-        "-pthread",
+        linuxCross || androidCC ? "-Wl,--version-script=exports.map" : "-Wl,--exclude-libs,ALL",
+        ...(androidCC ? [] : ["-pthread"]),
         "-ldl",
         "-lm",
       ]
   tool(
-    linuxCross ? zig : executable(process.env.CC ?? "cc"),
+    linuxCross ? zig : (androidCC ?? executable(process.env.CC ?? "cc")),
     [
       ...ccArgs,
       "-std=c11",
@@ -429,13 +516,17 @@ export function compileNative(
       "-I",
       native,
       "addon.c",
-      intelMac ? "bridge.o" : "libbridge.a",
+      intelMac || androidCC ? "bridge.o" : "libbridge.a",
       ...linking,
       "-o",
       binary,
     ],
     cwd,
-    linuxCross ? hint : "Install a C compiler or set CC to its path.",
+    linuxCross
+      ? hint
+      : androidCC
+        ? "Check the NDK compiler in ANDROID_NDK_HOME."
+        : "Install a C compiler or set CC to its path.",
   )
   verifyTarget(binary, target)
 }

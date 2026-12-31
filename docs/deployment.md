@@ -2,7 +2,7 @@
 
 ## Set up the builder
 
-Start on Apple silicon or Linux x64 or arm64 with glibc. Build for [Intel macOS](#build-for-intel-macos) on a Mac. Cross-compile for [Linux](#cross-compile-for-linux) with Zig or try [experimental Windows x64 and ARM64 builds](windows.md) with a prepared SDK. Check the [workflow](../.github/workflows/ci.yml) and its [results](https://github.com/farming-labs/blood-js/actions/workflows/ci.yml) before choosing an image.
+Start on Apple silicon or Linux x64 or arm64 with glibc. Build for [Intel macOS](#build-for-intel-macos) on a Mac. Cross-compile for [Linux](#cross-compile-for-linux) with Zig. Experimental destinations include [Android ARM64](android.md) with a local NDK and [Windows x64 and ARM64](windows.md) with a prepared SDK. Check the [workflow](../.github/workflows/ci.yml) and its [results](https://github.com/farming-labs/blood-js/actions/workflows/ci.yml) before choosing an image.
 
 1. Install Node.js with its development headers. Use Node 22.15 or newer on the 22.x line, or Node 23.5 or newer. Use pnpm 10.9 to work on this repository.
 2. Install [Blood 0.0.27](https://github.com/anomalyco/blood/releases/tag/v0.0.27) with its matching standard library. Check `blood --version`. The builder checks `BLOOD_BIN`, then `PATH`, then `~/.blood/bin/blood`.
@@ -160,7 +160,7 @@ Run `pnpm typecheck`, `pnpm lint`, `pnpm format:check` and `pnpm test`. Tests co
 | `ERR_BLOOD_ENTRY`   | Check the source path and read permissions.                                                           |
 | `ERR_BLOOD_OUTPUT`  | Use a dedicated output directory. The builder refuses unrelated files, links and mismatched binaries. |
 | `ERR_NODE_HEADERS`  | Point `NODE_INCLUDE_DIR` at the directory containing `node_api.h`.                                    |
-| `ERR_BLOOD_TARGET`  | Check `--target`, the builder OS and the destination SDK. For Windows, set `BLOOD_WINDOWS_SDK`.       |
+| `ERR_BLOOD_TARGET`  | Check `--target` and the SDK. Set `ANDROID_NDK_HOME` for Android or `BLOOD_WINDOWS_SDK` for Windows.  |
 | `ERR_BLOOD_TOOL`    | Check the executable paths for Blood and the C compiler.                                              |
 | `ERR_BLOOD_PROJECT` | Check the workspace members, capabilities and lockfile in the [package guide](projects.md).           |
 | `ERR_BLOOD_VALUE`   | Use a `JSValue` from this invocation. Return the original value instead of saving its slot.           |

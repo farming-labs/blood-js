@@ -211,6 +211,7 @@ test("a foreign header fixture tests packaging order and never executes as an ad
 
 test("the combined loader selects precisely one matching target or fails closed", () => {
   const binaries = {
+    "android-arm64": "math.android-arm64.node",
     "darwin-arm64": "math.darwin-arm64.node",
     "darwin-x64": "math.darwin-x64.node",
     "win32-arm64": "math.win32-arm64.node",
@@ -224,6 +225,8 @@ test("the combined loader selects precisely one matching target or fails closed"
   for (const [platform, arch, glibc, expected, sharedObjects] of [
     ["linux", "arm64", "2.39", "linux-arm64-gnu"],
     ["linux", "x64", "2.31", "linux-x64-gnu"],
+    ["android", "arm64", undefined, "android-arm64"],
+    ["android", "x64"],
     ["darwin", "arm64", undefined, "darwin-arm64"],
     ["linux", "x64", undefined, "linux-x64-musl", ["/lib/ld-musl-x86_64.so.1"]],
     ["linux", "arm64", undefined, "linux-arm64-musl", ["/lib/libc.musl-aarch64.so.1"]],

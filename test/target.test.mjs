@@ -16,7 +16,16 @@ test("native target selection rejects unsupported or incompatible requests befor
   const dir = mkdtempSync(join(tmpdir(), "blood-target-"))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const options = { entry, outDir: join(dir, "result") }
-  for (const target of ["linux-x64", "linux-ia32-gnu", "win32-ia32", "../bad", null, 42, ""]) {
+  for (const target of [
+    "linux-x64",
+    "linux-ia32-gnu",
+    "win32-ia32",
+    "android-x64",
+    "../bad",
+    null,
+    42,
+    "",
+  ]) {
     assert.throws(() => build({ ...options, target }), { code: "ERR_BLOOD_TARGET" })
   }
   assert.throws(() => buildWasm({ ...options, target: platformTag() }), {

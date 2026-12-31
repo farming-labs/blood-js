@@ -1,4 +1,5 @@
 export const targets = [
+  "android-arm64",
   "darwin-arm64",
   "darwin-x64",
   "win32-x64",
@@ -29,24 +30,43 @@ export function linuxLibc(report?: {
 }
 
 // The loader uses program headers even when debugging and section information is stripped.
-function dependencies(data: Buffer) {
-  if (data.length < 64 || data.readUInt16LE(54) !== 56) return []
+function elfTarget(data: Buffer, machine: number): NativeTarget | undefined {
+  if (data.length < 64 || data.readUInt16LE(54) !== 56) return
   const offset = (at: number) => Number(data.readBigUInt64LE(at))
   const start = offset(32),
     count = data.readUInt16LE(56)
-  if (start < 64 || start + 56 * count > data.length) return []
+  if (start < 64 || start + 56 * count > data.length) return
   const segments = []
   let dynamic
+  let android = false
   for (let i = 0; i < count; i++) {
     const p = start + 56 * i
     const type = data.readUInt32LE(p)
-    if (type !== 1 && type !== 2) continue
+    if (type !== 1 && type !== 2 && type !== 4) continue
     const segment = { offset: offset(p + 8), address: offset(p + 16), size: offset(p + 32) }
-    if (segment.offset + segment.size > data.length) return []
+    if (segment.offset + segment.size > data.length) return
     if (type === 1) segments.push(segment)
-    else dynamic = segment
+    else if (type === 2) dynamic = segment
+    else {
+      // Bionic and musl both use libc.so. The NDK records Android's API level in PT_NOTE.
+      const end = segment.offset + segment.size
+      for (let note = segment.offset; note < end;) {
+        if (note + 12 > end) return
+        const namesz = data.readUInt32LE(note)
+        const descsz = data.readUInt32LE(note + 4)
+        const type = data.readUInt32LE(note + 8)
+        const name = note + 12
+        const desc = name + Math.ceil(namesz / 4) * 4
+        note = desc + Math.ceil(descsz / 4) * 4
+        if (note > end) return
+        if (namesz === 8 && data.toString("latin1", name, name + 8) === "Android\0") {
+          if (android || type !== 1 || descsz < 4 || data.readUInt32LE(desc) !== 28) return
+          android = true
+        }
+      }
+    }
   }
-  if (!dynamic) return []
+  if (!dynamic) return
   const names = []
   let address = 0,
     size = 0
@@ -59,17 +79,27 @@ function dependencies(data: Buffer) {
     if (tag === 10) size = value
   }
   const load = segments.find((s) => address >= s.address && address + size <= s.address + s.size)
-  if (!load || !address || !size) return []
+  if (!load || !address || !size) return
   const base = load.offset + (address - load.address)
   const strings = data.subarray(base, base + size)
-  const result = []
+  const libs = []
   for (const index of names) {
-    if (index >= size) return []
+    if (index >= size) return
     const end = strings.indexOf(0, index)
-    if (end < 0) return []
-    result.push(strings.toString("utf8", index, end))
+    if (end < 0) return
+    libs.push(strings.toString("utf8", index, end))
   }
-  return result
+  const glibc = libs.includes("libc.so.6")
+  const musl = libs.includes(machine === 62 ? "libc.musl-x86_64.so.1" : "libc.musl-aarch64.so.1")
+  const libc = libs.includes("libc.so")
+  if (android) {
+    if (machine === 183 && libc && !glibc && !musl) return "android-arm64"
+    return
+  }
+  // An Android binary with a missing ABI note must not select the musl loader.
+  if (libc && (libs.includes("libdl.so") || libs.includes("libm.so"))) return
+  if (glibc === (musl || libc)) return
+  return `linux-${machine === 62 ? "x64" : "arm64"}-${glibc ? "gnu" : "musl"}`
 }
 
 // Inspect the on-disk PE tables without loading a binary built for another host.
@@ -181,11 +211,5 @@ export function targetOf(bytes: Uint8Array): NativeTarget | undefined {
     return
   const machine = data.readUInt16LE(18)
   if (machine !== 62 && machine !== 183) return
-  const libs = dependencies(data)
-  const glibc = libs.includes("libc.so.6")
-  const musl =
-    libs.includes("libc.so") ||
-    libs.includes(machine === 62 ? "libc.musl-x86_64.so.1" : "libc.musl-aarch64.so.1")
-  if (glibc === musl) return
-  return `linux-${machine === 62 ? "x64" : "arm64"}-${glibc ? "gnu" : "musl"}`
+  return elfTarget(data, machine)
 }
