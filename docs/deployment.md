@@ -13,6 +13,19 @@ Native builds use the Blood compiler's generic CPU selection unless you set `BLO
 
 ### Use the CLI in another project
 
+Use npm to install the builder from [GitHub Releases](https://github.com/farming-labs/blood-js/releases). The CLI runs inside your project.
+
+```sh
+npm install -D https://github.com/farming-labs/blood-js/releases/download/v0.2.0/blood-js-0.2.0.tgz
+npx blood-js new math
+npx blood-js build math/src/lib.blood --release -o math/dist
+node --test math/test.mjs
+```
+
+To upgrade, install the tarball URL for the new version. To remove the builder, run `npm uninstall blood-js`. The generated addon continues to work on its own.
+
+### Install a signed release
+
 Download `blood-js-0.2.0.tgz` and `SHA256SUMS` from [GitHub Releases](https://github.com/farming-labs/blood-js/releases) into your app directory. Verify the checksum before installing the builder as a development dependency.
 
 ```sh
@@ -20,17 +33,9 @@ grep '  blood-js-0\.2\.0\.tgz$' SHA256SUMS | shasum -a 256 -c - &&
   pnpm add -D ./blood-js-0.2.0.tgz
 ```
 
-Create, build and test an addon.
-
-```sh
-pnpm exec blood-js new math
-pnpm exec blood-js build math/src/lib.blood --release -o math/dist
-node --test math/test.mjs
-```
-
 To try local changes, run `pnpm pack --pack-destination /tmp` in the builder repository and install the printed tarball path in the app. The builder includes compiled modules, declarations, native headers and build scripts. It excludes generated addons. When adding a module or native file, update `files` in [package.json](../package.json) and run the [tarball test](../test/pack.test.mjs).
 
-To upgrade, verify and install the new tarball. To remove the builder, run `pnpm remove blood-js`. The generated package continues to work on its own.
+For pnpm upgrades, verify and install the new tarball. Run `pnpm remove blood-js` to uninstall.
 
 ## Deploy just the addon
 
