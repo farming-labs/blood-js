@@ -26,7 +26,6 @@ test("only plain synchronous input views can skip staging", () => {
     generate(copy, ["copy"]),
     generate(callback),
     generate(getter),
-    generate(vector, ["vector"]),
     generate(callback.replace("[u8]", "Vec<u8>").replace("data.to_vec()", "data.clone()")),
     generate(getter.replace("[u8]", "Vec<u8>").replace("data.to_vec()", "data.clone()")),
   ]) {
@@ -42,7 +41,9 @@ test("Blood copies ordinary and optional vectors once from the selected numeric 
     assert.match(code, /bj_borrow_array\(env, argv\[0\]/)
     assert.doesNotMatch(code, /bj_read_array|free\(v0\.data\)/)
     assert.equal(renderBridge(mod).bridge.match(/\.to_vec\(\)/g)?.length, 1)
-    assert.match(renderAddon(mod, new Set(["f"])), /bj_read_array\(env, argv\[0\]/)
+    const worker = renderAddon(mod, new Set(["f"]))
+    assert.match(worker, /bj_capture_\w+\(env, argv\[0\]/)
+    assert.doesNotMatch(worker, /bj_borrow_array|bj_read_array/)
   }
 })
 

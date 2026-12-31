@@ -276,6 +276,11 @@ export function exportedNames(mod: BloodModule) {
   if (mod.references) names.push(...referenceNames)
   return names
 }
+
+export function snapshotElement(value: Leaf) {
+  return value.owned && !value.encoding && !value.view ? value.element : undefined
+}
+
 export function externalElements(mod: BloodModule) {
   return new Set(mod.functions.flatMap((fn) => (fn.externalElement ? [fn.externalElement] : [])))
 }

@@ -141,13 +141,20 @@ export function platformTag(): NativeTarget {
   )
 }
 
-function prepare(cwd: string, mod: BloodModule, source: string, wasm: boolean, project?: Project) {
+function prepare(
+  cwd: string,
+  mod: BloodModule,
+  source: string,
+  wasm: boolean,
+  project?: Project,
+  asyncNames?: ReadonlySet<string>,
+) {
   if (project && mod.functions.some((fn) => fn.tasks) && !project.caps.includes("Scheduler"))
     throw new BuildError(
       "ERR_BLOOD_PROJECT",
       "Add .Scheduler to the package.blood caps for @js async tasks.",
     )
-  const { manifest, bridge } = renderBridge(mod, wasm, project)
+  const { manifest, bridge } = renderBridge(mod, wasm, project, asyncNames)
   const dir = project?.adapter ?? cwd
   writeFileSync(join(dir, "package.blood"), manifest)
   if (!project) writeFileSync(join(dir, "entry.blood"), source)
@@ -436,7 +443,7 @@ export function compileNative(
   const arch = target.includes("-arm64") ? "aarch64" : "x86_64"
   const libc = target.endsWith("-musl") ? "musl" : "gnu"
   const headers = nodeHeaders()
-  prepare(cwd, mod, source, false, project)
+  prepare(cwd, mod, source, false, project, asyncNames)
   writeFileSync(join(cwd, "addon.c"), renderAddon(mod, asyncNames))
   const bloodDir = project?.cwd ?? cwd
   const args = [project?.name ?? mod.namespace, ...(project ? ["--frozen"] : [])]

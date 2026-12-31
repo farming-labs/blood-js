@@ -5,6 +5,22 @@
 #include "dispatch.h"
 #include <string.h>
 
+// The task owns either a shared Blood vector or a private C copy until the worker takes it.
+#define BJ_CAPTURE(tag, type, kind, description)                                             \
+    static bool bj_capture_##tag(napi_env env, napi_value value, const char *name,             \
+                                 bj_bytes *fallback, uint64_t *owner) {                       \
+        bj_bytes view;                                                                       \
+        if (!bj_borrow_array(env, value, name, &view, kind, sizeof(type), description))       \
+            return false;                                                                    \
+        if (!view.len) return true;                                                          \
+        *owner = bj_snapshot_##tag(view.data, view.len);                                      \
+        if (blood_last_trap_code() != 0) {                                                   \
+            napi_throw_error(env, "ERR_BLOOD_TRAP", blood_last_trap_msg());                   \
+            return false;                                                                    \
+        }                                                                                    \
+        return *owner || bj_copy_array(env, view, sizeof(type), fallback);                    \
+    }
+
 // Each generated call stores this as its first member, followed by owned arguments and output.
 typedef struct {
     napi_deferred deferred;

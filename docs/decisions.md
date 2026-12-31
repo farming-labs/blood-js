@@ -269,3 +269,11 @@
 **Scope.** Ask Blood for writable storage before moving the vector into its shared box. A move transfers the vector's backing allocation. Keep the view separate from the native copy slot. Return the handle through the native function result. Only a nonzero handle permits Node to use the view. On a trap or failed allocation, never read or free the provisional pointer. An exhausted table still uses the independent native copy. Release either owner exactly once. WebAssembly and ordinary results keep the existing paths.
 
 **Verification.** Inspect both sides of the generated call for a single ownership transfer. Test writable constants, held subviews, more live results than available handles, rejected calls, worker teardown, typed arrays and packed consumers. Compare the release addon with the previous implementation and the Rust fixture.
+
+## D033. Move a private vector snapshot to the worker.
+
+**Problem.** A worker needs a snapshot before JavaScript can mutate or detach a view. For numeric vector parameters the C adapter copies the full input, then the worker copies that allocation into Blood. Both allocations stay live while the function runs.
+
+**Scope.** Construct a private numeric vector at the time the adapter reads the argument. Use a shared Blood handle to transfer the vector to the worker. The worker consumes it once. Keep ownership in the task until then, including on failed validation, abort and teardown. For an empty view pass an empty slice. If Blood cannot issue a handle, keep the existing native snapshot and reconstruct the vector on the worker. Propagate traps. Preserve the separate paths for slices, text conversions, byte containers and synchronous calls.
+
+**Verification.** Inspect generated code and test ordinary, optional and moved vectors through both async selection paths. Verify immediate mutation and detachment, overlapping views, rejection, cancellation before and after queueing, exhausted handles, traps, worker shutdown and an installed package. Compare the same offset input using the earlier release build and a worker that takes a single owned copy in Rust.

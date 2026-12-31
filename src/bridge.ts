@@ -4,6 +4,8 @@ import {
   isOpaque,
   classes,
   externalElements,
+  snapshotElement,
+  type Numeric,
   type Binding,
   type BloodModule,
   type Shape,
@@ -25,6 +27,7 @@ function wrapper(
   callbacks: Imports,
   lists: Map<string, { name: string; source: string }>,
   wasm: boolean,
+  snapshots?: Set<Numeric>,
 ): string {
   // Blood resolves locals before namespace-qualified names.
   const prefix = namespace.startsWith("bj_") ? "js_" : "bj_"
@@ -121,7 +124,13 @@ function wrapper(
         `let ${expression} = std.bytes.to_str(${arg}) catch { _ => { assert false; "" } }`,
       )
     } else if (type === "array" && value.owned) {
-      expression = `${arg}.to_vec()`
+      const snapshot = snapshots && snapshotElement(value)
+      if (snapshot) {
+        snapshots.add(snapshot)
+        const handle = local("snapshot")
+        params.push(`mut ${handle}: u64`)
+        expression = `blood_js_take_${snapshot}(${arg}, mut ${handle})`
+      } else expression = `${arg}.to_vec()`
     } else if (enumeration) {
       const name = namespace + "." + enumeration.name
       const variants = enumeration.variants.map((variant, i) => `${i} => ${name}.${variant}`)
@@ -279,12 +288,23 @@ export function renderBridge(
   mod: BloodModule,
   wasm = false,
   project?: { name: string; dependency: string; caps: string[] },
+  asyncNames?: ReadonlySet<string>,
 ): { manifest: string; bridge: string } {
   const imports: Imports = new Map()
   const callbacks: Imports = new Map()
   const lists = new Map<string, { name: string; source: string }>()
+  const snapshots = new Set<Numeric>()
   const wrappers = mod.functions.map((fn, i) =>
-    wrapper(binding(fn), i, mod.namespace, imports, callbacks, lists, wasm),
+    wrapper(
+      binding(fn),
+      i,
+      mod.namespace,
+      imports,
+      callbacks,
+      lists,
+      wasm,
+      !wasm && (asyncNames?.has(fn.name) ?? fn.async) ? snapshots : undefined,
+    ),
   )
   const symbols = mod.functions.map((_, i) => `bj_fn_${i}`)
   const sections = [`namespace ${mod.namespace}.blood_js_bridge`]
@@ -300,17 +320,36 @@ export function renderBridge(
 }`,
     )
   }
-  if (!wasm)
-    for (const element of externalElements(mod)) {
-      imports.set(`write_${element}`, `context: u64, data: [${element}]`)
-      imports.set(`view_${element}`, `context: u64, mut bytes: [${element}]`)
-      symbols.push(`bj_vector_drop_${element}`)
-      wrappers.push(`@export("bj_vector_drop_${element}")
-pub fn blood_js_drop_${element}(owner: u64) -> bool {
-    std.hot.try_box_drop<Vec<${element}>>(owner)
+  for (const element of snapshots) {
+    symbols.push(`bj_snapshot_${element}`)
+    wrappers.push(`@export("bj_snapshot_${element}")
+pub fn blood_js_snapshot_${element}(data: [${element}]) -> u64 {
+    match std.hot.try_box_new_shared<Vec<${element}>>(data.to_vec()) {
+        .Ok(handle) => handle,
+        .Err(_) => 0u64,
+    }
 }
 
-priv fn blood_js_publish_${element}(context: u64, move data: Vec<${element}>) -> u64 needs { BloodJsOutput } {
+priv fn blood_js_take_${element}(fallback: [${element}], mut handle: u64) -> Vec<${element}> {
+    if handle == 0u64 { return fallback.to_vec() }
+    match std.hot.try_box_into_inner<Vec<${element}>>(handle) {
+        .Some(data) => { handle = 0u64; data },
+        .None => { assert false; std.Vec.new<${element}>() },
+    }
+}`)
+  }
+  const external = wasm ? new Set<Numeric>() : externalElements(mod)
+  for (const element of new Set([...snapshots, ...external])) {
+    symbols.push(`bj_vector_drop_${element}`)
+    wrappers.push(`@export("bj_vector_drop_${element}")
+pub fn blood_js_drop_${element}(owner: u64) -> bool {
+    std.hot.try_box_drop<Vec<${element}>>(owner)
+}`)
+  }
+  for (const element of external) {
+    imports.set(`write_${element}`, `context: u64, data: [${element}]`)
+    imports.set(`view_${element}`, `context: u64, mut bytes: [${element}]`)
+    wrappers.push(`priv fn blood_js_publish_${element}(context: u64, move data: Vec<${element}>) -> u64 needs { BloodJsOutput } {
     if data.len() == 0u64 { return 0u64 }
     BloodJsOutput.view_${element}(context, mut data)
     match std.hot.try_box_new_shared<Vec<${element}>>(move data) {
@@ -318,7 +357,7 @@ priv fn blood_js_publish_${element}(context: u64, move data: Vec<${element}>) ->
         .Err(original) => { BloodJsOutput.write_${element}(context, original); 0u64 },
     }
 }`)
-    }
+  }
   if (imports.size) {
     const methods = Array.from(imports, ([name, params]) => {
       symbols.push("bj_" + name)

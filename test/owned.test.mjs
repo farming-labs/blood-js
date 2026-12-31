@@ -68,6 +68,8 @@ test("external results own live writable bytes and retain subviews across collec
       `
 pub fn plain(bytes:[u8]) -> Vec<u8> { bytes.to_vec() }
 /// @js external
+pub fn queued(move bytes: Vec<u8>) -> Vec<u8> { bytes }
+/// @js external
 pub fn literal() -> Vec<u8> {
     let out = std.Vec.new<u8>()
     out.push(42u8)
@@ -85,7 +87,7 @@ pub fn change(bytes:[u8]) -> Vec<u8> {
 }
 `,
   )
-  const result = build({ entry, release: true, outDir: join(root, "native") })
+  const result = build({ entry, release: true, async: ["queued"], outDir: join(root, "native") })
   const direct = require(result.binary)
   const esm = await import(pathToFileURL(result.esm))
   assert.equal(require(result.cjs).copy, direct.copy)
@@ -124,10 +126,13 @@ pub fn change(bytes:[u8]) -> Vec<u8> {
   assert.deepEqual(returned, Uint8Array.of(1, 2, 3))
   execFileSync(process.execPath, [
     "--expose-gc",
+    "--input-type=module",
     "-e",
     `
+    import {createRequire} from "node:module"
+    const require=createRequire(import.meta.url)
     const assert=require("node:assert/strict")
-    const {copy}=require(process.argv[1])
+    const {copy,queued}=require(process.argv[1])
     const {isMarkedAsUntransferable}=require("node:worker_threads")
     const bytes=Buffer.alloc(4)
     const live=Array.from({length:65537},(_,i)=>{
@@ -137,6 +142,12 @@ pub fn change(bytes:[u8]) -> Vec<u8> {
     assert.ok(isMarkedAsUntransferable(live.at(-1).buffer))
     global.gc()
     for (const [i,buf] of live.entries()) assert.equal(buf.readUInt32LE(),i)
+    const input=Buffer.of(1,20,22,3).subarray(1,3)
+    const pending=queued(input)
+    input.fill(0)
+    const result=await pending
+    assert.deepEqual(result,Buffer.of(20,22))
+    assert.ok(isMarkedAsUntransferable(result.buffer))
     live.length=0
     const view=copy(Buffer.alloc(1048576,93)).subarray(4,-4)
     for(let i=0;i<30;i++) {

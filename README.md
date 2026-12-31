@@ -118,7 +118,7 @@ console.log(result.binary, result.exports)
 
 ## Which calls run asynchronously?
 
-By default the caller waits for Blood to finish. Select CPU-intensive exports with `--async name` once per function. These functions and exports marked `@js async` return Promises. The addon validates arguments and copies input buffers before queueing work on [Node's worker pool](https://nodejs.org/api/n-api.html#simple-asynchronous-operations). The worker calls Blood and records the result or trap. Node resolves or rejects the Promise on the JavaScript thread.
+By default the caller waits for Blood to finish. Select CPU-intensive exports with `--async name` once per function. These functions and exports marked `@js async` return Promises. The addon validates arguments and copies input buffers before queueing work on [Node's worker pool](https://nodejs.org/api/n-api.html#simple-asynchronous-operations). For a numeric `Vec<T>`, the adapter builds the private vector before queueing. The worker takes ownership of it. If all shared handles are busy, the worker builds its vector from a native snapshot. The worker calls Blood and records the result or trap. Node resolves or rejects the Promise on the JavaScript thread.
 
 Node shares its pool with other work, including file I/O. For a CPU job that can split work across Blood threads, mark a free function with `/// @js async tasks` and declare `needs { std.tasks.Tasks }`. The [scheduler example](docs/concurrency.md) computes a row with `std.tasks.par_map`. A package must grant `.Scheduler`. Set `BLOOD_THREADS` before launching Node. For callbacks that need to wait for JS I/O, use [`@js await`](#await-javascript-from-blood).
 

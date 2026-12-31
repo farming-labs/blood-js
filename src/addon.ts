@@ -2,6 +2,8 @@ import {
   binding,
   classes,
   externalElements,
+  snapshotElement,
+  type Numeric,
   direct,
   numeric,
   isOpaque,
@@ -123,6 +125,7 @@ function renderFunction(
   async: boolean,
   bridges: Map<string, string>,
   lists: Map<string, string>,
+  snapshots: Set<Numeric>,
 ): string {
   function list(value: Leaf) {
     const spec = listSpec({ ...value, optional: false })
@@ -240,7 +243,14 @@ function renderFunction(
       fields.push(`char ${ref}_utf8[BJ_LOCAL_STR_CAPACITY];`)
       read = `bj_read_local_str(${params}, ${ref}_utf8)`
     }
-    if (element) {
+    const snapshot = async && snapshotElement(value)
+    let handle: string | undefined
+    if (snapshot) {
+      snapshots.add(snapshot)
+      handle = field("uint64_t")
+      read = `bj_capture_${snapshot}(${params}, &${handle})`
+      cleanup.push(`if (${handle}) bj_vector_drop_${snapshot}(${handle});`)
+    } else if (element) {
       const [c, js, kind] = numeric[element]
       read = `bj_${borrow ? "borrow" : "read"}_array(${params}, ${kind}, sizeof(${c}), "a ${js}")`
     }
@@ -274,6 +284,7 @@ function renderFunction(
       if (local) cleanup.push(`if (${ref}.data != ${ref}_utf8) free(${ref}.data);`)
       else if (!borrow) cleanup.push(`free(${ref}.data);`)
       args.push(ref + ".data", ref + ".len")
+      if (handle) args.push("&" + handle)
     } else args.push(ref)
   }
   for (const [i, param] of fn.params.entries())
@@ -446,8 +457,9 @@ export function renderAddon(
 ): string {
   const bridges = new Map<string, string>()
   const lists = new Map<string, string>()
+  const snapshots = new Set<Numeric>()
   const callbacks = mod.functions.map((fn, i) =>
-    renderFunction(binding(fn), i, asyncNames.has(fn.name), bridges, lists),
+    renderFunction(binding(fn), i, asyncNames.has(fn.name), bridges, lists, snapshots),
   )
   // The Windows compiler needs Blood's imports at link time, before it emits bridge.h.
   const imports = [...bridges.values()].join("\n\n")
@@ -517,6 +529,10 @@ ${Array.from(lists, ([spec, name]) => `static const bj_list_spec ${name} = ${spe
 ${owners.length ? '#include "class.h"' : ""}
 ${mod.functions.flatMap(({ member }) => (member?.kind === "new" ? [`static const bj_class bj_type_${member.owner} = { .drop = bj_drop_${member.owner}, .external = ${!!member.external} };`] : [])).join("\n")}
 ${asyncNames.size ? '#include "async.h"' : ""}
+${Array.from(snapshots, (element) => {
+  const [c, js, kind] = numeric[element]
+  return `BJ_CAPTURE(${element}, ${c}, ${kind}, "a ${js}")`
+}).join("\n")}
 
 ${bridges.size ? '#include "callback.h"' : ""}
 ${imports}
