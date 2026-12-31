@@ -160,6 +160,7 @@ function renderFunction(
   if (method) args.push("instance->handle")
   const cleanup: string[] = []
   let localStrings = 0
+  let captureView = false
   let opaque = false
   function table() {
     opaque = true
@@ -225,7 +226,8 @@ function renderFunction(
     if (type === "()") throw new TypeError("A unit parameter has no runtime value.")
     const bytes = type === "str" || type === "array"
     const ref = field(bytes ? "bj_bytes" : scalarCType(type))
-    const params = `env, ${source}, "${path}", &${ref}`
+    const snapshot = async && snapshotElement(value)
+    const params = `env, ${source}, "${path}", &${snapshot ? "view" : ref}`
     let read = value.opaque
       ? `bj_read_opaque(${params}, ${table()}, BJ_${value.opaque})`
       : `bj_read_${type}(${params})`
@@ -233,8 +235,8 @@ function renderFunction(
     if (value.json)
       read = `bj_read_json(${params}, ${jsonKind(value.json.element)}, ${value.json.depth})`
     if (value.list) read = `bj_read_list(${params}, ${list(value)}, ${table()})`
-    // Blood initializes each Vec from the slice. Byte wrappers use separate readers.
-    const borrow = canBorrow && element && !value.view
+    // A worker's temporary view lives only until capture in this same check.
+    const borrow = canBorrow && element
     if (mutable && !borrow) throw new TypeError("Mutable slices require a synchronous borrow.")
     // Bound local UTF-8 storage even for signatures with many strings.
     const local = canBorrow && type === "str" && !value.optional && localStrings < 2
@@ -243,22 +245,23 @@ function renderFunction(
       fields.push(`char ${ref}_utf8[BJ_LOCAL_STR_CAPACITY];`)
       read = `bj_read_local_str(${params}, ${ref}_utf8)`
     }
-    const snapshot = async && snapshotElement(value)
+    if (element) {
+      const reader = borrow || snapshot ? "borrow" : "read"
+      const [c, js, kind] = numeric[element]
+      if (value.view === "ArrayBuffer" || value.view === "DataView")
+        read = `bj_${reader}_buffer(${params}, ${value.view === "DataView"})`
+      else if (value.view === "Uint8ClampedArray")
+        read = `bj_${reader}_array(${params}, napi_uint8_clamped_array, 1, "a Uint8ClampedArray")`
+      else read = `bj_${reader}_array(${params}, ${kind}, sizeof(${c}), "a ${js}")`
+    }
     let handle: string | undefined
     if (snapshot) {
+      captureView = true
       snapshots.add(snapshot)
       handle = field("uint64_t")
-      read = `bj_capture_${snapshot}(${params}, &${handle})`
+      read = `(${read} && bj_capture_${snapshot}(env, view, &${ref}, &${handle}))`
       cleanup.push(`if (${handle}) bj_vector_drop_${snapshot}(${handle});`)
-    } else if (element) {
-      const [c, js, kind] = numeric[element]
-      read = `bj_${borrow ? "borrow" : "read"}_array(${params}, ${kind}, sizeof(${c}), "a ${js}")`
     }
-    if (value.view)
-      read =
-        value.view === "Uint8ClampedArray"
-          ? `bj_read_array(${params}, napi_uint8_clamped_array, 1, "a Uint8ClampedArray")`
-          : `bj_read_buffer(${params}, ${value.view === "DataView"})`
     if (value.encoding)
       read =
         value.encoding === "path"
@@ -429,6 +432,7 @@ function renderFunction(
 static bool ${id}_read(napi_env env, napi_callback_info info, void *data) {
     ${call}
     ${argv}
+    ${captureView ? "bj_bytes view;" : ""}
     return ${read};
 }
 
@@ -529,10 +533,7 @@ ${Array.from(lists, ([spec, name]) => `static const bj_list_spec ${name} = ${spe
 ${owners.length ? '#include "class.h"' : ""}
 ${mod.functions.flatMap(({ member }) => (member?.kind === "new" ? [`static const bj_class bj_type_${member.owner} = { .drop = bj_drop_${member.owner}, .external = ${!!member.external} };`] : [])).join("\n")}
 ${asyncNames.size ? '#include "async.h"' : ""}
-${Array.from(snapshots, (element) => {
-  const [c, js, kind] = numeric[element]
-  return `BJ_CAPTURE(${element}, ${c}, ${kind}, "a ${js}")`
-}).join("\n")}
+${Array.from(snapshots, (element) => `BJ_CAPTURE(${element}, ${numeric[element][0]})`).join("\n")}
 
 ${bridges.size ? '#include "callback.h"' : ""}
 ${imports}

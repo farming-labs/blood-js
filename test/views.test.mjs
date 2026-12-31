@@ -7,6 +7,9 @@ import { join } from "node:path"
 import { after, before, test } from "node:test"
 import { pathToFileURL } from "node:url"
 import { build, buildWasm, generateTypes } from "blood-js"
+import { renderAddon } from "../dist/addon.js"
+import { renderBridge } from "../dist/bridge.js"
+import { parseModule } from "../dist/signatures.js"
 
 const require = createRequire(import.meta.url)
 const dir = mkdtempSync(join(tmpdir(), "blood-views-"))
@@ -19,6 +22,66 @@ before(async () => {
   )
   const wasm = buildWasm({ entry, outDir: join(dir, "web") })
   web = await (await import(pathToFileURL(wasm.esm))).instantiate(readFileSync(wasm.binary))
+})
+
+test("byte containers initialize one private vector on plain and queued calls", () => {
+  const mod = parseModule(readFileSync(entry, "utf8"))
+  const plain = renderAddon(mod, new Set())
+  assert.match(plain, /bj_borrow_buffer\(env, argv\[0\], "input", &v0, false\)/)
+  assert.match(plain, /bj_borrow_buffer\(env, argv\[0\], "input", &v0, true\)/)
+  assert.match(plain, /bj_borrow_array\(env, argv\[0\], "input", &v0, napi_uint8_clamped_array/)
+  assert.doesNotMatch(plain, /bj_read_array|bj_read_buffer|free\(v0\.data\)/)
+  const asyncNames = new Set(["extract", "buffer", "view", "pixels"])
+  const queued = renderAddon(mod, asyncNames)
+  assert.equal(queued.match(/&& bj_capture_u8\(env, view, &call->/g)?.length, 4)
+  assert.doesNotMatch(
+    queued,
+    /bj_read_buffer|bj_read_array|bj_borrow_\w+\(env, argv\[0\], "input", &call->/,
+  )
+  const { bridge } = renderBridge(mod, false, undefined, asyncNames)
+  assert.equal(bridge.match(/@export\("bj_snapshot_u8"\)/g)?.length, 1)
+})
+
+test("queued containers and later getters cannot change selected bytes", async (t) => {
+  const work = mkdtempSync(join(tmpdir(), "blood-view-snapshots-"))
+  t.after(() => rmSync(work, { force: true, recursive: true }))
+  const file = join(work, "views.blood")
+  writeFileSync(
+    file,
+    readFileSync(entry, "utf8") +
+      `
+pub struct Check { pub ok: bool }
+pub fn checked(input: DataView, flag: Check) -> ArrayBuffer {
+    assert flag.ok
+    ArrayBuffer { bytes: input.bytes.clone() }
+}
+`,
+  )
+  const api = require(
+    build({
+      entry: file,
+      outDir: join(work, "out"),
+      release: true,
+      async: ["buffer", "pixels", "view"],
+    }).binary,
+  )
+  const source = Uint8Array.of(99, 20, 22, 77)
+  const data = new DataView(source.buffer, 1, 2)
+  const bytes = api.buffer(source.buffer)
+  const view = api.view(data)
+  const pixels = api.pixels(new Uint8ClampedArray(source.buffer, 1, 2))
+  const checked = api.checked(data, {
+    get ok() {
+      structuredClone(source.buffer, { transfer: [source.buffer] })
+      return true
+    },
+  })
+  assert.equal(source.byteLength, 0)
+  assert.deepEqual(new Uint8Array(checked), Uint8Array.of(20, 22))
+  assert.deepEqual(new Uint8Array(await bytes), Uint8Array.of(99, 20, 22, 77))
+  assert.deepEqual(new Uint8Array((await view).buffer), Uint8Array.of(20, 22))
+  assert.deepEqual(await pixels, Uint8ClampedArray.of(20, 22))
+  await assert.rejects(api.view(data), { code: "ERR_INVALID_ARG_TYPE" })
 })
 
 for (const runtime of ["native", "web"]) {

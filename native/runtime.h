@@ -259,8 +259,8 @@ static inline bool bj_read_array(napi_env env, napi_value value, const char *nam
     return bj_copy_array(env, view, width, out);
 }
 
-static inline bool bj_read_buffer(napi_env env, napi_value value, const char *name, bj_bytes *out,
-                                  bool dataview) {
+static inline bool bj_borrow_buffer(napi_env env, napi_value value, const char *name, bj_bytes *out,
+                                    bool dataview) {
     bool valid, detached;
     napi_value buffer = value;
     bj_bytes bytes = {0};
@@ -277,7 +277,14 @@ static inline bool bj_read_buffer(napi_env env, napi_value value, const char *na
     if (!dataview && !bj_ok(env, napi_get_arraybuffer_info(env, buffer, &bytes.data, &bytes.len)))
         return false;
     if (bytes.len && !bytes.data) return bj_invalid(env, name, "an attached buffer", false);
-    return bj_copy_array(env, bytes, 1, out);
+    *out = bytes;
+    return true;
+}
+
+static inline bool bj_read_buffer(napi_env env, napi_value value, const char *name, bj_bytes *out,
+                                  bool dataview) {
+    bj_bytes view;
+    return bj_borrow_buffer(env, value, name, &view, dataview) && bj_copy_array(env, view, 1, out);
 }
 
 static inline napi_value bj_make_buffer(napi_env env, bj_bytes x, bool dataview);

@@ -6,12 +6,9 @@
 #include <string.h>
 
 // The task owns either a shared Blood vector or a private C copy until the worker takes it.
-#define BJ_CAPTURE(tag, type, kind, description)                                             \
-    static bool bj_capture_##tag(napi_env env, napi_value value, const char *name,             \
-                                 bj_bytes *fallback, uint64_t *owner) {                       \
-        bj_bytes view;                                                                       \
-        if (!bj_borrow_array(env, value, name, &view, kind, sizeof(type), description))       \
-            return false;                                                                    \
+#define BJ_CAPTURE(tag, type)                                                                \
+    static bool bj_capture_##tag(napi_env env, bj_bytes view, bj_bytes *fallback,             \
+                                 uint64_t *owner) {                                           \
         if (!view.len) return true;                                                          \
         *owner = bj_snapshot_##tag(view.data, view.len);                                      \
         if (blood_last_trap_code() != 0) {                                                   \

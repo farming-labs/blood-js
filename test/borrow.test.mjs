@@ -42,8 +42,11 @@ test("Blood copies ordinary and optional vectors once from the selected numeric 
     assert.doesNotMatch(code, /bj_read_array|free\(v0\.data\)/)
     assert.equal(renderBridge(mod).bridge.match(/\.to_vec\(\)/g)?.length, 1)
     const worker = renderAddon(mod, new Set(["f"]))
-    assert.match(worker, /bj_capture_\w+\(env, argv\[0\]/)
-    assert.doesNotMatch(worker, /bj_borrow_array|bj_read_array/)
+    assert.match(
+      worker,
+      /bj_borrow_array\(env, argv\[0\], "data", &view, .* && bj_capture_\w+\(env, view, &call->v0,/,
+    )
+    assert.doesNotMatch(worker, /bj_borrow_array\(env, argv\[0\], "data", &call->|bj_read_array/)
   }
 })
 

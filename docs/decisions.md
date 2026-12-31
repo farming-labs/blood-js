@@ -277,3 +277,11 @@
 **Scope.** Construct a private numeric vector at the time the adapter reads the argument. Use a shared Blood handle to transfer the vector to the worker. The worker consumes it once. Keep ownership in the task until then, including on failed validation, abort and teardown. For an empty view pass an empty slice. If Blood cannot issue a handle, keep the existing native snapshot and reconstruct the vector on the worker. Propagate traps. Preserve the separate paths for slices, text conversions, byte containers and synchronous calls.
 
 **Verification.** Inspect generated code and test ordinary, optional and moved vectors through both async selection paths. Verify immediate mutation and detachment, overlapping views, rejection, cancellation before and after queueing, exhausted handles, traps, worker shutdown and an installed package. Compare the same offset input using the earlier release build and a worker that takes a single owned copy in Rust.
+
+## D034. Initialize byte containers from their visible range.
+
+**Problem.** An `ArrayBuffer`, `DataView` or `Uint8ClampedArray` wraps a private `Vec<u8>`. The reader currently stages the bytes in C before initializing that vector.
+
+**Scope.** Split validation from copying for buffers and reuse the typed-array reader for clamped views. Apply D031 to plain synchronous calls and D033 to workers. A stack-local view in the worker argument reader must be consumed immediately, before another argument or the abort signal can run JavaScript. Preserve the staged reader for reentrant calls and list encoding. No borrowed JS address goes into a queued task.
+
+**Verification.** Check the generated calls, offset and empty views, overridden getters, shared and detached inputs, detachment during validation and the queued result. Run the native, WebAssembly and packed examples. Compare release builds on the same offset DataView.

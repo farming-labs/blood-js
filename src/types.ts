@@ -278,7 +278,7 @@ export function exportedNames(mod: BloodModule) {
 }
 
 export function snapshotElement(value: Leaf) {
-  return value.owned && !value.encoding && !value.view ? value.element : undefined
+  return value.owned && !value.encoding ? value.element : undefined
 }
 
 export function externalElements(mod: BloodModule) {

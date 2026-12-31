@@ -23,7 +23,10 @@ test("move consumes a numeric vector and preserves the JS argument type", () => 
   assert.match(renderAddon(mod, new Set()), /bj_borrow_array\(env, argv\[0\]/)
   const workers = new Set(["withFirst"])
   const addon = renderAddon(mod, workers)
-  assert.match(addon, /bj_capture_u8\(env, argv\[0\]/)
+  assert.match(
+    addon,
+    /bj_borrow_array\(env, argv\[0\], "bytes", &view, .* && bj_capture_u8\(env, view, &call->v0,/,
+  )
   assert.doesNotMatch(addon, /bj_read_array|bj_capture_f64/)
   assert.match(addon, /bj_vector_drop_u8\(call->v\d+\)/)
   const { bridge } = renderBridge(mod, false, undefined, workers)
