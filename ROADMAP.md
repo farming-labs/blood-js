@@ -101,8 +101,22 @@ See [scheduler ownership](docs/concurrency.md), [Promise tests](test/await.test.
 
 See [Linux build options](docs/deployment.md#cross-compile-for-linux), [target checks](test/target.test.mjs), [slice ownership](test/borrow.test.mjs), [string conversion](test/strings.test.mjs) and the [benchmark method](bench/README.md) and [measured results](bench/results.md). The separate [byte sum experiment](bench/sums.md) runs both languages with the same 8 MiB block size.
 
+## 13. Keep values intact across the boundary
+
+- [x] Bind [ragged typed rows, arrays of records and heterogeneous values](docs/arrays.md). Preserve 64-bit integers, typed views and element identity on the JS thread.
+- [x] Check [arrays of tagged enums, tuples and nullable values](test/events.test.mjs) in release builds, worker snapshots, WebAssembly and generated TypeScript.
+- [x] Distinguish [symbols, objects, the current global, null and undefined](docs/typed-values.md). Keep JavaScript values alive across calls with [explicit references](docs/references.md).
+- [x] Store private Blood state in a [typed external](docs/externals.md). Check the originating factory and retire disposed or trapped handles.
+- [x] Return [input-backed slices](examples/slices.blood) as independent JavaScript allocations. Keep byte offsets and container types for [ArrayBuffer, DataView and Uint8ClampedArray](examples/views.blood).
+
+## 14. Package native targets and check large buffers
+
+- [x] Assemble the same addon for [macOS arm64 and x64](docs/deployment.md#build-for-intel-macos), [four Linux targets](docs/deployment.md#cross-compile-for-linux) and [experimental Windows x64 and arm64](docs/windows.md). Check target metadata and the binary format before combining builds.
+- [x] Compare [sumBytes](examples/sums.blood) against both blocked loops. Keep the [three standard runs and extended run](bench/README.md#measure-large-node-buffers) separate. Include odd lengths, offset views and totals above 32 bits.
+- [x] Remove one intermediate allocation for synchronous top-level vector results. Compare [copying a vector and returning a slice](bench/copy.md) with the same Rust output contract.
+
 ## Remaining coverage
 
-The [CI matrix](.github/workflows/ci.yml) covers macOS arm64 and glibc Linux x64 and arm64. The [same math package](test/target-host.mjs) passed locally on Apple silicon and Node 24 in x64 and arm64 Linux guests with glibc and musl. Those checks exercise one addon. They do not cover the full Linux test suite. The current builder links Blood static libraries. Stock Blood 0.0.27 rejects static-library emission for Windows x64, Windows arm64 and Intel macOS. Additional architectures need compiler support and runtime verification.
+The [CI matrix](.github/workflows/ci.yml) covers macOS arm64 and glibc Linux x64 and arm64. Local Linux guest checks cover math, byte sums, slice results and collections on x64 and arm64 with glibc and musl. Running [the math consumer](test/target-host.mjs) under Rosetta checks x64 Node on Apple silicon. Native Intel hardware and native Windows execution still need verification. The Windows toolchain is a cross-builder.
 
-The [reference feature table](https://github.com/napi-rs/napi-rs#features-table) also covers generic arrays and lower-level Node-API handles. The current bindings expose numeric typed arrays, nested arrays of strings, booleans and JSON, and call-scoped JS values. Remaining gaps include nested numeric vectors, arrays of custom records, raw external pointers and persistent JS references across calls. Registry publication is separate.
+The [reference table](https://github.com/napi-rs/napi-rs#features-table) covers additional targets. The builder has no target for 32-bit Windows or Linux, Android, FreeBSD or the other Linux CPU families. The binding API gives JavaScript checked handles and keeps raw memory addresses private. Each new target needs a compiler, a linker, a binary check and a Node consumer run. Registry publication is separate.

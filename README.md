@@ -20,7 +20,7 @@ Use the import hook in development. For production, build once and import the ge
 
 ## Try it from source
 
-Use Node 22.15+ on the 22.x line or 23.5+, pnpm, Blood 0.0.27, Clang 16 or newer and Node headers. Start on macOS arm64 or a glibc Linux host on x64 or arm64. Use [cross-compilation](docs/deployment.md#cross-compile-for-linux) to target Linux with glibc or musl. The [CI runs](https://github.com/farming-labs/blood-js/actions/workflows/ci.yml) show the exact host checks. No npm release is required.
+Use Node 22.15+ on the 22.x line or 23.5+, pnpm, Blood 0.0.27, Clang 16 or newer and Node headers. Start on macOS arm64 or a glibc Linux host on x64 or arm64. Build for [Intel macOS](docs/deployment.md#build-for-intel-macos), [Linux with glibc or musl](docs/deployment.md#cross-compile-for-linux) or [Windows x64 and arm64](docs/windows.md) with the corresponding toolchain. Windows cross-compilation is experimental. The [CI runs](https://github.com/farming-labs/blood-js/actions/workflows/ci.yml) show the exact host checks. No npm release is required.
 
 ```sh
 git clone https://github.com/farming-labs/blood-js.git
@@ -137,28 +137,39 @@ An already aborted signal prevents queueing. Aborting a pending call rejects its
 
 Use one namespace per standalone file. The binding generator exposes explicit top-level `pub fn` declarations. Keep helpers private. Select concrete [generic specializations](docs/generics.md) with `/// @js types=i32 name=identityInt`. Wrap services other than `std.tasks.Tasks` in concrete free functions before exporting them. Builds run offline. An enclosing `package.blood` enables [dependency resolution](docs/projects.md) and source tracking. Only the entry's public declarations form the JS API.
 
-| Blood                                  | JavaScript           | Boundary                                                        |
-| -------------------------------------- | -------------------- | --------------------------------------------------------------- |
-| `i8`, `u8`, `i16`, `u16`, `i32`, `u32` | `number`             | Whole numbers in range                                          |
-| `f32`, `f64`                           | `number`             | Finite inputs, rounded to the selected precision                |
-| `i64`, `u64`                           | `bigint`             | Exact 64-bit range                                              |
-| `bool`                                 | `boolean`            | No coercion                                                     |
-| `Option<T>`                            | `T \| null`          | A scalar, `str` or owned numeric vector. Pass `null` explicitly |
-| `str`                                  | `string`             | UTF-8, including embedded NULs                                  |
-| `[T]`                                  | Matching typed array | Read-only numeric input. Shared or detached views are rejected  |
-| `Vec<T>`                               | Matching typed array | Owned input or output. Node returns a `Buffer` for `Vec<u8>`    |
-| Public struct                          | Object               | All fields must be public and supplied as own properties        |
-| Fieldless enum                         | String union         | Exact variant names                                             |
-| Enum with data                         | Tagged union         | The chosen variant determines the type of `value`               |
-| Tuple                                  | Tuple                | Array with matching length, order and types                     |
-| `Result<T, str>`                       | `T`                  | An error throws or rejects with `ERR_BLOOD_RESULT`              |
-| `()`                                   | `undefined`          | Return only                                                     |
+| Blood                                  | JavaScript           | Boundary                                                                 |
+| -------------------------------------- | -------------------- | ------------------------------------------------------------------------ |
+| `i8`, `u8`, `i16`, `u16`, `i32`, `u32` | `number`             | Whole numbers in range                                                   |
+| `f32`, `f64`                           | `number`             | Finite inputs, rounded to the selected precision                         |
+| `i64`, `u64`                           | `bigint`             | Exact 64-bit range                                                       |
+| `bool`                                 | `boolean`            | No coercion                                                              |
+| `Option<T>`                            | `T \| null`          | A scalar, `str` or owned vector. Pass `null` explicitly                  |
+| `str`                                  | `string`             | UTF-8, including embedded NULs                                           |
+| `[T]`                                  | Matching typed array | Numeric input or input-backed result. JS owns a copy of the result       |
+| `Vec<T>`                               | Typed array or array | Numeric elements use typed arrays. Node returns a `Buffer` for `Vec<u8>` |
+| Public struct                          | Object               | All fields must be public and supplied as own properties                 |
+| Fieldless enum                         | String union         | Exact variant names                                                      |
+| Enum with data                         | Tagged union         | The chosen variant determines the type of `value`                        |
+| Tuple                                  | Tuple                | Array with matching length, order and types                              |
+| `Result<T, str>`                       | `T`                  | An error throws or rejects with `ERR_BLOOD_RESULT`                       |
+| `()`                                   | `undefined`          | Return only                                                              |
 
 Wrong arity or type throws a `TypeError`. Out-of-range values throw a `RangeError`. Native traps surface as `ERR_BLOOD_TRAP`. Async functions reject the Promise for these failures. The next call can still succeed.
 
 ### Records and declared errors
 
 A `[f64]` parameter accepts a `Float64Array`, and `Vec<i64>` returns a `BigInt64Array`. A `[u8]` parameter also accepts a Node `Buffer`. A synchronous native free function with plain inputs reads a `[T]` view directly. The adapter copies the selected range for async work, callbacks, methods, object arguments and WebAssembly. Use `Vec<T>` for an owned copy in Blood. Pass `null` for a missing `Option<Vec<T>>` or a zero-length typed array for an empty vector. Typed arrays preserve their binary contents. Floating-point scalar arguments require finite values.
+
+A [slice result](examples/slices.blood) can select a range of a matching input. The returned array owns its bytes. Synchronous native calls copy the result directly into JS storage. For other byte containers, the [view wrappers](examples/views.blood) map `/// @js arraybuffer`, `/// @js dataview` and `/// @js clamped` to `ArrayBuffer`, `DataView` and `Uint8ClampedArray`. Each wrapper has one public `bytes: Vec<u8>` field. Only the visible range crosses the boundary. Shared and detached inputs are rejected.
+
+```js
+import { range } from "./examples/slices.blood"
+
+const bytes = Buffer.from([0, 20, 22, 0])
+const part = range(bytes, 1n, 3n)
+bytes.fill(0)
+console.log([...part]) // [20, 22]
+```
 
 Try [records.blood](examples/records.blood) with the development hook.
 
@@ -242,7 +253,7 @@ console.log([...units("海")]) // [28023]
 
 ### Read JSON and ordinary arrays
 
-[json.blood](examples/json.blood) uses Blood's `std.json.Value` to inspect a nested JS value, `Vec<str>` for a string array and `Vec<bool>` for a boolean array. Nest vectors of these three types up to 31 levels. For example, `Vec<Vec<str>>` maps to `string[][]` and `Vec<std.json.Value>` accepts mixed JSON elements. Numeric vectors keep their typed arrays and support one dimension.
+[json.blood](examples/json.blood) uses Blood's `std.json.Value` to inspect a nested JS value, `Vec<str>` for a string array and `Vec<bool>` for a boolean array. Nest vectors of these three types up to 31 levels. For example, `Vec<Vec<str>>` maps to `string[][]` and `Vec<std.json.Value>` accepts mixed JSON elements.
 
 ```js
 import { count, flags, groups, labels, matrix } from "./examples/json.blood"
@@ -254,7 +265,17 @@ console.log(matrix([["a", "b"], []])) // [["a", "b"], []]
 console.log(groups([null, "x", 42])) // [null, "x", 42]
 ```
 
-The adapter serializes once on the caller's thread. Getters and `toJSON` can run. Pass plain JSON data with finite numbers. Cycles, unsupported values, sparse arrays and elements of the wrong type or depth throw. JSON copies values and follows JavaScript number precision and enumerable string keys. For object identity, use `JSValue`.
+For JSON, the adapter serializes once on the caller's thread. Getters and `toJSON` can run. Pass plain JSON data with finite numbers. Cycles, unsupported values, sparse arrays and elements of the wrong type or depth throw. JSON copies values and follows JavaScript number precision and enumerable string keys. For object identity, use `JSValue`.
+
+[Arrays of records and typed rows](docs/arrays.md) preserve 64-bit integers and typed array elements. For example, `Vec<Vec<i64>>` accepts a `BigInt64Array[]` with rows of different lengths. [Event arrays](examples/events.blood) can contain tagged values, tuples or nullable elements.
+
+```js
+import { rows } from "./examples/arrays.blood"
+import { events } from "./examples/events.blood"
+
+rows([BigInt64Array.of(-1n, 2n), new BigInt64Array()])
+events([{ tag: "Idle" }, { tag: "Sample", value: [42n, 0.25] }])
+```
 
 ### Pass a JavaScript value through Blood
 
@@ -268,6 +289,8 @@ console.log(project(obj, (value, key) => value[key]) === obj.name) // true
 ```
 
 TypeScript exposes these values as `unknown`. Narrow them before reading properties. The slot is valid only during that invocation. Fabricated or stale slots throw `ERR_BLOOD_VALUE`. Use a typed record for fields Blood needs to read directly.
+
+For a stricter contract, use [typed slots](docs/typed-values.md) for symbols, objects, the current global, `null` or `undefined`. To keep a JS value across calls, hold a [reference](docs/references.md) and release it with `disposeReference`. To keep Blood state behind a JS handle, use a [typed external](docs/externals.md). Treat native handles as opaque and pass them only to the originating addon.
 
 ### Process a stream
 
@@ -347,5 +370,7 @@ The programmatic equivalent is `buildWasm({ entry, outDir, release: true })`. Ca
 ## Compare the native addons
 
 Run `pnpm bench` with a Rust toolchain to build the same calls with Blood and napi-rs. The [benchmark guide](bench/README.md) includes repeated runs, six text inputs of equal byte length, slower cases and the same-addon noise check. The reference crate is only for development.
+
+Try the [byte sum](examples/sums.blood) with `pnpm bench --buffers`. The `sumBytes` export takes a `Buffer` or `Uint8Array` and returns a `bigint`. The [larger run](bench/buffers-extended.md) compares the optimized loops on a reused offset buffer. [Copying into a new buffer](bench/copy.md) measures a separate cost.
 
 See the [roadmap](ROADMAP.md), [design decisions](docs/decisions.md) and [deployment guide](docs/deployment.md). Licensed under [MIT](LICENSE).
