@@ -1,6 +1,15 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
-import { accessSync, constants, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import {
+  accessSync,
+  appendFileSync,
+  constants,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -37,10 +46,14 @@ test("the packed CLI builds an addon that installs and runs with Node alone", (t
   }
 
   const builder = install(new URL("../", import.meta.url), "builder")
+  for (const name of ["android-arm64.sh", "darwin-x64.sh", "windows.sh", "windows-x64.h"]) {
+    accessSync(join(builder, "node_modules/blood-js/native", name))
+  }
   writeFileSync(
     join(builder, "app.mts"),
     `
 import { build, buildWasm, collectArtifacts, type NativeTarget } from "blood-js"
+const targets: NativeTarget[] = ["darwin-x64", "win32-arm64", "win32-x64", "android-arm64"]
 const target: NativeTarget = "linux-x64-musl"
 const linux: string = build({entry:"math.blood", target}).binary
 // @ts-expect-error An ambiguous libc cannot identify a target.
@@ -79,6 +92,11 @@ const browser: string = buildWasm({ entry: "math.blood" }).binary
   })
   assert.match(result, /add runs in Blood/)
 
+  for (const name of ["inplace", "events", "views", "references", "externals"]) {
+    const source = readFileSync(new URL(`../examples/${name}.blood`, import.meta.url), "utf8")
+    appendFileSync(join(cwd, "src/lib.blood"), "\n" + source.replace(/^namespace \w+\s*/, ""))
+  }
+
   execFileSync(
     process.execPath,
     [
@@ -89,7 +107,10 @@ const browser: string = buildWasm({ entry: "math.blood" }).binary
       `
         import assert from "node:assert/strict"
         import { build } from "blood-js"
-        import { add } from "./src/lib.blood"
+        import { add, fill } from "./src/lib.blood"
+        const data = Buffer.alloc(2)
+        fill(data, 21)
+        assert.deepEqual(data, Buffer.of(21,21))
         assert.equal(add(20, 22), 42)
         build({ entry: "src/lib.blood", outDir: "async", async: ["add"], release: true })
       `,
@@ -130,7 +151,21 @@ const browser: string = buildWasm({ entry: "math.blood" }).binary
       `
         import assert from "node:assert/strict"
         import { createRequire } from "node:module"
-        import { add } from "math"
+        import { add, copyInto, extract, events, createReference, getReference, disposeReference, Counter } from "math"
+        const dst = Buffer.alloc(4)
+        assert.equal(copyInto(Buffer.of(20,22),dst.subarray(1)),2n)
+        assert.deepEqual(dst,Buffer.of(0,20,22,0))
+        assert.deepEqual([...new Uint8Array(extract(new DataView(dst.buffer, dst.byteOffset+1, 2)))],[20,22])
+        const item = {tag:"Sample",value:[1n<<63n, 1.5]}
+        assert.deepEqual(events([item]),[item])
+        const counter = Counter(20)
+        const ref = createReference(counter)
+        try {
+          assert.equal(Counter.add(getReference(ref), 22),42)
+        } finally {
+          disposeReference(ref)
+          Counter.dispose(counter)
+        }
         const require = createRequire(import.meta.url)
         const { binary } = require("./node_modules/math/package.json").bloodJs
         assert.match(binary, /[.]node$/)
