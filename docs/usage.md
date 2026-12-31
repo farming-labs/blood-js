@@ -359,6 +359,18 @@ Use `node --import @farming-labs/blood-js/register` for this source import. The 
 
 A constructor can return the class directly, return `Result<Score, str>` as in [Score](../examples/constructors.blood), or declare one `fails` type. The same choices apply to external constructors. Declared failures throw `ERR_BLOOD_RESULT` without creating a handle. Existing instances remain usable and you can retry with different arguments.
 
+A static method that returns its own class becomes a factory. An instance method can also return a new instance of the same class. Each result owns separate state, even after you dispose of the original. The binding uses the value returned by Blood without running `new` again.
+
+```js
+import { Score } from "./examples/constructors.blood"
+
+using first = Score.fromPair(20, 22)
+using next = first.plus(1)
+console.log(first.value, next.value) // 42 43
+```
+
+On Node versions without `using`, call `dispose()` in a `finally` block. For an [external](externals.md), pass each returned handle to its factory's `dispose` method.
+
 Mark an instance method with `/// @js get name=current` to expose a property. The getter takes only its receiver and returns a value. Optionally pair it with `/// @js set name=current` on a method with a mutable receiver, one argument of the same type and no return value. A getter alone creates a read-only property. The methods in [counter.blood](../examples/counter.blood) implement `current` and `isZero`.
 
 Use `dispose()` or a `using` declaration where supported. Repeated disposal is safe. A later method call throws `ERR_BLOOD_DISPOSED`. Garbage collection is a backup for unreferenced instances.

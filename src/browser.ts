@@ -778,8 +778,7 @@ export async function instantiateModule(
         })
       return handle
     }
-    function attach(instance: object, args: unknown[]) {
-      const handle = calls[index]!(undefined, ...args) as bigint
+    function attach(instance: object, handle: bigint) {
       handles.set(instance, handle)
       finalizers.register(instance, handle, instance)
       return instance
@@ -795,7 +794,7 @@ export async function instantiateModule(
     }
     class BloodClass {
       constructor(...args: unknown[]) {
-        attach(this, args)
+        attach(this, calls[index]!(undefined, ...args) as bigint)
       }
       dispose(...args: unknown[]) {
         if (args.length)
@@ -823,8 +822,14 @@ export async function instantiateModule(
         this.dispose()
       }
     }
+    function wrapHandle(handle: bigint) {
+      const instance = external
+        ? Object.freeze(Object.create(null))
+        : Object.create(BloodClass.prototype)
+      return attach(instance, handle)
+    }
     const factory = external
-      ? (...args: unknown[]) => attach(Object.freeze(Object.create(null)), args)
+      ? (...args: unknown[]) => wrapHandle(calls[index]!(undefined, ...args) as bigint)
       : BloodClass
     if (external)
       Object.defineProperty(factory, "dispose", { value: explicit(BloodClass.prototype.dispose) })
@@ -832,8 +837,13 @@ export async function instantiateModule(
     for (const [i, method] of functions.entries()) {
       if (method.member?.owner !== owner || method.member.kind === "new") continue
       const isStatic = method.member.kind === "static"
+      const call = calls[i]!
+      const run = method.member.factory
+        ? (handle: bigint | undefined, ...args: unknown[]) =>
+            wrapHandle(call(handle, ...args) as bigint)
+        : call
       const invoke = isStatic
-        ? calls[i]!.bind(null, undefined)
+        ? run.bind(null, undefined)
         : function (this: object, ...args: unknown[]) {
             const handle = receiver(this)
             if (!handle)
@@ -842,7 +852,7 @@ export async function instantiateModule(
               })
             busy.add(this)
             try {
-              return calls[i]!(handle, ...args)
+              return run(handle, ...args)
             } finally {
               busy.delete(this)
             }

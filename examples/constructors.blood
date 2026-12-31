@@ -9,3 +9,12 @@ pub fn Score.new(points: i32) -> Result<Score, str> {
 
 /// @js get name=value
 pub fn Score.read(score: Score) -> i32 { score.points }
+
+/// @js name=fromPair
+pub fn Score.from_pair(a: i32, b: i32) -> Result<Score, str> {
+    Score.new(a + b)
+}
+
+pub fn Score.plus(score: Score, amount: i32) -> Score {
+    Score { points: score.points + amount }
+}

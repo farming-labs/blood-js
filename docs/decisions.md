@@ -377,3 +377,11 @@
 **Decision.** A class or external constructor may return its owner directly, return `Result<Owner, str>`, or return the owner with one declared failure type. Match the result before allocating private storage. Report a declared failure as `ERR_BLOOD_RESULT` without attaching a handle. Keep the JavaScript and TypeScript signatures unchanged.
 
 **Verification.** Exercise repeated failure and recovery with a live sibling on Node and WebAssembly. Check malformed declarations, direct native loading, and explicit disposal.
+
+## D046. Return an independent instance from a class member.
+
+**Problem.** A static factory or instance method that returns its own type is rejected as a public record. Re-running the public constructor could repeat side effects or reject a valid factory result.
+
+**Decision.** Recognize owner returns on synchronous members, including recoverable errors. Construct an empty instance with the original class and a private per-environment marker on Node. WebAssembly uses the class prototype directly. Attach only the newly allocated state and use the ordinary disposal and finalization path. External factories return a fresh opaque external. Keep handles and markers private and release constructor references on environment teardown.
+
+**Verification.** Check return types, detached static calls, independent disposal, the original constructor's validation, failed factories, worker isolation and both runtimes.

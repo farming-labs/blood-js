@@ -235,7 +235,7 @@ function wrapper(
     !wasm && fn.externalElement && fn.result.kind === "leaf" && fn.result.owned ? "u64" : scalar
   const unit = fn.result.kind === "leaf" && fn.result.type === "()"
   const result = local("result")
-  const construct = member?.kind === "new"
+  const construct = member?.kind === "new" || member?.factory
   const success = construct
     ? `std.hot.box_new<Option<${namespace}.${member.owner}>>(.Some(move ${result}))`
     : scalar

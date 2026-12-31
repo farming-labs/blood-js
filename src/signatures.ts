@@ -696,6 +696,10 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       if (!returns || !take(owner))
         error(`Return ${owner} or Result<${owner}, str> from its constructor.`)
       result = "u64"
+    } else if (member && returns && take(owner)) {
+      if (access) fail(start, "Return a new instance from a method instead of a property.")
+      member.factory = true
+      result = "u64"
     } else result = returns ? type("return", 0, params) : "()"
     let failure: BloodFunction["error"]
     if (resultType) {

@@ -145,6 +145,7 @@ function renderFunction(
   const owner = fn.member?.owner
   const ctor = fn.member?.kind === "new"
   const method = fn.member?.kind === "method"
+  const factory = fn.member?.factory && !fn.member.external
   if (method) args.push("instance->handle")
   const cleanup: string[] = []
   let localStrings = 0
@@ -370,7 +371,9 @@ function renderFunction(
     return value.optional ? `${ref}.missing ? bj_make_null(env) : ${result}` : result
   }
   let convert = output(fn.result, true)
-  if (ctor) convert = `bj_attach(env, receiver, ${directResult}, &bj_type_${owner})`
+  if (ctor || fn.member?.factory)
+    convert = `bj_attach(env, ${ctor || factory ? "receiver" : "NULL"}, ${directResult}, &bj_type_${owner})`
+  if (factory) checks.push("bj_factory_receiver(env, info, &receiver)")
   if (fn.error) {
     const error = slot(true)
     convert = `${error}.missing ? bj_throw_result(env, ${error}.bytes) : ${convert}`
@@ -393,7 +396,8 @@ function renderFunction(
     ${fields.join("\n    ")}
     ${captureView ? "bj_bytes view;" : ""}
     napi_value value = NULL;
-    ${ctor ? `napi_value receiver; if (!bj_new_target(env, info, &receiver, &bj_type_${owner})) return NULL;` : method ? "bj_instance *instance = bj_receiver(env, info, false); if (!instance) return NULL; instance->busy = true;" : ""}
+    ${ctor || factory ? "napi_value receiver;" : ""}
+    ${ctor ? `bool empty = false; if (!bj_new_target(env, info, &receiver, &bj_type_${owner}, &empty)) return NULL; if (empty) return receiver;` : method ? "bj_instance *instance = bj_receiver(env, info, false); if (!instance) return NULL; instance->busy = true;" : ""}
     if (${read}) {
         ${invoke}
         ${
@@ -524,10 +528,11 @@ ${imports}
     )
     if (!mod.functions[ctor]!.member!.external)
       methods.push("{ .method = bj_close, .attributes = napi_default_method },")
-    return `napi_property_descriptor methods_${owner}[] = {
+    return `static const bj_binding binding_${owner} = { .type = &bj_type_${owner} };
+    napi_property_descriptor methods_${owner}[] = {
         ${methods.join("\n        ")}
     };
-    if (!bj_define_class(env, exports, "${owner}", &bj_type_${owner}, bj_callback_${ctor}, methods_${owner}, ${methods.length})) return NULL;`
+    if (!bj_define_class(env, exports, "${owner}", &binding_${owner}, bj_callback_${ctor}, methods_${owner}, ${methods.length})) return NULL;`
   })
   return `#include "bridge.h"
 #include "runtime.h"
@@ -539,7 +544,7 @@ ${mod.references ? '#include "reference.h"' : ""}
 ${lists.size ? '#include "lists.h"' : ""}
 ${Array.from(lists, ([spec, name]) => `static const bj_list_spec ${name} = ${spec};`).join("\n")}
 ${owners.length ? '#include "class.h"' : ""}
-${mod.functions.flatMap(({ member }) => (member?.kind === "new" ? [`static const bj_class bj_type_${member.owner} = { .drop = bj_drop_${member.owner}, .external = ${!!member.external} };`] : [])).join("\n")}
+${mod.functions.flatMap(({ member }) => (member?.kind === "new" ? [`static const bj_class bj_type_${member.owner} = { .drop = bj_drop_${member.owner}, .external = ${!!member.external}, .factories = ${!member.external && mod.functions.some((f) => f.member?.owner === member.owner && f.member.factory)} };`] : [])).join("\n")}
 ${asyncNames.size ? '#include "async.h"' : ""}
 ${Array.from(snapshots, (element) => `BJ_CAPTURE(${element}, ${numeric[element][0]})`).join("\n")}
 

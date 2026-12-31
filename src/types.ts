@@ -115,6 +115,7 @@ export interface Member {
   kind: "new" | "method" | "static"
   mutable?: boolean
   external?: boolean
+  factory?: boolean
   access?: "get" | "set"
 }
 

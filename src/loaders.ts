@@ -180,13 +180,17 @@ function members(mod: BloodModule, owner: string) {
   return mod.functions.filter((fn) => fn.member?.owner === owner)
 }
 
+function memberResult(fn: BloodFunction) {
+  return fn.member?.factory ? fn.member.owner : declaration(fn.result)
+}
+
 function externalFactory(methods: BloodFunction[], owner: string, indent: string) {
   const pad = indent + "  "
   const fields = methods.map((fn) => {
     const member = fn.member!
     const factory = member.kind === "new"
     const name = factory ? "" : member.name
-    const result = factory ? owner : declaration(fn.result)
+    const result = factory ? owner : memberResult(fn)
     return `${documentation(fn, pad)}${pad}${name}${signature(fn)}: ${result}\n`
   })
   return `{\n${fields.join("")}${pad}dispose($handle: ${owner}): void\n${indent}}\n`
@@ -264,13 +268,11 @@ function declarations(mod: BloodModule, wasm = false) {
       if (member.access === "set")
         return [`${documentation(fn, "  ")}  set ${member.name}${signature(fn)}`]
       if (member.kind === "method")
-        return [
-          `${documentation(fn, "  ")}  ${member.name}${signature(fn)}: ${declaration(fn.result)}`,
-        ]
+        return [`${documentation(fn, "  ")}  ${member.name}${signature(fn)}: ${memberResult(fn)}`]
       if (wasm) return []
       if (member.kind === "new") return [`${documentation(fn, "  ")}  constructor${signature(fn)}`]
       return [
-        `${documentation(fn, "  ")}  static ${member.name}${signature(fn)}: ${declaration(fn.result)}`,
+        `${documentation(fn, "  ")}  static ${member.name}${signature(fn)}: ${memberResult(fn)}`,
       ]
     })
     methods.push("  dispose(): void", "  [globalThis.Symbol.dispose](): void")
@@ -300,7 +302,7 @@ export function renderDeclarations(
       return [
         member.kind === "new"
           ? `${documentation(fn, "    ")}    new ${signature(fn)}: ${owner}`
-          : `${documentation(fn, "    ")}    ${member.name}${signature(fn)}: ${declaration(fn.result)}`,
+          : `${documentation(fn, "    ")}    ${member.name}${signature(fn)}: ${memberResult(fn)}`,
       ]
     })
     return `  readonly ${owner}: {\n${statics.join("\n")}\n  }\n`
