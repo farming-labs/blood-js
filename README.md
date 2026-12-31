@@ -1,26 +1,26 @@
 # blood-js
 
-**Call Blood functions from JavaScript through a native Node.js addon.**
+**Compile [Blood](https://github.com/anomalyco/blood) functions into native Node.js addons with TypeScript declarations.**
 
-Write a [Blood](https://github.com/anomalyco/blood) file on its own or in a [package or workspace](docs/projects.md). The compiler builds the function bodies into a `.node` binary. The generated JavaScript and TypeScript files expose those functions to your app. A deployed Node app needs only the generated package for its host.
+Import a `.blood` file during development. Ship a `.node` binary with ESM and CommonJS entry points. Your app runs the compiled code without the Blood toolchain or a JavaScript fallback.
 
 ```blood
+// math.blood
 namespace math
 
 pub fn add(a: i32, b: i32) -> i32 { a + b }
 ```
 
 ```js
+// app.mjs
 import { add } from "./math.blood"
 
 console.log(add(20, 22)) // 42
 ```
 
-Use the import hook in development. For production, build once and import the generated package. There is no JavaScript fallback, implicit compiler download, or automatic offloading of slow calls.
-
 ## Try it from source
 
-Use Node 22.15+ on the 22.x line or 23.5+, pnpm, Blood 0.0.27, Clang 16 or newer and Node headers. Start on macOS arm64 or a glibc Linux host on x64 or arm64. Build for [Intel macOS](docs/deployment.md#build-for-intel-macos), [Linux with glibc or musl](docs/deployment.md#cross-compile-for-linux), [Windows x64 and arm64](docs/windows.md) or [Android arm64](docs/android.md) with the corresponding toolchain. Windows and Android cross-compilation are experimental. The [CI runs](https://github.com/farming-labs/blood-js/actions/workflows/ci.yml) show the exact host checks. No npm release is required.
+Use Apple silicon or Linux with glibc on x64 or arm64. Install Node.js with headers (22.15+ on the 22.x line or 23.5+), pnpm, Blood 0.0.27 and Clang 16+. See [toolchain setup](https://github.com/farming-labs/blood-js/blob/main/docs/deployment.md#set-up-the-builder).
 
 ```sh
 git clone https://github.com/farming-labs/blood-js.git
@@ -30,386 +30,45 @@ pnpm build
 node --import blood-js/register examples/direct.mjs
 ```
 
-The first import compiles [math.blood](examples/math.blood) locally. The [example](examples/direct.mjs) prints `42`, `Hello, JS!` and `6n`. Restart Node after editing the source. Only compile files you trust. A native addon runs with your process's privileges.
+The first import compiles [math.blood](https://github.com/farming-labs/blood-js/blob/main/examples/math.blood) locally. The example prints `42`, `Hello, JS!` and `6n`. Restart Node after editing the source. Only compile code you trust. A native addon runs with your process's privileges.
 
-### Type-check direct imports
+To use the CLI in another project, [pack and install the local builder](https://github.com/farming-labs/blood-js/blob/main/docs/deployment.md#use-the-cli-in-another-project).
 
-Enable `allowArbitraryExtensions` in your TypeScript configuration and generate a declaration beside the source.
-
-```sh
-node dist/cli.js types examples/math.blood
-```
-
-This writes `examples/math.d.blood.ts`. Use `--watch` to regenerate it on save. The command leaves hand-written declarations alone. Remove the generated file to undo it. The Node import hook reads `@js` settings in the source. Match any additional Vite async selections with `--async name`.
-
-`generateTypes({ entry, async })` returns the declaration text without writing it. It checks public signatures. Only a full build checks the function bodies. The compiled package always includes its own declarations.
-
-### Name a JS export and select a worker
-
-Add a documentation comment directly above a public function. The [tasks example](examples/tasks.blood) keeps the Blood name and exports a JavaScript function called `applyTwice`.
-
-```blood
-/// Apply a JavaScript transformation twice on the calling JS thread.
-/// @js async name=applyTwice
-pub fn apply_twice(input: i32, transform: i32 -> i32) -> i32 {
-    transform(transform(input))
-}
-```
-
-```js
-import { applyTwice } from "./examples/tasks.blood"
-
-console.log(await applyTwice(40, (n) => n + 1)) // 42
-```
-
-Both settings are optional. `name=` also works on instance and static methods. The other documentation lines appear in the generated types. Use the JS name in `--async` and the build API. `@js async` applies to Node free functions and prevents building that source for WebAssembly.
-
-### Build a native package
+## Build for production
 
 ```sh
 node dist/cli.js build examples/math.blood --release --async sum -o .blood-js/math
 node examples/release.mjs
 ```
 
-The output includes one platform-specific `.node` binary, ESM and CommonJS loaders, declarations for both module systems, and a package manifest. You can use any of the three entry points.
-
 ```js
 import { add, sum } from "./.blood-js/math/index.js"
 
-console.log(add(20, 22))
-console.log(await sum(Uint8Array.of(1, 2, 3)))
+console.log(add(20, 22)) // 42
+console.log(await sum(Uint8Array.of(1, 2, 3))) // 6n
 ```
 
-```js
-const math = require("./.blood-js/math")
-const { binary } = require("./.blood-js/math/package.json").bloodJs
-const raw = require("./.blood-js/math/" + binary)
+Calls run synchronously by default. `--async sum` runs `sum` on Node's worker pool and returns a Promise. Blood's `u64` maps to a JavaScript `bigint`.
 
-console.log(raw.add === math.add) // true
-```
+Ship the whole output directory for the target OS, CPU and system libraries. Check [cross-compilation and packaging](https://github.com/farming-labs/blood-js/blob/main/docs/deployment.md) and [CI results](https://github.com/farming-labs/blood-js/actions/workflows/ci.yml) before choosing a target. Windows and Android builds are experimental.
 
-To use the CLI in another project, [install the local tarball](docs/deployment.md). Run `blood-js new math` to create a source file and a test. Inside that directory run `blood-js build --release`, then `node --test test.mjs`. The default entry is `src/lib.blood` and output is `dist`. Use a dedicated output directory. `--watch` rebuilds after saves and preserves the last successful build if compilation fails. Restart a running process to load new code.
+## Work with buffers
 
-### Package several native targets
+| If you need to…                 | Use                                                                                                      |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| Read a Buffer or Uint8Array     | [A borrowed `[u8]` input](https://github.com/farming-labs/blood-js/blob/main/examples/sums.blood)        |
+| Edit the caller's storage       | [A synchronous mutable slice](https://github.com/farming-labs/blood-js/blob/main/examples/inplace.blood) |
+| Return a private, writable copy | [An external vector](https://github.com/farming-labs/blood-js/blob/main/examples/owned.blood)            |
+| Select a range for reading      | [An external slice](https://github.com/farming-labs/blood-js/blob/main/examples/snapshot.blood)          |
 
-Build once per target using the same source and `--async` selections. Copy the complete build directories to one machine, then run the following.
+External results keep their own storage. Use a [plain slice result](https://github.com/farming-labs/blood-js/blob/main/examples/slices.blood) when you need to transfer the buffer to another worker. The [benchmarks](https://github.com/farming-labs/blood-js/blob/main/bench/README.md) compare release addons with napi-rs and include full reads and overwrites.
 
-```sh
-node dist/cli.js artifacts builds/macos builds/linux-x64 builds/linux-arm64 -o .blood-js/combined
-```
+## Guides
 
-The [combined package](docs/deployment.md#combine-native-builds) selects a matching binary at load time. This step requires no compiler and does not publish anything.
+- [Bindings, TypeScript, callbacks and classes](https://github.com/farming-labs/blood-js/blob/main/docs/usage.md)
+- [Workers, cancellation and Blood tasks](https://github.com/farming-labs/blood-js/blob/main/docs/concurrency.md)
+- [Blood packages and workspaces](https://github.com/farming-labs/blood-js/blob/main/docs/projects.md)
+- [Vite and browser WebAssembly](https://github.com/farming-labs/blood-js/blob/main/docs/usage.md#vite-server-imports)
+- [Roadmap](https://github.com/farming-labs/blood-js/blob/main/ROADMAP.md) and [design decisions](https://github.com/farming-labs/blood-js/blob/main/docs/decisions.md)
 
-### Use the build API
-
-```js
-import { build } from "blood-js"
-
-const result = build({
-  entry: "examples/math.blood",
-  outDir: ".blood-js/math",
-  release: true,
-  async: ["sum"],
-})
-console.log(result.binary, result.exports)
-```
-
-`build` is synchronous. It returns absolute paths for `outDir`, `binary`, `esm`, `cjs`, and `types`, plus the exported names. Compile before serving requests. Build failures include a code and compiler diagnostics. Invalid declarations report a file, line and column.
-
-## Which calls run asynchronously?
-
-By default the caller waits for Blood to finish. Select CPU-intensive exports with `--async name` once per function. These functions and exports marked `@js async` return Promises. The addon validates arguments and copies input buffers before queueing work on [Node's worker pool](https://nodejs.org/api/n-api.html#simple-asynchronous-operations). For a numeric `Vec<T>`, the adapter builds the private vector before queueing. The worker takes ownership of it. If all shared handles are busy, the worker builds its vector from a native snapshot. The worker calls Blood and records the result or trap. Node resolves or rejects the Promise on the JavaScript thread.
-
-Node shares its pool with other work, including file I/O. For a CPU job that can split work across Blood threads, mark a free function with `/// @js async tasks` and declare `needs { std.tasks.Tasks }`. The [scheduler example](docs/concurrency.md) computes a row with `std.tasks.par_map`. A package must grant `.Scheduler`. Set `BLOOD_THREADS` before launching Node. For callbacks that need to wait for JS I/O, use [`@js await`](#await-javascript-from-blood).
-
-Pass an optional final `AbortSignal` to any async export. This works when requiring the raw binary too.
-
-```js
-const controller = new AbortController()
-const pending = sum(Uint8Array.of(1, 2, 3), controller.signal)
-controller.abort()
-await pending // rejects with AbortError, code ERR_BLOOD_CANCELLED
-```
-
-An already aborted signal prevents queueing. Aborting a pending call rejects its Promise and asks Node to cancel queued work. If Blood has started running, it finishes and the addon discards its result. Cancellation cannot undo side effects.
-
-## Functions and values
-
-Use one namespace per standalone file. The binding generator exposes explicit top-level `pub fn` declarations. Keep helpers private. Select concrete [generic specializations](docs/generics.md) with `/// @js types=i32 name=identityInt`. Wrap services other than `std.tasks.Tasks` in concrete free functions before exporting them. Builds run offline. An enclosing `package.blood` enables [dependency resolution](docs/projects.md) and source tracking. Only the entry's public declarations form the JS API.
-
-| Blood                                  | JavaScript           | Boundary                                                                 |
-| -------------------------------------- | -------------------- | ------------------------------------------------------------------------ |
-| `i8`, `u8`, `i16`, `u16`, `i32`, `u32` | `number`             | Whole numbers in range                                                   |
-| `f32`, `f64`                           | `number`             | Finite inputs, rounded to the selected precision                         |
-| `i64`, `u64`                           | `bigint`             | Exact 64-bit range                                                       |
-| `JSBigInt`                             | `bigint`             | Pass any size through Blood. JavaScript handles arithmetic               |
-| `bool`                                 | `boolean`            | No coercion                                                              |
-| `Option<T>`                            | `T \| null`          | A scalar, `str` or owned vector. Pass `null` explicitly                  |
-| `str`                                  | `string`             | UTF-8, including embedded NULs                                           |
-| `[T]`                                  | Matching typed array | Numeric input or input-backed result. JS owns a copy of the result       |
-| `Vec<T>`                               | Typed array or array | Numeric elements use typed arrays. Node returns a `Buffer` for `Vec<u8>` |
-| Public struct                          | Object               | All fields must be public and supplied as own properties                 |
-| Fieldless enum                         | String union         | Exact variant names                                                      |
-| Enum with data                         | Tagged union         | The chosen variant determines the type of `value`                        |
-| Tuple                                  | Tuple                | Array with matching length, order and types                              |
-| `Result<T, str>`                       | `T`                  | An error throws or rejects with `ERR_BLOOD_RESULT`                       |
-| `()`                                   | `undefined`          | Return only                                                              |
-
-Wrong arity or type throws a `TypeError`. Out-of-range values throw a `RangeError`. Native traps surface as `ERR_BLOOD_TRAP`. Async functions reject the Promise for these failures. The next call can still succeed.
-
-### Records and declared errors
-
-A `[f64]` parameter accepts a `Float64Array`, and `Vec<i64>` returns a `BigInt64Array`. A `[u8]` parameter also accepts a Node `Buffer`. A synchronous native free function with plain inputs reads a `[T]` view directly. For `Vec<T>` and present `Option<Vec<T>>` arguments it copies the selected range once into a private Blood vector. For workers, callbacks, methods and object arguments, the native adapter captures each owned vector before another argument can run JavaScript. It uses a temporary native copy if the Blood handle table is full. Borrowed slices in those calls and WebAssembly inputs still need a separate copy. Use `Vec<T>` for an owned copy in Blood. Pass `null` for a missing `Option<Vec<T>>` or a zero-length typed array for an empty vector. Typed arrays preserve their binary contents. Floating-point scalar arguments require finite values.
-
-Use [`move bytes: Vec<u8>`](examples/move.blood) when a free function needs to edit, consume or return a private copy. The adapter copies the selected range into a Blood vector and moves that vector into the function. The original JS view stays attached and unchanged. All numeric vector element types work. For example, `withFirst(Buffer.of(1, 2), 42)` returns a Buffer containing `42, 2`. Use a mutable slice to change the caller's storage.
-
-For a large owned result, mark a free function with [`/// @js external`](examples/owned.blood). Return `Vec<T>` or `Result<Vec<T>, str>` with any of the ten numeric element types. Node exposes nonempty `Vec<u8>` results as writable Buffers and other vectors as the corresponding typed array. For example, [`scale(Float64Array.of(-0.5, 21), 2)`](examples/move.blood) returns a `Float64Array` containing `-1, 42`. Blood releases it when the last view goes away. This saves the copy from Blood to Node while Blood has a free handle. If all handles are busy, the adapter copies into independent native storage with the same transfer rules. An async call still copies its input, and WebAssembly still returns a fresh typed array.
-
-Node cannot transfer this backing store to a worker. Use a plain vector result if you need transfers. To transfer a copy, use the matching constructor, for example `const copy = new Float64Array(result)` for `Vec<f64>` or `const copy = new Uint8Array(result)` for `Vec<u8>`. Send it with `worker.postMessage(copy, [copy.buffer])`. If the host disallows external buffers, remove the annotation and rebuild to resolve `ERR_BLOOD_EXTERNAL_BUFFER`.
-
-For a read-heavy copy or range, [return an input-backed slice](examples/snapshot.blood) with `/// @js external`. The nonempty result owns a writable Buffer or typed array with offset zero and the exact selected length. Changes to either side stay private. Copy it before transferring it to a worker.
-
-```blood
-/// @js external
-pub fn range(bytes: [u8], start: u64, end: u64) -> [u8] {
-    bytes[start..end]
-}
-```
-
-On macOS a selection of at least 2 MiB can use copy-on-write for whole pages. Returning the Buffer can be much cheaper when JS only inspects part of it. A full scan or overwrite can pay the cost later. Smaller ranges and other platforms use an eager copy. WebAssembly always returns a new typed array.
-
-With `--async range`, the adapter snapshots the input before queuing work. You can change or detach the original after the call. If Blood returns the whole private slice, Node takes its storage without a second copy. A subrange gets a separate snapshot of just those bytes. The same rule applies when a getter or callback can run JavaScript during a call.
-
-A [slice result](examples/slices.blood) can select a range of a matching input. The returned array owns its bytes. Synchronous native calls copy the result directly into JS storage. For other byte containers, the [view wrappers](examples/views.blood) map `/// @js arraybuffer`, `/// @js dataview` and `/// @js clamped` to `ArrayBuffer`, `DataView` and `Uint8ClampedArray`. Each wrapper has one public `bytes: Vec<u8>` field. The adapter uses only the visible range. It initializes the private vector directly on plain synchronous calls and uses the same snapshot rules as other vectors for workers and calls that can reenter JavaScript. Shared and detached inputs are rejected.
-
-```js
-import { range } from "./examples/slices.blood"
-
-const bytes = Buffer.from([0, 20, 22, 0])
-const part = range(bytes, 1n, 3n)
-bytes.fill(0)
-console.log([...part]) // [20, 22]
-```
-
-### Reuse an output buffer
-
-Use a [mutable slice](examples/inplace.blood) such as `mut target: [u8]` when a caller can provide the destination. The native function writes directly into the selected bytes. WebAssembly copies changes back to the same view.
-
-```js
-import { copyInto, fill } from "./examples/inplace.blood"
-
-const output = Buffer.alloc(4)
-fill(output, 9)
-copyInto(Buffer.from([20, 22]), output.subarray(1, 3))
-console.log([...output]) // [9, 20, 22, 9]
-```
-
-Use synchronous free functions with only scalar and numeric slice arguments. The adapter rejects overlapping ranges if either range is mutable. Empty ranges and disjoint views of the same buffer are valid. Validation happens before any write. If Blood writes a value and then throws or traps, that write remains visible. See the [ownership decision](docs/decisions.md#d027-let-a-synchronous-function-write-to-a-callers-typed-array).
-
-### Pass a record
-
-Try [records.blood](examples/records.blood) with the development hook.
-
-```js
-import { describe, divide, summarize } from "./examples/records.blood"
-
-const reading = {
-  station: "Adama",
-  unit: "Celsius",
-  values: Float64Array.of(24.5, 23.1),
-  note: null,
-}
-console.log(describe(reading)) // ["Adama", 2n]
-console.log(divide(84, 2)) // 42
-console.log(summarize({ tag: "Update", value: reading })) // { tag: "Message", value: "Adama" }
-```
-
-If any variant carries data, pass an object with its exact `tag`. For `Message(str)`, pass a string as `value`. For `Sample(u64, f64)`, pass a tuple such as `[1n, 24.5]`. Named fields use an object, as in `{ tag: "Batch", value: { label: "A", values: Int16Array.of(1, 2) } }`. Omit `value` for `{ tag: "Idle" }`. TypeScript narrows `value` when you check `tag`. Recursive declarations and borrowed payloads are unsupported.
-
-Both `Result<T, str>` and a single `fails { Fault }` declaration propagate a JavaScript error. Declare `Fault` as a public struct or enum implementing `Show`. A declared error leaves a WebAssembly instance usable. A trap closes that instance.
-
-### Call JavaScript from Blood
-
-[callbacks.blood](examples/callbacks.blood) takes a borrowed function such as `transform: i32 -> i32`.
-
-```js
-import { twice, decorate, transform_bytes } from "./examples/callbacks.blood"
-
-console.log(twice(40, (n) => n + 1)) // 42
-console.log(decorate("item", (text, i) => text + i)) // "item12"
-const bytes = transform_bytes(Uint8Array.of(1, 2, 3), (chunk) => chunk.subarray(1))
-```
-
-Callback arguments can be scalars, `str`, `[u8]`, `JSValue` or [typed slots](docs/typed-values.md). Return a scalar, `str`, `Vec<u8>`, `JSValue`, a typed slot or `()`. Text and bytes are copied in both directions. The addon validates the return value and propagates the original JavaScript exception if the callback throws. The native module stays usable. A thrown callback closes its WebAssembly instance. Use a separate instance for nested WebAssembly calls. Return the answer synchronously unless the function uses `@js await`.
-
-You can select a callback-taking function with `--async`. The Blood call runs in Node's pool. Each callback runs on the JS thread that started the call, in order. The worker waits for each reply. Choose coarse-grained callbacks to avoid a round trip for every element.
-
-```sh
-node dist/cli.js build examples/callbacks.blood --async twice -o .blood-js/callbacks
-```
-
-```js
-import { twice } from "./.blood-js/callbacks/index.js"
-
-console.log(await twice(40, (n) => n + 1)) // 42
-```
-
-Throwing rejects the current Promise with the original exception. Aborting suppresses later callbacks.
-
-### Await JavaScript from Blood
-
-Use `/// @js await` on a free function with callbacks. The [example](examples/await.blood) invokes the same callback twice. Each call waits for the previous result.
-
-```js
-import { applyTwice } from "./examples/await.blood"
-
-const answer = await applyTwice(40, async (n) => n + 1)
-console.log(answer) // 42
-```
-
-This Node-only export accepts an immediate value or a Promise. It runs Blood on a dedicated native thread so a callback can use Node's worker pool for I/O. Each outstanding call uses a thread. Limit concurrent calls and pass an `AbortSignal` as the last argument for work that might never settle. Aborting detaches a pending reply and suppresses later callbacks. Cancel any underlying JavaScript I/O separately. A rejected callback rejects the outer Promise with the same reason. A callback that returns the enclosing call directly rejects with `ERR_BLOOD_CALLBACK_CYCLE`. An indirect cycle can still hang, so make sure the callback can finish independently.
-
-### Pass strings and file paths
-
-Ordinary `str` uses UTF-8. The [text example](examples/text.blood) declares three wrappers for calls that need different conversions.
-
-| Declaration                        | JS input                                          | What Blood receives |
-| ---------------------------------- | ------------------------------------------------- | ------------------- |
-| `/// @js latin1` on `Latin1String` | A string with code units up to 255                | `bytes: Vec<u8>`    |
-| `/// @js utf16` on `UTF16String`   | A string, including unpaired surrogates           | `units: Vec<u16>`   |
-| `/// @js path` on `FilePath`       | A string, UTF-8 `Uint8Array` or local `file:` URL | `text: str`         |
-
-Each wrapper returns a JS string. The generator checks the public field and wrapper name. Use `FilePath` as a direct parameter or return type. Paths reject embedded NULs in the input. Converting a path grants no filesystem access.
-
-```js
-import { file, units } from "./examples/text.blood"
-
-console.log(file(new URL("file:///a%20b"))) // /a b
-console.log([...units("海")]) // [28023]
-```
-
-### Read JSON and ordinary arrays
-
-[json.blood](examples/json.blood) uses Blood's `std.json.Value` to inspect a nested JS value, `Vec<str>` for a string array and `Vec<bool>` for a boolean array. Nest vectors of these three types up to 31 levels. For example, `Vec<Vec<str>>` maps to `string[][]` and `Vec<std.json.Value>` accepts mixed JSON elements.
-
-```js
-import { count, flags, groups, labels, matrix } from "./examples/json.blood"
-
-console.log(count({ city: "Addis Ababa", online: true })) // 2n
-console.log(labels(["a", "b"])) // ["a", "b"]
-console.log(flags([true, false])) // [true, false]
-console.log(matrix([["a", "b"], []])) // [["a", "b"], []]
-console.log(groups([null, "x", 42])) // [null, "x", 42]
-```
-
-For JSON, the adapter serializes once on the caller's thread. Getters and `toJSON` can run. Pass plain JSON data with finite numbers. Cycles, unsupported values, sparse arrays and elements of the wrong type or depth throw. JSON copies values and follows JavaScript number precision and enumerable string keys. For object identity, use `JSValue`.
-
-[Arrays of records and typed rows](docs/arrays.md) preserve 64-bit integers and typed array elements. For example, `Vec<Vec<i64>>` accepts a `BigInt64Array[]` with rows of different lengths. [Event arrays](examples/events.blood) can contain tagged values, tuples or nullable elements.
-
-```js
-import { rows } from "./examples/arrays.blood"
-import { events } from "./examples/events.blood"
-
-rows([BigInt64Array.of(-1n, 2n), new BigInt64Array()])
-events([{ tag: "Idle" }, { tag: "Sample", value: [42n, 0.25] }])
-```
-
-### Pass a JavaScript value through Blood
-
-[objects.blood](examples/objects.blood) declares a `JSValue` with `/// @js opaque`. Blood can select a value or pass it back to a JavaScript callback without copying its properties.
-
-```js
-import { project } from "./examples/objects.blood"
-
-const obj = { name: Symbol() }
-console.log(project(obj, (value, key) => value[key]) === obj.name) // true
-```
-
-TypeScript exposes these values as `unknown`. Narrow them before reading properties. The slot is valid only during that invocation. Fabricated or stale slots throw `ERR_BLOOD_VALUE`. Use a typed record for fields Blood needs to read directly.
-
-For a stricter contract, use [typed slots](docs/typed-values.md) for symbols, arbitrary-size `bigint` values, objects, the current global, `null` or `undefined`. To keep a JS value across calls, hold a [reference](docs/references.md) and release it with `disposeReference`. To keep Blood state behind a JS handle, use a [typed external](docs/externals.md). Treat native handles as opaque and pass them only to the originating addon.
-
-### Process a stream
-
-Use [`blood-js/streams`](docs/streams.md) to map chunks with a synchronous or asynchronous export, pipe through a transform or consume a callback as a readable stream. The [working example](examples/streams.mjs) waits for demand before requesting more data.
-
-```js
-import { mapStream } from "blood-js/streams"
-import { sum } from "./examples/math.blood"
-
-for await (const total of mapStream({ source: [Uint8Array.of(20, 22)], map: sum })) {
-  console.log(total) // 42n
-}
-```
-
-### Keep state in Blood
-
-A public struct with a public `Type.new` function returning that struct becomes a JavaScript class. A method takes an instance as its first argument. Use `mut` for a method that changes state. Other functions on that type become static methods. See [counter.blood](examples/counter.blood).
-
-```js
-import { Counter } from "./examples/counter.blood"
-
-const count = new Counter(20)
-try {
-  console.log(count.add(22)) // 42
-  count.current = 0
-  console.log(count.isZero) // true
-  console.log(Counter.limit()) // 100
-} finally {
-  count.dispose()
-}
-```
-
-Use `node --import blood-js/register` for this source import. The raw addon, packaged loaders and browser bindings expose the same class. Private fields stay in Blood. Methods are synchronous and cannot reenter the same instance. A constructor must return its instance directly. Use a separate public record for data you pass between functions.
-
-Mark an instance method with `/// @js get name=current` to expose a property. The getter takes only its receiver and returns a value. Optionally pair it with `/// @js set name=current` on a method with a mutable receiver, one argument of the same type and no return value. A getter alone creates a read-only property. The methods in [counter.blood](examples/counter.blood) implement `current` and `isZero`.
-
-Use `dispose()` or a `using` declaration where supported. Repeated disposal is safe. A later method call throws `ERR_BLOOD_DISPOSED`. Garbage collection is a backup for unreferenced instances.
-
-A native method that traps or lets a JavaScript exception escape closes that instance. Catch the original error and construct a new instance. A declared `Result` or `fails` error leaves the instance usable. A WebAssembly trap closes the entire WebAssembly instance.
-
-## Vite server imports
-
-Install Vite 8.4.6 or a compatible 8.x release. Use the plugin in a Node SSR project.
-
-```js
-import { defineConfig } from "vite"
-import { blood } from "blood-js/vite"
-
-export default defineConfig({ plugins: [blood()] })
-```
-
-Server modules can import `./math.blood`. Production builds optimize by default. Use `/// @js async` on individual functions when modules have different exports. The optional `blood({ async: ["sum"] })` requires each imported module to export `sum`. Keep the full server output tree when deploying, including files beside dynamic chunks. Client and web worker builds reject native imports.
-
-## Browser WebAssembly
-
-The generated module exports the instance type as `Bindings`. If your Blood API already exports a type named `Bindings`, the instance type is `$Bindings`. You can always infer it with `Awaited<ReturnType<typeof instantiate>>`.
-
-Use a Clang build with the WebAssembly backend and `wasm-ld`. See [toolchain setup](docs/deployment.md). Build this target explicitly.
-
-```sh
-node dist/cli.js build examples/math.blood --wasm --release -o .blood-js/web
-```
-
-Serve the complete generated directory and import its ES module from a browser.
-
-```js
-import { instantiate, url } from "./web/index.js"
-
-const response = await fetch(url)
-if (!response.ok) throw new Error(`Cannot load ${url} (${response.status}).`)
-const math = await instantiate(await response.arrayBuffer())
-console.log(math.add(20, 22))
-```
-
-The programmatic equivalent is `buildWasm({ entry, outDir, release: true })`. Calls are synchronous after initialization. `--async` requires Node. A WebAssembly trap closes that instance. Call `instantiate` again with the original bytes to recover.
-
-## Compare the native addons
-
-Run `pnpm bench` with a Rust toolchain to build the same calls with Blood and napi-rs. The [benchmark guide](bench/README.md) includes repeated runs, six text inputs of equal byte length, slower cases and the same-addon noise check. The reference crate is only for development.
-
-Try the [byte sum](examples/sums.blood) with `pnpm bench --buffers`. The `sumBytes` export takes a `Buffer` or `Uint8Array` and returns a `bigint`. The [larger run](bench/buffers-extended.md) compares the optimized loops on a reused offset buffer. Run `pnpm bench --owned` to compare [ordinary and external byte vectors](bench/README.md#compare-owned-byte-vectors) with napi-rs. Compare [copying into a new buffer](bench/copy.md) with `pnpm bench --copy` or [reusing a destination](bench/inplace.md) with `pnpm bench --inplace`.
-
-Use `pnpm bench --snapshot` for [large external slices](bench/README.md#compare-external-slice-snapshots). The benchmark times the same independent Buffer result three ways. It reads the endpoints, compares every byte, then overwrites a fresh result. Each case includes the addon call.
-
-See the [roadmap](ROADMAP.md), [design decisions](docs/decisions.md) and [deployment guide](docs/deployment.md). Licensed under [MIT](LICENSE).
+[MIT license](https://github.com/farming-labs/blood-js/blob/main/LICENSE)

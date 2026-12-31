@@ -147,7 +147,7 @@ On Linux, use Clang and LLD from your distribution. Set the same variables to th
 node dist/cli.js build examples/math.blood --wasm --release -o .blood-js/web
 ```
 
-Serve the generated files side by side. Use `application/wasm` for the binary. The caller passes bytes to `instantiate` and owns the instance. See the [browser example](../README.md#browser-webassembly).
+Serve the generated files side by side. Use `application/wasm` for the binary. The caller passes bytes to `instantiate` and owns the instance. See the [browser example](usage.md#browser-webassembly).
 
 ## Verify a checkout
 
