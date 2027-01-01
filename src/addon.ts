@@ -232,6 +232,11 @@ function renderFunction(
   const holds = instances.length + (method ? 1 : 0)
   const held = prefix + "held"
   if (holds) fields.push(`bj_hold held[${holds + 1}]${async ? "" : " = {0}"};`)
+  const stores = new Map((fn.stores ?? []).map((name) => [name, field("uint64_t", "0")]))
+  for (const [name, store] of stores) {
+    checks.push(`bj_store(env, &bj_type_${name}, &${store})`)
+    args.push(store)
+  }
   if (method) {
     checks.unshift(`bj_hold_receiver(env, info, ${!!fn.member!.mutable}, ${held})`)
     args.push(held + "[0].instance->handle")
@@ -483,7 +488,7 @@ function renderFunction(
       result = ctor ? `bj_attach(env, receiver, ${args})` : `bj_make_instance(env, ${args})`
       if (optional) result = `!${item} ? bj_make_null(env) : ${result}`
       // Drop state that no instance took.
-      cleanup.push(`if (${item}) bj_drop_${name}(${item});`)
+      cleanup.push(`if (${item}) bj_drop_${name}(${stores.get(name)}, ${item});`)
     }
     return value.optional ? `${ref}.missing ? bj_make_null(env) : ${result}` : result
   }
@@ -644,7 +649,7 @@ ${imports}
   const classTypes = owners.map(({ name, external }, index) => {
     const step = mod.functions.find((fn) => fn.member?.owner === name && fn.member.iterator)
     const symbol = step && (asyncNames.has(step.name) ? "asyncIterator" : "iterator")
-    return `static const bj_class bj_type_${name} = { .drop = bj_drop_${name}, .external = ${!!external}, .factories = ${!external && returned.has(name)}, .index = ${index}${symbol ? `, .iterator = "${symbol}"` : ""} };`
+    return `static const bj_class bj_type_${name} = { .open = bj_store_${name}, .drop = bj_drop_${name}, .external = ${!!external}, .factories = ${!external && returned.has(name)}, .index = ${index}${symbol ? `, .iterator = "${symbol}"` : ""} };`
   })
   const objects = owners.map((type) => {
     const { name: owner, external } = type
@@ -675,6 +680,12 @@ ${imports}
     };
     if (!bj_define_class(env, exports, "${owner}", &bj_type_${owner}, ${create}, methods_${owner}, ${methods.length})) return NULL;`
   })
+  if (owners.length) {
+    classTypes.push(
+      `static const bj_class *const bj_types[] = {${owners.map(({ name }) => "&bj_type_" + name).join(", ")}};`,
+    )
+    objects.unshift(`if (!bj_open_classes(env, bj_types, ${owners.length})) return NULL;`)
+  }
   return `#include "bridge.h"
 #include "runtime.h"
 #include "json.h"

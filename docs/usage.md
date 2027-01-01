@@ -678,7 +678,7 @@ console.log([...found]) // [3, 16]
 
 Mark an instance method with `/// @js get name=current` to expose a property. The getter takes only its receiver and returns a value. Optionally pair it with `/// @js set name=current` on a method with a mutable receiver, one argument of the same type and no return value. A getter alone creates a read-only property. The methods in [counter.blood](../examples/counter.blood) implement `current` and `isZero`.
 
-Use `dispose()` or a `using` declaration where supported. Repeated disposal is safe. A later method call throws `ERR_BLOOD_DISPOSED`. Garbage collection is a backup for unreferenced instances.
+Use `dispose()` or a `using` declaration where supported. Repeated disposal is safe. A later method call throws `ERR_BLOOD_DISPOSED`. Garbage collection is a backup for unreferenced instances. Only memory limits how many instances can exist at once.
 
 A native call that traps or lets a JavaScript exception escape closes its receiver and every instance among its arguments. Catch the original error and construct new ones. Blood cannot free the interrupted state, so that memory stays in use until the process exits. Declare a `Result` or `fails` error for a failure you expect, which leaves each instance usable. A WebAssembly trap closes the entire WebAssembly instance.
 

@@ -3,6 +3,7 @@
 
 #include <float.h>
 #include <math.h>
+#include <sched.h>
 #include <stdbool.h>
 #include <stdatomic.h>
 #include <stdint.h>
@@ -359,6 +360,11 @@ typedef struct {
         bool flag;
     };
 } bj_slot;
+
+// Another thread has a store of instances open. It moves one state and closes the store.
+void bj_pause(void) {
+    sched_yield();
+}
 
 void bj_none(uint64_t ctx) {
     ((bj_slot *)(uintptr_t)ctx)->missing = true;

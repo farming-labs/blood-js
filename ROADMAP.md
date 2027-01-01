@@ -69,6 +69,7 @@ See the [Vite](test/vite.test.mjs), [optional value](test/option.test.mjs), [Web
 - [x] Pass [instances](examples/instances.blood) to functions, methods, constructors and workers. [Check](test/instance-arguments.test.mjs) shared and changed instances, wrong values, overlapping calls, traps and garbage collection.
 - [x] Keep the [constructor of a class](examples/search.blood) inside Blood. [Check](test/sealed-classes.test.mjs) construction, subclasses, tokens without members, workers and TypeScript.
 - [x] Run [portable methods and factories](examples/portable.blood) asynchronously with [exclusive access, cancellation and teardown checks](test/portable.test.mjs).
+- [x] Keep as many class instances as memory allows. [Check](test/instance-counts.test.mjs) 70,000 at once in Node and WebAssembly, with traps, callbacks, workers and threads that end.
 - [x] Run [static methods](examples/static.blood) without class state on [workers and the Blood scheduler](test/static.test.mjs).
 - [x] Loop over [class instances](examples/iterators.blood) with `for...of`, or with `for await` on a worker. [Check](test/iterators.test.mjs) early exits, failures, delegation and garbage collection.
 - [x] Preserve JS names, doc comments and async selections across direct imports, builds, Vite and TypeScript.

@@ -251,6 +251,8 @@ export interface Binding {
   error?: BloodFunction["error"]
   fault?: Shape
   member?: Member
+  // The classes whose instances a call uses or creates. Their stores are its first arguments.
+  stores?: string[]
 }
 
 // The name on one side of the bridge.
@@ -395,8 +397,17 @@ export function shape(type: BloodType, argument = false, blood = false): Shape {
   return { kind: "leaf", type: "array", element, optional, owned: plain.startsWith("Vec") }
 }
 
+function storesOf(fn: BloodFunction, blood: boolean) {
+  const names = [...fn.params.map((p) => p.type), fn.result].flatMap((type) =>
+    typeof type === "object" && type.kind === "class" ? [nameOf(type, blood)] : [],
+  )
+  if (fn.member?.kind === "method") names.unshift(nameOf(fn, blood).split(".")[0]!)
+  return [...new Set(names)]
+}
+
 // The bridge calls Blood, so it needs the names that the source uses.
 export function binding(fn: BloodFunction, blood = false): Binding {
+  const stores = storesOf(fn, blood)
   return {
     name: fn.name,
     ...(fn.member && { member: fn.member }),
@@ -408,6 +419,7 @@ export function binding(fn: BloodFunction, blood = false): Binding {
     ...(fn.tasks && { tasks: true }),
     ...(fn.externalElement && { externalElement: fn.externalElement }),
     ...(fn.eager && { eager: true }),
+    ...(stores.length > 0 && { stores }),
     params: fn.params.map(({ name, type, move, mutable, fallback }) => ({
       name,
       value: shape(type, true, blood),

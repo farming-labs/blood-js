@@ -4,33 +4,66 @@
 #include "runtime.h"
 
 typedef struct {
-    bool (*drop)(uint64_t);
+    // Creates a store for the state of every instance.
+    uint64_t (*open)(void);
+    // Drops one state, or the whole store if the handle is zero.
+    bool (*drop)(uint64_t store, uint64_t handle);
     bool external;
     bool factories;
     uint32_t index;
     const char *iterator;
 } bj_class;
 
-static void bj_free_constructors(napi_env env, void *ref, void *hint) {
+// This private data belongs to one environment, never to the shared native image.
+typedef struct {
+    // An array of the constructors. It also tells one of them to create an empty instance.
+    napi_ref constructors;
+    const bj_class *const *types;
+    size_t count;
+    uint64_t stores[];
+} bj_classes;
+
+static void bj_free_classes(napi_env env, void *data, void *hint) {
+    bj_classes *all = data;
     (void)hint;
-    napi_delete_reference(env, ref);
+    for (size_t i = 0; i < all->count; i++)
+        if (all->stores[i]) all->types[i]->drop(all->stores[i], 0);
+    if (all->constructors) napi_delete_reference(env, all->constructors);
+    free(all);
 }
 
-// This private array belongs to one environment, never to the shared native image.
-// It holds the constructors and also tells one of them to create an empty instance.
-static inline bool bj_constructors(napi_env env, napi_value *table) {
-    void *data;
-    napi_ref ref;
-    if (!bj_ok(env, napi_get_instance_data(env, &data))) return false;
-    if (data) return bj_ok(env, napi_get_reference_value(env, data, table));
-    if (!bj_ok(env, napi_create_array(env, table)) ||
-        !bj_ok(env, napi_create_reference(env, *table, 1, &ref))) return false;
-    if (bj_ok(env, napi_set_instance_data(env, ref, bj_free_constructors, NULL))) return true;
-    napi_delete_reference(env, ref);
+static bool bj_open_classes(napi_env env, const bj_class *const *types, size_t count) {
+    napi_value table;
+    bj_classes *all = calloc(1, sizeof(*all) + count * sizeof(*all->stores));
+    if (!all) return bj_oom(env);
+    all->types = types;
+    all->count = count;
+    bool ok = bj_ok(env, napi_create_array(env, &table)) &&
+              bj_ok(env, napi_create_reference(env, table, 1, &all->constructors));
+    for (size_t i = 0; ok && i < count; i++) {
+        all->stores[i] = types[i]->open();
+        if (!all->stores[i]) ok = bj_oom(env);
+    }
+    if (ok && bj_ok(env, napi_set_instance_data(env, all, bj_free_classes, NULL))) return true;
+    bj_free_classes(env, all, NULL);
     return false;
 }
 
+static inline bool bj_constructors(napi_env env, napi_value *table) {
+    void *data;
+    return bj_ok(env, napi_get_instance_data(env, &data)) &&
+           bj_ok(env, napi_get_reference_value(env, ((bj_classes *)data)->constructors, table));
+}
+
+static inline bool bj_store(napi_env env, const bj_class *type, uint64_t *out) {
+    void *data;
+    if (!bj_ok(env, napi_get_instance_data(env, &data))) return false;
+    *out = ((bj_classes *)data)->stores[type->index];
+    return true;
+}
+
 typedef struct {
+    uint64_t store;
     uint64_t handle;
     const bj_class *type;
     bool busy;
@@ -47,7 +80,7 @@ static napi_type_tag bj_tag(napi_env env, const bj_class *type) {
 
 static bool bj_retire(bj_instance *instance) {
     if (!instance->handle) return true;
-    if (!instance->type->drop(instance->handle)) return false;
+    if (!instance->type->drop(instance->store, instance->handle)) return false;
     instance->handle = 0;
     return true;
 }
@@ -90,9 +123,10 @@ static bool bj_hold_instance(napi_env env, bj_instance *instance, bool exclusive
     return true;
 }
 
-// A trap interrupts the lease of each state. Only the thread that took it can release it.
+// A trap loses the state of each instance, because Blood had moved it into the call.
 static inline void bj_retire_held(bj_hold *held) {
-    for (; held && held->instance; held++) held->retired = held->instance->type->drop(held->instance->handle);
+    for (; held && held->instance; held++)
+        held->retired = held->instance->type->drop(held->instance->store, held->instance->handle);
 }
 
 static inline void bj_finish(bj_hold *held) {
@@ -141,11 +175,14 @@ static inline napi_value bj_no_constructor(napi_env env, napi_callback_info info
 
 // The call owns the handle until an instance takes it.
 static napi_value bj_attach(napi_env env, napi_value receiver, uint64_t *handle, const bj_class *type) {
+    uint64_t store;
+    if (!bj_store(env, type, &store)) return NULL;
     bj_instance *instance = calloc(1, sizeof(*instance));
     if (!instance) {
         bj_oom(env);
         return NULL;
     }
+    instance->store = store;
     instance->handle = *handle;
     instance->type = type;
     *handle = 0;

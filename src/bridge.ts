@@ -15,6 +15,7 @@ import {
   type ScalarType,
 } from "./types.js"
 import { listHelper, listType, variant } from "./lists.js"
+import { keyOf, storeHelpers } from "./stores.js"
 
 type Imports = Map<string, string>
 
@@ -34,6 +35,7 @@ function wrapper(
   callbacks: Imports,
   lists: Map<string, { name: string; source: string }>,
   wasm: boolean,
+  shared: boolean,
   snapshots?: Set<Numeric>,
 ): string {
   // Blood resolves locals before namespace-qualified names.
@@ -44,6 +46,8 @@ function wrapper(
   function local(label: string) {
     return prefix + label + serial++
   }
+  const stores = new Map((fn.stores ?? []).map((name) => [name, local("store")]))
+  for (const store of stores.values()) params.push(store + ": u64")
 
   function codec(value: Shape, decode: boolean) {
     const key = (decode ? "read" : "write") + listType(value, namespace)
@@ -214,12 +218,14 @@ function wrapper(
     return type.optional ? loan.shown : (type.mutable ? "mut " : "") + loan.item
   }
 
-  // Take the state out of its box for the call and put it back afterwards.
+  // Take the state out of its store for the call and put it back afterwards.
   function lend(loan: Loan, body: string, otherwise: string) {
     const { type, handle, state, shown, item, peers } = loan
-    const option = `Option<${namespace}.${type.name}>`
-    const take = `std.hot.box_take<${option}>(${handle})`
-    const put = (value: string) => `std.hot.box_put<${option}>(${handle}, ${value})`
+    const source = `${namespace}.${type.name}`
+    const option = `Option<${source}>`
+    const place = `${stores.get(type.name)}, ${keyOf(type.name)}, ${handle}`
+    const take = `blood_js_take<${source}>(${place})`
+    const put = (value: string) => `blood_js_put<${source}>(${place}, ${value})`
     if (!type.optional && !peers.length && !loans.some((l) => l.peers.includes(loan)))
       return `if ${take} is .Some(${item}) {
     defer ${put(`.Some(move ${item})`)}
@@ -232,7 +238,7 @@ function wrapper(
       `let ${state}: ${option} = ${own ? `if ${own} { ${take} } else { .None }` : take}`,
       `defer ${own ? `if ${own} { ${put("move " + state)} }` : put("move " + state)}`,
     ]
-    // A box lends its state once, so a repeated instance shows the state that is already out.
+    // A store lends a state once, so a repeated instance shows the state that is already out.
     if (peers.length) {
       const known = peers.map((p) => `if ${handle} == ${p.handle} { ${p.state} } else `)
       lines.push(`let ${shown}: view ${option} = ${known.join("")}{ ${state} }`)
@@ -308,11 +314,12 @@ function wrapper(
     return `match ${expr} { ${arms.join(", ")} }`
   }
 
-  function box({ name, portable, optional }: ClassType, value: string) {
-    const create = `std.hot.${portable && !wasm ? "box_new_shared" : "box_new"}<Option<${namespace}.${name}>>`
-    return optional
-      ? `if ${value} is .None { 0u64 } else { ${create}(move ${value}) }`
-      : `${create}(.Some(move ${value}))`
+  function keep({ name, optional }: ClassType, value: string) {
+    const add = (state: string) =>
+      `blood_js_add<${namespace}.${name}>(${stores.get(name)}, ${keyOf(name)}, move ${state})`
+    if (!optional) return add(value)
+    const state = local("state")
+    return `if move ${value} is .Some(${state}) { ${add(state)} } else { 0u64 }`
   }
 
   const member = fn.member
@@ -360,7 +367,7 @@ function wrapper(
   const result = local("result")
   const instance = fn.result.kind === "leaf" ? fn.result.instance : undefined
   const success = instance
-    ? box(instance, result)
+    ? keep(instance, result)
     : scalar
       ? wireValue(fn.result, result)
       : unit
@@ -399,6 +406,7 @@ ${emit(fn.result, result)}
     body = `provide { BloodJsInput } {\n${body}\n}`
   const otherwise = `{ assert false; ${nativeReturn ? zero(nativeReturn) : "()"} }`
   for (const loan of loans.toReversed()) body = lend(loan, body, otherwise)
+  if (shared && stores.size) body = `provide { BloodJsThread } {\n${body}\n}`
   return [
     `@export("bj_fn_${index}")`,
     `pub fn blood_js_call_${index}(${params.join(", ")})${nativeReturn ? " -> " + nativeReturn : ""} {`,
@@ -420,6 +428,8 @@ export function renderBridge(
   const callbacks: Imports = new Map()
   const lists = new Map<string, { name: string; source: string }>()
   const snapshots = new Set<Numeric>()
+  const owners = classes(mod)
+  const shared = !wasm && owners.some((type) => type.portable)
   const wrappers = mod.functions.map((fn, i) => {
     const bound = binding(fn, true)
     const async = asyncNames?.has(fn.name) ?? !!fn.async
@@ -431,23 +441,39 @@ export function renderBridge(
       callbacks,
       lists,
       wasm,
+      shared,
       !wasm && !canBorrowInputs(bound, async) ? snapshots : undefined,
     )
   })
   const symbols = mod.functions.map((_, i) => `bj_fn_${i}`)
   const sections = [`namespace ${mod.namespace}.blood_js_bridge`]
-  for (const type of classes(mod)) {
-    const state = `Option<${mod.namespace}.${nameOf(type, true)}>`
-    symbols.push("bj_drop_" + type.name)
-    wrappers.push(
-      `@export("bj_drop_${type.name}")\npub fn drop_${type.name}(handle: u64) -> bool {
-    if std.hot.try_box_drop<${state}>(handle) { return true }
-    if std.hot.try_box_put<${state}>(handle, .None) is .None {
-        return std.hot.try_box_drop<${state}>(handle)
-    }
-    false
-}`,
+  if (shared) {
+    symbols.push("bj_pause")
+    sections.push('priv extern service BloodJsThread {\n    fn pause() = "bj_pause"\n}')
+  }
+  if (owners.length) sections.push(storeHelpers(shared))
+  for (const type of owners) {
+    const state = `${mod.namespace}.${nameOf(type, true)}`
+    const key = keyOf(nameOf(type, true))
+    const create = type.portable && !wasm ? "try_box_new_shared" : "try_box_new"
+    const drop = `blood_js_drop<${state}>(store, ${key}, id)`
+    symbols.push("bj_store_" + type.name, "bj_drop_" + type.name)
+    sections.push(
+      `priv const ${key}: std.hot.BoxKey<BloodJsStore<${state}>> = std.hot.box_key<BloodJsStore<${state}>>()`,
     )
+    wrappers.push(`@export("bj_store_${type.name}")
+pub fn store_${type.name}() -> u64 {
+    let store = BloodJsStore<${state}> { slots: Vec.new<BloodJsSlot<${state}>>(), free: 0u64, used: 0u64 }
+    match move std.hot.${create}<BloodJsStore<${state}>>(move store) {
+        .Ok(handle) => handle,
+        .Err(_) => 0u64,
+    }
+}
+
+@export("bj_drop_${type.name}")
+pub fn drop_${type.name}(store: u64, id: u64) -> bool {
+    ${shared ? `provide { BloodJsThread } { ${drop} }` : drop}
+}`)
   }
   for (const element of snapshots) {
     symbols.push(`bj_snapshot_${element}`)

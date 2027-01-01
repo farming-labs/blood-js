@@ -2,7 +2,8 @@ import type { Binding, ClassType, Leaf, Numeric, OpaqueType, Shape } from "./typ
 
 type Scalar = number | bigint
 interface Runtime {
-  [key: `bj_drop_${string}`]: (handle: bigint) => number
+  [key: `bj_store_${string}`]: () => bigint
+  [key: `bj_drop_${string}`]: (store: bigint, handle: bigint) => number
   memory: WebAssembly.Memory
   blood_alloc(length: number, alignment: number): number
   blood_free(pointer: number, length: number): void
@@ -730,9 +731,17 @@ export async function instantiateModule(
   const { instance } = await WebAssembly.instantiate(bytes, { env })
   runtime = instance.exports as unknown as Runtime
   runtime.__wasm_call_ctors?.()
+  // A store holds the state of every instance of a class.
+  const stores = new Map<string, bigint>()
+  for (const { name } of classes) {
+    const store = runtime[`bj_store_${name}`]?.()
+    if (!store || typeof runtime[`bj_drop_${name}`] !== "function")
+      throw new TypeError(`Missing WebAssembly storage for ${name}. Load the matching .wasm file.`)
+    stores.set(name, store)
+  }
 
   function wrap(
-    { name, params, result: ret, error: fallible, fault, member }: Binding,
+    { name, params, result: ret, error: fallible, fault, member, stores: used = [] }: Binding,
     index: number,
   ) {
     const symbol = `bj_fn_${index}` as const
@@ -790,7 +799,7 @@ export async function instantiateModule(
     if (fallible) contexts.push(0n)
     const problem = fault ? reader(fault) : () => ({ tag: "ERR_BLOOD_RESULT" })
     function run(held: Hold[], receiver: Receiver, values: unknown[]) {
-      const inputs: Scalar[] = []
+      const inputs: Scalar[] = used.map((owner) => stores.get(owner)!)
       if (receiver) {
         hold(held, receiver.instance, receiver.handle, !!member!.mutable)
         inputs.push(receiver.handle)
@@ -934,11 +943,10 @@ export async function instantiateModule(
           { code: "ERR_BLOOD_CONSTRUCTOR" },
         )
       })
+    const store = stores.get(owner)!
     const drop = `bj_drop_${owner}` as const
-    if (typeof runtime[drop] !== "function")
-      throw new TypeError(`Missing WebAssembly destructor for ${owner}.`)
     const finalizers = new FinalizationRegistry<bigint>((handle) => {
-      runtime?.[drop]?.(handle)
+      runtime?.[drop]!(store, handle)
     })
     const handles = new WeakMap<object, bigint>()
     function receiver(instance: object) {
@@ -988,7 +996,7 @@ export async function instantiateModule(
         idle(this)
         if (!handle) return
         if (callbacks) throw new Error("Do not dispose an instance during a WebAssembly callback.")
-        if (runtime && !runtime[drop]!(handle))
+        if (runtime && !runtime[drop]!(store, handle))
           throw Object.assign(new Error("Blood could not release the instance."), {
             code: "ERR_BLOOD_DISPOSE",
           })
