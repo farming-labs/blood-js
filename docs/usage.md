@@ -280,7 +280,7 @@ An already aborted signal prevents queueing. Aborting a pending call rejects its
 
 ## Functions and values
 
-Use one namespace per standalone file. The binding generator exposes explicit top-level `pub fn` declarations and [marked constants](#export-a-constant). Keep helpers private. Select concrete [generic specializations](generics.md) with `/// @js types=i32 name=identityInt`. Wrap services other than `std.tasks.Tasks` in concrete free functions before exporting them. Builds run offline. An enclosing `package.blood` enables [dependency resolution](projects.md) and source tracking. Only the entry's public declarations form the JS API. Their types can also come from [other files of the project](projects.md#use-types-from-other-files).
+Use one namespace per standalone file. The binding generator exposes explicit top-level `pub fn` declarations and [marked constants](#export-a-constant). Keep helpers private. Select concrete [generic specializations](generics.md) with `/// @js types=i32 name=identityInt`. Name [files, the clock and other services](#use-files-the-clock-and-other-services) in `needs`. Builds run offline. An enclosing `package.blood` enables [dependency resolution](projects.md) and source tracking. Only the entry's public declarations form the JS API. Their types can also come from [other files of the project](projects.md#use-types-from-other-files).
 
 | Blood                                  | JavaScript           | Boundary                                                                 |
 | -------------------------------------- | -------------------- | ------------------------------------------------------------------------ |
@@ -714,7 +714,7 @@ Ordinary `str` uses UTF-8. The [text example](../examples/text.blood) declares t
 | `/// @js utf16` on `UTF16String`   | A string, including unpaired surrogates           | `units: Vec<u16>`   |
 | `/// @js path` on `FilePath`       | A string, UTF-8 `Uint8Array` or local `file:` URL | `text: str`         |
 
-Each wrapper returns a JS string. The generator checks the public field and wrapper name. Use `FilePath` as a direct parameter or return type. Paths reject embedded NULs in the input. Converting a path grants no filesystem access.
+Each wrapper returns a JS string. The generator checks the public field and wrapper name. Use `FilePath` as a direct parameter or return type. Paths reject embedded NULs in the input. Converting a path grants no filesystem access. Use [`std.sys.Fs`](#use-files-the-clock-and-other-services) to open the file.
 
 ```js
 import { file, units } from "./examples/text.blood"
@@ -722,6 +722,52 @@ import { file, units } from "./examples/text.blood"
 console.log(file(new URL("file:///a%20b"))) // /a b
 console.log([...units("海")]) // [28023]
 ```
+
+### Use files, the clock and other services
+
+Blood reaches the system through services. A public function names the ones it uses in `needs`, and the addon provides them during the call, as in [files.blood](../examples/files.blood).
+
+```blood
+/// Count the lines of a text file.
+/// @js async name=countLines
+pub fn count_lines(file: FilePath) -> u32 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let lines = 0u32
+    for byte in std.sys.Fs.read(file.text)? {
+        if byte == 10u8 { lines += 1 }
+    }
+    lines
+}
+```
+
+```js
+import { countLines } from "./examples/files.blood"
+
+console.log(await countLines("LICENSE")) // 21
+await countLines("none.txt") // throws "none.txt: No such file or directory"
+```
+
+| Service                       | Use it for                                             | Capability   |
+| ----------------------------- | ------------------------------------------------------ | ------------ |
+| `std.sys.Fs`                  | Files and folders                                      | `.Fs`        |
+| `std.sys.Clock`               | The time and pauses                                    | `.Clock`     |
+| `std.sys.Random`              | Random bytes                                           | `.Random`    |
+| `std.sys.Env`                 | Environment variables and the host name                | `.Env`       |
+| `std.sys.Stdio`               | Standard input, output and errors                      | `.Stdio`     |
+| `std.sys.Tty`                 | The size and mode of a terminal                        | `.Tty`       |
+| `std.sys.Process`             | Other programs                                         | `.Process`   |
+| `std.sys.Net`, `std.sys.Unix` | Sockets                                                | `.Net`       |
+| `std.sys.Dns`                 | The addresses of a host                                | `.Net`       |
+| `std.sys.TlsRoots`            | The root certificates of the system                    | `.Fs`        |
+| `std.sys.Poll`                | Waiting for several sockets at once                    | None         |
+| `std.tasks.Tasks`             | [Parallel work](concurrency.md) with `@js async tasks` | `.Scheduler` |
+
+A file on its own needs nothing else. A [package](projects.md#resolution-and-permissions) also lists each capability in its `caps`, and the build names a missing one.
+
+- A call occupies its thread while it reads, sleeps or waits. Use `@js async` for everything that can take long, so that JavaScript keeps running.
+- `std.sys.Stdio` uses the streams of the process. Its output does not pass through `process.stdout`.
+- Provide your own services inside the function. Their layers can use the services from this table.
+- Node handles the signals of the process, so the builder refuses `std.sys.Signals`.
+- WebAssembly has none of these services, and `buildWasm` refuses such a function.
 
 ### Read JSON and ordinary arrays
 

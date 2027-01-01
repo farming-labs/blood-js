@@ -18,6 +18,8 @@ import {
   type ScalarType,
   layouts,
   rules,
+  capabilities,
+  services,
 } from "./types.js"
 import { listHelper, listType, open, variant, type ListContext, type Names } from "./lists.js"
 import { addState, keyOf, storeHelpers } from "./stores.js"
@@ -370,7 +372,8 @@ function wrapper(
   }
   const branches = !!call
   call ||= fn.constant ? name : invoke()
-  if (fn.tasks) call = `provide { std.tasks.PoolTasks } { ${call} }`
+  const layers = fn.needs?.map((name) => services[name].layer)
+  if (layers) call = `provide { ${layers.join(", ")} } { ${call} }`
   const scalar = direct(fn.result) ? fn.result.type : undefined
   const nativeReturn =
     !wasm && fn.externalElement && fn.result.kind === "leaf" && fn.result.owned ? "u64" : scalar
@@ -578,8 +581,8 @@ pub fn blood_js_drop_${element}(owner: u64) -> bool {
     wasm && (imports.size || callbacks.size)
       ? 'common: Link { ld_flags: ["--allow-undefined"] }, '
       : ""
-  const standaloneCaps = mod.functions.some((fn) => fn.tasks) ? ["Scheduler"] : []
-  const caps = "[" + (project?.caps ?? standaloneCaps).map((c) => "." + c).join(", ") + "]"
+  const required = new Set(capabilities(mod).map(({ cap }) => cap))
+  const caps = "[" + (project?.caps ?? [...required]).map((c) => "." + c).join(", ") + "]"
   const packages = (project?.dependencies ?? []).map(
     (name) => `Dep { name: ${JSON.stringify(name)}, caps: ${caps} }`,
   )

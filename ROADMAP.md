@@ -117,6 +117,7 @@ See [packages](docs/projects.md), [generic exports](docs/generics.md), [JSON con
 ## 11. Coordinate parallel work and JavaScript I/O
 
 - [x] Let an export use Blood's own scheduler through an explicit `std.tasks.Tasks` requirement.
+- [x] Provide [files](examples/files.blood), the clock, random bytes, sockets and the other services of the system to a function that names them in `needs`. [Check](test/services.test.mjs) every layer, failures, classes, workers, capabilities and refusals.
 - [x] Await JS callbacks without occupying the Node worker pool. Test a single-worker process, late replies, direct Promise cycles, aborts and worker shutdown.
 - [x] Map Web Streams and async iterables, pipe transforms and let a native producer wait for reader demand.
 

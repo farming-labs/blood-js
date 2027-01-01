@@ -216,6 +216,13 @@ function compile(options: BuildOptions, wasm: boolean): WasmBuildResult {
       "Remove --async and @js async. Node's worker pool is unavailable in WebAssembly.",
     )
   }
+  const served = mod.functions.find((fn) => fn.needs)
+  if (wasm && served) {
+    throw new BuildError(
+      "ERR_BLOOD_TARGET",
+      `Build this source for Node. '${served.name}' needs ${served.needs![0]}, which WebAssembly does not have.`,
+    )
+  }
   if (options.target !== undefined && (wasm || !isNativeTarget(options.target))) {
     throw new BuildError(
       "ERR_BLOOD_TARGET",

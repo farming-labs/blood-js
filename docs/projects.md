@@ -87,7 +87,7 @@ console.log(result.sources)
 
 - Discovery starts at the entry and looks for the nearest `package.blood` and its enclosing `workspace.blood`. Without a package, the file builds on its own. A broken project fails the build.
 - Builds use Blood's offline, frozen resolver. Keep local packages in the workspace. For fetched packages, prepare the lockfile and cache separately. The builder never downloads dependencies or toolchains.
-- Declare `caps` explicitly on each member and its dependencies. Use `caps: []` for code that needs no host access. The generated package requests only the entry package's declared capabilities. Blood checks the grants on every dependency. A project using `@js async tasks` must declare `.Scheduler` in its own manifest.
+- Declare `caps` explicitly on each member and its dependencies. Use `caps: []` for code that needs no host access. The generated package requests only the entry package's declared capabilities. Blood checks the grants on every dependency. If a public function [needs a service](usage.md#use-files-the-clock-and-other-services), its own package must declare the capability, such as `.Fs` for files or `.Scheduler` for `@js async tasks`.
 - Only build code you trust. A native addon runs in your Node process. The snapshot includes regular Blood files, manifests and the workspace lockfile. It skips hidden folders, `node_modules` and the output directory. Use local files within the workspace. Auxiliary C sources and other build assets are outside this snapshot.
 
 ## Build design

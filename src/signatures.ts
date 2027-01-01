@@ -11,6 +11,7 @@ import {
   partsOf,
   referenceNames,
   jsonVector,
+  services,
   type RecordType,
   type EnumType,
   type RefinedType,
@@ -21,6 +22,7 @@ import {
   type BloodType,
   type ClassType,
   type RecursiveType,
+  type Service,
   type Collection,
   type Parameter,
   type Member,
@@ -1583,17 +1585,26 @@ export function parseModule(
       expect(">")
       failure = fault ? "typed" : "result"
     }
-    if (tasks) {
-      const hint = "Declare only `needs { std.tasks.Tasks }` on an `@js async tasks` export."
-      if (!take("needs") || peek() !== "{") error(hint)
-      const row = tokens[cursor++]!
-      inside(row, () => {
-        if (!take("std") || !take(".") || !take("tasks") || !take(".") || !take("Tasks"))
-          error(hint)
-        take(",")
-        if (peek() !== undefined) error(hint)
+    const needs: Service[] = []
+    if (take("needs")) {
+      const row = tokens[cursor]
+      expect("{")
+      inside(row!, () => {
+        while (peek() !== undefined) {
+          const at = tokens[cursor]!.start
+          const service = typeName() ?? ""
+          if (!Object.hasOwn(services, service))
+            fail(
+              at,
+              `The bridge cannot provide '${service}'. Use ${Object.keys(services).join(", ")}, or provide your own services inside '${id}'.`,
+            )
+          needs.push(service as Service)
+          if (peek() !== undefined) expect(",")
+        }
       })
     }
+    if (needs.includes("std.tasks.Tasks") !== !!tasks)
+      fail(start, "Use `@js async tasks` together with `needs { std.tasks.Tasks }`.")
     if (take("fails")) {
       const row = tokens[cursor]
       if (failure || row?.text !== "{") error("Use one declared fails type or a Result, not both.")
@@ -1658,7 +1669,7 @@ export function parseModule(
       ...(docs.length && { docs }),
       ...(typeArgs && { typeArgs }),
       ...((async || awaited) && { async: true }),
-      ...(tasks && { tasks: true }),
+      ...(needs.length && { needs }),
       params,
       result,
       ...(failure && { error: failure }),

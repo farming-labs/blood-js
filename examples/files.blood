@@ -1,0 +1,14 @@
+namespace files
+
+/// Count the lines of a text file.
+/// @js async name=countLines
+pub fn count_lines(file: FilePath) -> u32 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let lines = 0u32
+    for byte in std.sys.Fs.read(file.text)? {
+        if byte == 10u8 { lines += 1 }
+    }
+    lines
+}
+
+/// @js path
+pub struct FilePath { pub text: str }

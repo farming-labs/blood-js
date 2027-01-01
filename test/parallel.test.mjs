@@ -102,7 +102,7 @@ test("a native task export schedules one Node job and returns ordered CPU result
   assert.throws(() => buildWasm({ entry, outDir: join(dir, "wasm") }), { code: "ERR_BLOOD_ASYNC" })
 })
 
-test("scheduler access is explicit, scoped to task calls and limited to CPU work", () => {
+test("scheduler access is explicit, and only task calls can have it", () => {
   const source = readFileSync(entry, "utf8")
   const plain = "pub fn normal() -> i32 { 42 }"
   const { manifest, bridge } = renderBridge(parseModule(source + "\n" + plain))
@@ -115,7 +115,7 @@ test("scheduler access is explicit, scoped to task calls and limited to CPU work
     source.replace("async tasks", "async"),
     source.replace("needs { std.tasks.Tasks }", ""),
     source.replace("std.tasks.Tasks", "std.tasks.PoolTasks"),
-    source.replace("std.tasks.Tasks", "std.tasks.Tasks, std.sys.Fs"),
+    source.replace("std.tasks.Tasks", "std.tasks.Tasks, std.sys.Signals"),
     source.replace("xs: [f64]", "xs: f64 -> f64"),
     source.replace("async tasks", "await tasks").replace("xs: [f64]", "xs: f64 -> f64"),
     `namespace counters

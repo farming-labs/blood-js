@@ -225,6 +225,25 @@ function classNames(type: BloodType, blood: boolean) {
   return [...new Set(instancesOf(type).map((part) => nameOf(part, blood)))]
 }
 
+// The services that a function can name in `needs`, each with its layer and the capability which a
+// package needs to provide it. Only an exported function can provide them, so an author cannot.
+export const services = {
+  "std.sys.Clock": { layer: "std.sys.Clock.Live", cap: "Clock" },
+  "std.sys.Dns": { layer: "std.sys.Dns.Live", cap: "Net" },
+  "std.sys.Env": { layer: "std.sys.SystemEnv", cap: "Env" },
+  "std.sys.Fs": { layer: "std.sys.SystemFs", cap: "Fs" },
+  "std.sys.Net": { layer: "std.sys.Net.Live", cap: "Net" },
+  "std.sys.Poll": { layer: "std.sys.Poll.Live", cap: undefined },
+  "std.sys.Process": { layer: "std.sys.SystemProcess", cap: "Process" },
+  "std.sys.Random": { layer: "std.sys.Random.Live", cap: "Random" },
+  "std.sys.Stdio": { layer: "std.sys.SystemStdio", cap: "Stdio" },
+  "std.sys.TlsRoots": { layer: "std.sys.TlsRoots.Live", cap: "Fs" },
+  "std.sys.Tty": { layer: "std.sys.Tty.Live", cap: "Tty" },
+  "std.sys.Unix": { layer: "std.sys.Unix.Live", cap: "Net" },
+  "std.tasks.Tasks": { layer: "std.tasks.PoolTasks", cap: "Scheduler" },
+} as const
+export type Service = keyof typeof services
+
 export interface BloodFunction {
   name: string
   bloodName?: string
@@ -234,7 +253,7 @@ export interface BloodFunction {
   docs?: string[]
   constant?: boolean
   async?: boolean
-  tasks?: boolean
+  needs?: Service[]
   params: Parameter[]
   result: BloodType
   // `Result<T, str>`, a `Result` with another error type, or a `fails` clause.
@@ -313,7 +332,8 @@ export interface Binding {
   externalElement?: Numeric
   eager?: boolean
   constant?: boolean
-  tasks?: boolean
+  // Only for the bridge.
+  needs?: Service[]
   params: {
     name: string
     value: Shape
@@ -565,6 +585,16 @@ export function rules(mod: BloodModule): RefinedType[] {
   return [...found.values()]
 }
 
+// What the package has to declare in `caps`, and the function and service behind each entry.
+export function capabilities(mod: BloodModule) {
+  return mod.functions.flatMap(({ name, needs = [] }) =>
+    needs.flatMap((service) => {
+      const { cap } = services[service]
+      return cap ? [{ cap, service, name }] : []
+    }),
+  )
+}
+
 function storesOf(fn: BloodFunction, blood: boolean) {
   const types = [...fn.params.map((p) => p.type), fn.result]
   const names = types.flatMap((type) => classNames(type, blood))
@@ -583,7 +613,7 @@ export function binding(fn: BloodFunction, blood = false): Binding {
     ...(fn.bloodName && { bloodName: fn.bloodName }),
     ...(fn.typeArgs && { typeArgs: fn.typeArgs }),
     ...(fn.constant && { constant: true }),
-    ...(fn.tasks && { tasks: true }),
+    ...(blood && fn.needs && { needs: fn.needs }),
     ...(fn.externalElement && { externalElement: fn.externalElement }),
     ...(fn.eager && { eager: true }),
     ...(stores.length > 0 && { stores }),

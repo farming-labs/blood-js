@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url"
 import { isNativeTarget, linuxLibc, targetOf, targets, type NativeTarget } from "./targets.js"
 import { renderAddon } from "./addon.js"
 import { renderBridge } from "./bridge.js"
-import type { BloodModule } from "./types.js"
+import { capabilities, type BloodModule } from "./types.js"
 import type { Project } from "./project.js"
 
 const native = fileURLToPath(new URL("../native/", import.meta.url))
@@ -157,10 +157,11 @@ function prepare(
   project?: Project,
   asyncNames?: ReadonlySet<string>,
 ) {
-  if (project && mod.functions.some((fn) => fn.tasks) && !project.caps.includes("Scheduler"))
+  const denied = project && capabilities(mod).find(({ cap }) => !project.caps.includes(cap))
+  if (denied)
     throw new BuildError(
       "ERR_BLOOD_PROJECT",
-      "Add .Scheduler to the package.blood caps for @js async tasks.",
+      `Add .${denied.cap} to the caps in package.blood. '${denied.name}' needs ${denied.service}.`,
     )
   const { manifest, bridge } = renderBridge(mod, wasm, project, asyncNames)
   const dir = project?.adapter ?? cwd
