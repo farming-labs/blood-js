@@ -120,6 +120,7 @@ declare const loaded: $Image
   const read = (path) => (path === file ? text : ts.sys.readFile(path))
   const service = ts.createLanguageService({
     ...ts.sys,
+    useCaseSensitiveFileNames: () => ts.sys.useCaseSensitiveFileNames,
     readFile: read,
     fileExists: (path) => path === file || ts.sys.fileExists(path),
     getScriptFileNames: () => [file],
