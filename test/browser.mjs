@@ -71,6 +71,7 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
     "outline",
     "drawing",
     "mixer",
+    "causes",
   ].map((name) =>
     readFileSync(new URL(`../examples/${name}.blood`, import.meta.url), "utf8")
       .replace(/^(\/\/\/ @js camelCase\n)?namespace \w+\s*/, "")
@@ -142,6 +143,7 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
       outline: api.contents(api.outline("# a\n## b\n# c")),
       drawing: [api.bounds({ type: "circle", x: 1, y: 2, radius: 1 })].map((shape) => shape.type),
       mixer: api.fade([{ name: "lead" }], 0.5),
+      causes: api.trace("a: b"),
       nullable: [api.display(api.lookup(false)), api.lookup(true)],
       union: [api.toggle(true), api.toggle(null), api.describeInput("ሰላም")],
       choices: [
@@ -190,6 +192,7 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
     outline: "- a\n  - b\n- c\n",
     drawing: ["rect"],
     mixer: [{ name: "lead", volume: 0.5 }],
+    causes: { message: "a", cause: { message: "b", cause: null } },
     nullable: ["Guest", { name: "Ada", level: "Writer" }],
     union: [false, 0, "ሰላም"],
     choices: ["Ready", true, true, 202],

@@ -167,6 +167,7 @@ function declaration(type: BloodType): string {
   if (isOpaque(type)) return opaqueTypes[type]
   if (typeof type === "object") {
     if (type.kind === "option") return declaration(type.inner) + " | null"
+    if (type.kind === "box") return declaration(type.inner)
     if (type.kind === "callback") {
       const result = declaration(type.result)
       const reply = type.awaited ? `${result} | globalThis.Promise<${result}>` : result
@@ -219,7 +220,7 @@ function completeResults(mod: BloodModule): BloodModule {
   function defaults(type: BloodType): boolean {
     if (typeof type === "string") return false
     if (type.kind === "callback") return defaults(type.result)
-    if (type.kind === "option") return defaults(type.inner)
+    if (type.kind === "option" || type.kind === "box") return defaults(type.inner)
     if (type.kind === "list") return defaults(type.element)
     if (type.kind === "enum" || type.kind === "refined" || type.kind === "class") return false
     if (type.kind === "recursive") {
@@ -241,7 +242,8 @@ function completeResults(mod: BloodModule): BloodModule {
     if (typeof type === "string") return type
     // Blood supplies the arguments of a callback, and JavaScript supplies its result.
     if (type.kind === "callback") return { ...type, params: type.params.map(complete) }
-    if (type.kind === "option") return { ...type, inner: complete(type.inner) }
+    if (type.kind === "option" || type.kind === "box")
+      return { ...type, inner: complete(type.inner) }
     if (type.kind === "list") return { ...type, element: complete(type.element) }
     if (type.kind === "enum" || type.kind === "refined" || type.kind === "class") return type
     if (type.kind === "recursive") {
@@ -428,7 +430,7 @@ function declarations(mod: BloodModule, wasm = false, asyncNames?: ReadonlySet<s
       for (const part of [...type.params, type.result]) collect(part)
       return
     }
-    if (type.kind === "option") return collect(type.inner)
+    if (type.kind === "option" || type.kind === "box") return collect(type.inner)
     if (type.kind === "list") return collect(type.element)
     if (type.kind === "recursive") {
       if (types.has(type.name)) return

@@ -1,0 +1,21 @@
+namespace causes
+
+/// Something that went wrong, and what caused it.
+pub struct Failure {
+    pub message: str,
+    pub cause: Option<Box<Failure>> = .None,
+}
+
+/// Write a failure and its causes on one line.
+pub fn explain(failure: Failure) -> str {
+    match failure.cause {
+        .Some(cause) => "${failure.message}: ${explain(cause.view())}",
+        .None => failure.message.clone(),
+    }
+}
+
+/// Read such a line, where each part caused the one before it.
+pub fn trace(line: str) -> Failure {
+    let parts = line.split_once(": ") catch { _ => return Failure { message: line.clone() } }
+    Failure { message: parts.before, cause: .Some(Box.new(trace(parts.after))) }
+}

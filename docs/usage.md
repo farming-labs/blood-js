@@ -292,6 +292,7 @@ Use one namespace per standalone file. The binding generator exposes explicit to
 | `bool`                                 | `boolean`            | No coercion                                                              |
 | Type with a `where` rule               | Its base type        | Blood [checks the rule](#check-a-number-with-a-rule) before the call     |
 | `Option<T>`                            | `T \| null`          | Scalars, strings, dates, vectors, maps, sets, records, tuples and enums  |
+| `Box<T>`                               | Same as `T`          | JavaScript only sees [what is inside](#pass-a-tree)                      |
 | `str`                                  | `string`             | UTF-8, including embedded NULs                                           |
 | `[T]`                                  | Matching typed array | Numeric input or input-backed result. JS owns a copy of the result       |
 | `Vec<T>`                               | Typed array or array | Numeric elements use typed arrays. Node returns a `Buffer` for `Vec<u8>` |
@@ -589,6 +590,21 @@ contents([{ title: "Home", children: [{ title: "News" }] }]) // "- Home\n  - New
 ```
 
 TypeScript gets the same nested type. In a record, put the type into an `Option`, a `Vec` or a map, because a value would otherwise have no end. An enum can also use its type directly in one of several variants, such as `Add { left: Expr, right: Expr }`. Two types can contain each other.
+
+Blood code often puts the rest of a tree into a `Box`. JavaScript only sees what is inside. The [example](../examples/causes.blood) chains a failure to its cause.
+
+```blood
+/// Something that went wrong, and what caused it.
+pub struct Failure {
+    pub message: str,
+    pub cause: Option<Box<Failure>> = .None,
+}
+```
+
+```js
+explain({ message: "Cannot start", cause: { message: "No disk" } }) // "Cannot start: No disk"
+trace("Cannot start: No disk") // { message: "Cannot start", cause: { message: "No disk", cause: null } }
+```
 
 A value can have 512 levels. Each object and array is one level, so 256 sections can lie inside each other. A deeper argument throws a `RangeError` with the code `ERR_OUT_OF_RANGE` before Blood runs, and so does an object that contains itself. A deeper result throws `ERR_BLOOD_RESULT`. Every call copies the entire tree. Keep a large one in [a class](#keep-state-in-blood), and return the parts that JavaScript needs.
 

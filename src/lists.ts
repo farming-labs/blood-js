@@ -1,5 +1,14 @@
 import { addState } from "./stores.js"
-import { maxLevels, owning, type Leaf, type Numeric, type Shape } from "./types.js"
+import {
+  direct,
+  maxLevels,
+  owning,
+  present,
+  unboxed,
+  type Leaf,
+  type Numeric,
+  type Shape,
+} from "./types.js"
 
 type Variant = Extract<Shape, { kind: "tagged" }>["variants"][number]
 
@@ -33,13 +42,25 @@ function typeArguments(value: Leaf, namespace: string) {
     .join(", ")
 }
 
+// The expression for the value inside a box.
+export function open(content: Shape, box: string, namespace: string) {
+  const type = listType(content, namespace)
+  if (owning(content)) return `std.Box.into_inner<${type}>(move ${box})`
+  if (direct(content) && !content.boxes) return `std.Box.get<${type}>(${box})`
+  // Only a range turns the view of a vector into a slice.
+  const range = type.startsWith("Vec<") && content.kind === "leaf" && content.type === "array"
+  return `std.Box.view<${type}>(${box})${range ? "[..]" : ""}`
+}
+
 export function listType(value: Shape, namespace: string): string {
+  const content = unboxed(value)
+  if (content) return `std.Box<${listType(content, namespace)}>`
   if (value.kind === "tagged" && value.option)
     return `Option<${listType(value.variants[1]!.payload!, namespace)}>`
   if (value.kind === "tuple")
     return "(" + value.fields.map((f) => listType(f.value, namespace)).join(", ") + ")"
   if (value.kind !== "leaf") return namespace + "." + value.name
-  if (value.optional) return `Option<${listType({ ...value, optional: false }, namespace)}>`
+  if (value.optional) return `Option<${listType(present(value), namespace)}>`
   if (value.date) return namespace + ".JSDate"
   if (value.reference) return namespace + ".JSReference"
   if (value.recursive) return namespace + "." + value.recursive.name
@@ -105,6 +126,8 @@ export function listHelper(
     return id
   }
   function read(v: Shape): string {
+    const content = unboxed(v)
+    if (content) return bind(`std.Box.new(move ${read(content)})`)
     if (v.kind === "tagged") {
       const tag = number("u32")
       const arms = v.variants.map((arm, i) => {
@@ -142,10 +165,10 @@ export function listHelper(
       return record
     }
     if (v.optional) {
-      const present = number("u8")
+      const given = number("u8")
       const id = local()
-      lines.push(`let ${id}: ${listType(v, namespace)} = if ${present} != 0u8 {`)
-      const inner = read({ ...v, optional: false })
+      lines.push(`let ${id}: ${listType(v, namespace)} = if ${given} != 0u8 {`)
+      const inner = read(present(v))
       lines.push(`.Some(${inner})`, "} else { .None }")
       return id
     }
@@ -229,6 +252,8 @@ export function listHelper(
   // The levels around the value. Each object and array of the host inside this one adds another.
   const level = inside ? local() : ""
   function write(v: Shape, expr: string, depth: number) {
+    const content = unboxed(v)
+    if (content) return write(content, bind(open(content, expr, namespace)), depth)
     const source = owning(v) ? "move " + expr : expr
     if (v.kind === "tagged") {
       lines.push(`match ${source} {`)
@@ -249,9 +274,9 @@ export function listHelper(
     } else if (v.kind !== "leaf") {
       for (const field of v.fields) write(field.value, expr + "." + field.name, depth + 1)
     } else if (v.optional) {
-      const present = local()
-      lines.push(`if ${source} is .Some(${present}) {`, `${bytes}.push_byte(1u8)`)
-      write({ ...v, optional: false }, present, depth)
+      const some = local()
+      lines.push(`if ${source} is .Some(${some}) {`, `${bytes}.push_byte(1u8)`)
+      write(present(v), some, depth)
       lines.push(`} else { ${bytes}.push_byte(0u8) }`)
     } else if (v.recursive) {
       const args = [source, `mut ${bytes}`, `${inside ? level + " + " : ""}${depth}u32`]

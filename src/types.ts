@@ -68,10 +68,9 @@ export type BloodType =
   | TupleType
   | ClassType
   | RecursiveType
-  | {
-      kind: "option"
-      inner: RecordType | TupleType | EnumType | RefinedType | TaggedType | RecursiveType
-    }
+  | { kind: "option"; inner: BloodType }
+  // A `Box<T>` holds its value in memory of its own. JavaScript only sees the value.
+  | { kind: "box"; inner: BloodType }
   | CallbackType
 
 export interface CallbackType {
@@ -203,7 +202,7 @@ export function partsOf(type: BloodType): BloodType[] {
   if (typeof type === "string") return []
   if (type.kind === "enum" || type.kind === "refined" || type.kind === "class") return []
   if (type.kind === "callback") return [...type.params, type.result]
-  if (type.kind === "option") return [type.inner]
+  if (type.kind === "option" || type.kind === "box") return [type.inner]
   if (type.kind === "list") return [type.element]
   if (type.kind === "recursive") return type.definition ? [type.definition] : []
   const fields = type.kind === "tagged" ? type.variants.flatMap((v) => v.fields) : type.fields
@@ -258,12 +257,16 @@ export interface BloodModule {
   references?: boolean
 }
 
-export type Leaf = {
+// The boxes around a value. Only the bridge has to know them.
+type Boxed = { boxes?: number }
+export type Leaf = Boxed & {
   kind: "leaf"
   type: ScalarType | "str" | "array" | "()"
   element?: Numeric
   owned?: boolean
   optional: boolean
+  // The boxes inside the `Option` of an optional value.
+  inner?: number
   opaque?: OpaqueType
   date?: boolean
   reference?: boolean
@@ -286,19 +289,19 @@ export type Leaf = {
 }
 export type Shape =
   | Leaf
-  | {
+  | (Boxed & {
       kind: "tagged"
       name: string
       union?: UnionKind[]
       option?: true
       tag?: string
       variants: { name: string; payload: Shape | null; grouped: boolean; flat?: true }[]
-    }
-  | {
+    })
+  | (Boxed & {
       kind: "record" | "tuple"
       name?: string
       fields: { name: string; value: Shape; fallback?: true }[]
-    }
+    })
 export interface Binding {
   name: string
   bloodName?: string
@@ -344,6 +347,8 @@ function symbolOf(type: BloodType): string {
   switch (type.kind) {
     case "option":
       return "Option_" + symbolOf(type.inner)
+    case "box":
+      return "Box_" + symbolOf(type.inner)
     case "list":
       return `${type.optional ? "Option_" : ""}${type.collection ?? "Vec"}_${symbolOf(type.element)}`
     case "tuple":
@@ -362,10 +367,22 @@ function callbackValue(type: BloodType, reply: boolean, blood: boolean): Leaf {
   const value = shape(type, reply, blood)
   const plain =
     value.kind === "leaf" &&
+    !(typeof type === "object" && type.kind === "box") &&
     !(value.optional || value.list || value.recursive) &&
     !(value.json || value.encoding || value.view) &&
     !(reply && value.element && value.element !== "u8")
   return plain ? value : { kind: "leaf", type: "str", optional: false, encoded: value }
+}
+
+// The value inside the `Option` of an optional one.
+export function present({ inner, ...value }: Leaf): Leaf {
+  return { ...value, optional: false, ...(inner && { boxes: inner }) }
+}
+
+// The value inside a box.
+export function unboxed({ boxes, ...value }: Shape): Shape | undefined {
+  if (!boxes) return
+  return boxes > 1 ? { ...value, boxes: boxes - 1 } : value
 }
 
 // A short rule tells the caller what to pass.
@@ -376,11 +393,18 @@ function expected({ name, rule }: RefinedType) {
 // An argument can leave out fields with a default. Blood always returns every field.
 export function shape(type: BloodType, argument = false, blood = false): Shape {
   if (typeof type === "object") {
+    if (type.kind === "box") {
+      const value = shape(type.inner, argument, blood)
+      return blood ? { ...value, boxes: (value.boxes ?? 0) + 1 } : value
+    }
     if (type.kind === "option") {
-      const inner = type.inner
-      if (inner.kind === "refined")
-        return { ...(shape(inner, argument, blood) as Leaf), optional: true }
-      const kind = inner.kind === "enum" ? (inner.numbers ? "number" : "string") : "object"
+      const payload = shape(type.inner, argument, blood)
+      const { enumeration, recursive } = payload.kind === "leaf" ? payload : {}
+      if (payload.kind === "leaf" && !enumeration && !recursive) {
+        const { boxes, ...value } = payload
+        return { ...value, optional: true, ...(boxes && { inner: boxes }) }
+      }
+      const kind = enumeration ? (enumeration.numbers ? "number" : "string") : "object"
       return {
         kind: "tagged",
         name: "Option",
@@ -388,7 +412,7 @@ export function shape(type: BloodType, argument = false, blood = false): Shape {
         union: ["null", kind],
         variants: [
           { name: "None", payload: null, grouped: false },
-          { name: "Some", payload: shape(inner, argument, blood), grouped: false },
+          { name: "Some", payload, grouped: false },
         ],
       }
     }

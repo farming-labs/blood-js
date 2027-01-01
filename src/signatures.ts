@@ -26,10 +26,15 @@ import {
   type Member,
 } from "./types.js"
 
+// The type that JavaScript sees instead of a box.
+function unboxed(type: BloodType): BloodType {
+  return typeof type === "object" && type.kind === "box" ? unboxed(type.inner) : type
+}
+
 function unionKind({ named, fields }: TaggedType["variants"][number]): UnionKind | undefined {
   if (!fields.length) return "null"
   if (named || fields.length > 1) return "object"
-  const payload = fields[0]!.type
+  const payload = unboxed(fields[0]!.type)
   const type = typeof payload === "object" && payload.kind === "refined" ? payload.base : payload
   if (typeof type === "object") {
     if (type.kind === "enum") return type.numbers ? "number" : "string"
@@ -912,7 +917,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     if (type.kind === "tagged")
       return type.variants.some(({ fields }) => fields.every((f) => ends(f.type, above)))
     return (
-      (type.kind !== "record" && type.kind !== "tuple") ||
+      (type.kind !== "record" && type.kind !== "tuple" && type.kind !== "box") ||
       partsOf(type).every((part) => ends(part, above))
     )
   }
@@ -920,8 +925,11 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
   // At 32 nested vectors, Blood rejects even the generated decoder call.
   const maxVectorDepth = 31
   const substitutions = new Map<string, BloodType>()
-  function listDepth(element: BloodType) {
-    if (typeof element === "object") return element.kind === "list" ? element.depth + 1 : 1
+  function listDepth(element: BloodType): number {
+    if (typeof element === "object") {
+      if (element.kind === "box") return listDepth(element.inner) + 1
+      return element.kind === "list" ? element.depth + 1 : 1
+    }
     if (marked.has(element) || element.startsWith("Option<"))
       return 1 + (element.match(/Vec</g)?.length ?? 0)
     return element.startsWith("Vec<") && isNumeric(element.slice(4, -1)) ? 2 : 0
@@ -995,6 +1003,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         return collection(word, start, position, depth)
       case "std":
         expect(".")
+        if (peek() === "Box") return type(position, depth, inputs)
         if (collections.includes(peek() ?? "")) {
           const name = peek() as Collection
           cursor++
@@ -1009,39 +1018,33 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         const hint =
           "Use Option<T> with a scalar, string, Date, owned vector, map, set, record, tuple, tagged enum or fieldless enum."
         if (peek() === "Option" || peek() === "[") fail(start, hint)
-        const inner = type(position, depth, inputs)
+        const given = type(position, depth, inputs)
+        const inner = unboxed(given)
+        if (typeof inner === "object" && "union" in inner && inner.union)
+          fail(start, "Remove Option from this untagged union. Use an empty variant for null.")
         if (
-          typeof inner === "object" &&
-          (inner.kind === "record" ||
-            inner.kind === "tuple" ||
-            inner.kind === "tagged" ||
-            inner.kind === "recursive" ||
-            inner.kind === "refined" ||
-            inner.kind === "enum")
-        ) {
-          if ((inner.kind === "tagged" || inner.kind === "recursive") && inner.union)
-            fail(start, "Remove Option from this untagged union. Use an empty variant for null.")
-          expect(">")
-          return { kind: "option", inner }
-        }
-        if (
-          typeof inner === "object" &&
-          (inner.kind === "list" || inner.kind === "class") &&
-          !inner.optional
-        ) {
-          expect(">")
-          return { ...inner, optional: true }
-        }
-        if (
-          typeof inner !== "string" ||
+          isOptional(inner) ||
           inner === "()" ||
-          (inner !== "JSDate" && marked.has(inner)) ||
           inner === "std.json.Value" ||
-          inner.startsWith("Option")
+          (typeof inner === "string" && inner !== "JSDate" && marked.has(inner))
         )
           fail(start, hint)
         expect(">")
-        return `Option<${inner}>` as BloodType
+        if (typeof given === "string") return `Option<${given}>` as BloodType
+        if (given.kind === "list" || given.kind === "class") return { ...given, optional: true }
+        return { kind: "option", inner: given }
+      }
+      case "Box": {
+        expect("<")
+        const inner = type(position, depth + 1)
+        if (inner === "()") fail(start, "Put a value into this Box.")
+        if (typeof inner === "object" && inner.kind === "class")
+          fail(
+            start,
+            `Return '${nameOf(inner, true)}' without its Box. JavaScript only holds a handle for an instance.`,
+          )
+        expect(">")
+        return { kind: "box", inner }
       }
       case "[":
       case "Vec": {
@@ -1053,6 +1056,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
           (name === "Vec" ||
             name === "std" ||
             name === "Option" ||
+            name === "Box" ||
             name === "Map" ||
             name === "Set" ||
             name === "(" ||

@@ -7,6 +7,8 @@ import {
   externalElements,
   snapshotElement,
   owning,
+  present,
+  unboxed,
   type Numeric,
   type Binding,
   type BloodModule,
@@ -17,7 +19,7 @@ import {
   layouts,
   rules,
 } from "./types.js"
-import { listHelper, listType, variant, type ListContext } from "./lists.js"
+import { listHelper, listType, open, variant, type ListContext } from "./lists.js"
 import { addState, keyOf, storeHelpers } from "./stores.js"
 
 type Imports = Map<string, string>
@@ -52,11 +54,6 @@ function wrapper(
   const stores = new Map((fn.stores ?? []).map((name) => [name, local("store")]))
   for (const store of stores.values()) params.push(store + ": u64")
 
-  // The caller handles a missing list, so the encoding always has one.
-  function list(value: Leaf, decode: boolean) {
-    return codec({ ...value, optional: false }, decode)
-  }
-
   // Statements for a value that JavaScript can leave out.
   function given(build: () => string) {
     const present = local("given")
@@ -67,6 +64,8 @@ function wrapper(
   }
 
   function input(value: Shape, mutable = false): string {
+    const content = unboxed(value)
+    if (content) return `std.Box.new(move ${input(content)})`
     if (value.kind === "tagged") {
       const tag = local("tag")
       params.push(tag + ": u32")
@@ -131,15 +130,23 @@ function wrapper(
       return `{ ${block} => let ${raw} = ${invoke}; ${verify}; let ${reply} = std.Vec.zeroed_u8(${raw}); assert BloodJsInput.copy_reply(${ctx}, mut ${reply}); ${decoded} }`
     }
     if (value.instance) return borrow(value.instance)
-    const present = local("present")
-    if (value.optional) params.push(present + ": bool")
+    if (value.optional) {
+      const given = local("present")
+      params.push(given + ": bool")
+      const expression = input(present(value))
+      const option = local("optional")
+      prelude.push(
+        `let ${option}: ${listType(value, namespace)} = if ${given} { .Some(${expression}) } else { .None }`,
+      )
+      return option
+    }
     const arg = local("arg")
     const { type } = value
     params.push(`${mutable ? "mut " : ""}${arg}: ${wireType(value)}`)
     if (mutable) return `mut ${arg}`
     let expression = typed(value, arg)
     if (value.list || value.recursive) {
-      expression = `${list(value, true)}(${arg})`
+      expression = `${codec(value, true)}(${arg})`
     } else if (value.json) {
       const empty = value.json.depth === 0 ? "std.json.Value.Null" : "std.Vec.new()"
       expression = `std.json.decode_bytes<${value.json.type}>(${arg}) catch { _ => { assert false; ${empty} } }`
@@ -161,14 +168,6 @@ function wrapper(
     if (value.encoding === "path") return `${namespace}.FilePath { text: ${expression} }`
     if (value.encoding === "utf16") return `${namespace}.UTF16String { units: ${expression} }`
     if (value.encoding === "latin1") return `${namespace}.Latin1String { bytes: ${expression} }`
-    if (value.optional) {
-      const option = local("optional")
-      const inner = listType({ ...value, optional: false }, namespace)
-      prelude.push(
-        `let ${option}: Option<${inner}> = if ${present} { .Some(${expression}) } else { .None }`,
-      )
-      expression = option
-    }
     return expression
   }
 
@@ -249,7 +248,12 @@ function wrapper(
     return id
   }
 
-  function emit(value: Shape, expression: string): string {
+  function emit(value: Shape, expression: string, slot?: string): string {
+    const content = unboxed(value)
+    if (content) {
+      const item = local("content")
+      return `let ${item} = ${open(content, expression, namespace)}\n${emit(content, item, slot)}`
+    }
     const source = owning(value) ? "move " + expression : expression
     if (value.kind === "tagged") {
       const tag = context()
@@ -271,27 +275,32 @@ function wrapper(
         .join("\n")
     }
     if (value.type === "()") return expression
-    const ctx = context()
+    const ctx = slot ?? context()
     if (!wasm && fn.externalElement && value === fn.result) {
       if (value.owned) return `blood_js_publish_${fn.externalElement}(${ctx}, move ${expression})`
       const op = "slice_" + fn.externalElement
       imports.set(op, `context: u64, data: [${fn.externalElement}]`)
       return `BloodJsOutput.${op}(${ctx}, ${expression})`
     }
-    const v = value.optional ? local("some") : expression
+    if (value.optional) {
+      const some = local("some")
+      const write = emit(present(value), some, ctx)
+      imports.set("none", "context: u64")
+      return `if ${source} is .Some(${some}) { ${write} } else { BloodJsOutput.none(${ctx}) }`
+    }
     const table = value.owning ? local("table") : ""
     const made = (value.owning ?? []).map((name) => stores.get(name))
     const data = value.view
-      ? v + ".bytes"
+      ? expression + ".bytes"
       : value.encoding
-        ? v +
+        ? expression +
           "." +
           (value.encoding === "utf16" ? "units" : value.encoding === "latin1" ? "bytes" : "text")
         : value.list || value.recursive
-          ? `${list(value, false)}(${table ? [`move ${v}`, `mut ${table}`, ...made].join(", ") : v})`
+          ? `${codec(value, false)}(${table ? [source, `mut ${table}`, ...made].join(", ") : source})`
           : value.json
-            ? `std.json.encode(${v})`
-            : wireValue(value, v)
+            ? `std.json.encode(${expression})`
+            : wireValue(value, expression)
     const variable = value.type === "str" || value.type === "array"
     const op = variable ? "write_" + (value.element ?? "u8") : "put_" + value.type
     const t = variable ? `[${value.element ?? "u8"}]` : value.type
@@ -305,12 +314,12 @@ function wrapper(
         `BloodJsOutput.write_u64(${context()}, ${table})`,
       ].join("\n")
     }
-    if (!value.optional) return write
-    imports.set("none", "context: u64")
-    return `if ${source} is .Some(${v}) { ${write} } else { BloodJsOutput.none(${ctx}) }`
+    return write
   }
 
-  function wireValue(value: Shape, expr: string) {
+  function wireValue(value: Shape, expr: string): string {
+    const content = unboxed(value)
+    if (content) return wireValue(content, open(content, expr, namespace))
     if (value.kind === "leaf" && value.instance) return keep(value.instance, expr)
     if (value.kind === "leaf" && value.encoded) return `${codec(value.encoded, false)}(${expr})`
     if (value.kind === "leaf" && value.date) return expr + ".milliseconds"
@@ -394,6 +403,7 @@ ${emit(fn.result, result)}
     unit ||
     (scalar &&
       fn.result.kind === "leaf" &&
+      !fn.result.boxes &&
       !fn.result.instance &&
       !fn.result.enumeration &&
       !fn.result.date &&
