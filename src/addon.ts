@@ -165,10 +165,14 @@ function renderFunction(
   const ctor = fn.member?.kind === "new"
   const method = fn.member?.kind === "method"
   const cleanup: string[] = []
-  if (method && async) {
-    checks.push("bj_reserve_instance(env, info, &call->task.instance)")
-    args.push("call->task.instance->handle")
-  } else if (method) args.push("instance->handle")
+  const instances = fn.params.filter(({ value }) => value.kind === "leaf" && value.instance)
+  const holds = instances.length + (method ? 1 : 0)
+  const held = prefix + "held"
+  if (holds) fields.push(`bj_hold held[${holds + 1}]${async ? "" : " = {0}"};`)
+  if (method) {
+    checks.unshift(`bj_hold_receiver(env, info, ${!!fn.member!.mutable}, ${held})`)
+    args.push(held + "[0].instance->handle")
+  }
   let localStrings = 0
   let captureView = false
   let opaque = false
@@ -244,6 +248,20 @@ function renderFunction(
       if (value.callback.params.some(isOpaque) || isOpaque(value.callback.result))
         checks.push(`((${ref}.values = ${table()}), true)`)
       args.push(`(uint64_t)(uintptr_t)&${ref}`)
+      return
+    }
+    if (value.instance) {
+      const { name, external, optional, mutable } = value.instance
+      const ref = field("uint64_t")
+      const expected = `${external ? "a handle from" : "an instance of"} ${name}`
+      let read = `bj_read_instance(env, ${source}, "${path}", "${expected}", &bj_type_${name}, ${!!mutable}, ${held}, &${ref})`
+      if (optional) {
+        const present = field("bool")
+        checks.push(`bj_present(env, ${source}, &${present})`)
+        read = `(!${present} || ${read})`
+      }
+      checks.push(read)
+      args.push(ref)
       return
     }
     if (type === "()") throw new TypeError("A unit parameter has no runtime value.")
@@ -436,14 +454,14 @@ function renderFunction(
       fields.push("bj_values values = {0};")
       cleanup.push("bj_clear_values(env, &values);")
     }
-    const retire = method ? "bj_retire(instance);" : ""
+    const retire = holds ? "bj_retire_held(held);" : ""
     return `${callback} {
     ${argv}
     ${fields.join("\n    ")}
     ${captureView ? "bj_bytes view;" : ""}
     napi_value value = NULL;
     ${ctor ? "napi_value receiver;" : ""}
-    ${ctor ? `bool empty = false; if (!bj_new_target(env, info, &receiver, &bj_type_${owner}, &empty)) return NULL; if (empty) return receiver;` : method ? "bj_instance *instance = bj_receiver(env, info, false); if (!instance) return NULL; instance->busy = true;" : ""}
+    ${ctor ? `bool empty = false; if (!bj_new_target(env, info, &receiver, &bj_type_${owner}, &empty)) return NULL; if (empty) return receiver;` : ""}
     if (${read}) {
         ${invoke}
         ${
@@ -462,7 +480,7 @@ function renderFunction(
         }
     }
     ${cleanup.join("\n    ")}
-    ${method ? "bj_finish_instance(instance);" : ""}
+    ${holds ? "bj_finish(held);" : ""}
     return value;
 }`
   }
@@ -483,13 +501,13 @@ function renderFunction(
 
 static bool ${id}_read(napi_env env, napi_callback_info info, void *data) {
     ${call}
-    ${fn.eager && sliceResult ? `${sliceResult}.eager = true;\n    ` : ""}${argv}
+    ${fn.eager && sliceResult ? `${sliceResult}.eager = true;\n    ` : ""}${holds ? "call->task.held = call->held;\n    " : ""}${argv}
     ${captureView ? "bj_bytes view;" : ""}
     return ${read};
 }
 
 static void ${id}_run(void *data) {
-    ${fields.length || method ? call : "(void)data;"}
+    ${fields.length ? call : "(void)data;"}
     ${invoke}
 }
 

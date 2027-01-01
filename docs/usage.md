@@ -141,6 +141,7 @@ Use one namespace per standalone file. The binding generator exposes explicit to
 | Fieldless enum                         | `string` or `number` | Exact names by default, zero-based ordinals with `@js enum number`       |
 | Enum with data                         | Union                | Tagged by default. Use `@js union` for distinct JavaScript types         |
 | Tuple                                  | Tuple                | Array with matching length, order and types                              |
+| [Class](#keep-state-in-blood)          | Instance             | A whole parameter or result. `Option<T>` adds `null`                     |
 | `Result<T, str>`                       | `T`                  | An error throws or rejects with `ERR_BLOOD_RESULT`                       |
 | `()`                                   | `undefined`          | Return only                                                              |
 
@@ -448,7 +449,7 @@ try {
 }
 ```
 
-Use `node --import @farming-labs/blood-js/register` for this source import. The raw addon, packaged loaders and browser bindings expose the same class. Private fields stay in Blood. Instance methods are synchronous by default and cannot reenter the same instance. Use a separate public record for data you pass between functions.
+Use `node --import @farming-labs/blood-js/register` for this source import. The raw addon, packaged loaders and browser bindings expose the same class. Private fields stay in Blood. Instance methods are synchronous by default and cannot reenter the same instance. Use a separate public record for data that JavaScript reads directly.
 
 A [static method](../examples/static.blood) that takes and returns ordinary values can run on a worker. Use `/// @js async` or select its public name with `--async Total.sumValues` or `async: ["Total.sumValues"]`. The method accepts the same optional final `AbortSignal` as a free function. Use `/// @js await` to wait for a JavaScript callback.
 
@@ -472,17 +473,32 @@ console.log(range.text) // ^1.4.2
 console.log(parseVersion("1.4")) // null
 ```
 
-Each result owns separate state, even after you dispose of the instance it came from. The binding uses the value returned by Blood without running `new` again. Return a class on its own, because records, collections, callbacks and properties cannot contain one. On Node versions without `using`, call `dispose()` in a `finally` block. For an [external](externals.md), pass each returned handle to its factory's `dispose` method.
+Each result owns separate state, even after you dispose of the instance it came from. The binding uses the value returned by Blood without running `new` again. On Node versions without `using`, call `dispose()` in a `finally` block. For an [external](externals.md), pass each returned handle to its factory's `dispose` method.
+
+Functions, methods and constructors can also take instances. Blood borrows each one for the call and you keep ownership.
+
+```js
+import { newest, parseVersion, Range } from "./examples/instances.blood"
+
+using range = new Range("1.4.2")
+using installed = parseVersion("1.9.0")
+console.log(range.includes(installed)) // true
+console.log(newest(installed, null).text) // 1.9.0
+```
+
+Declare `mut key: Key` for a parameter that changes its instance. The call rejects the same instance as another argument or the receiver. Parameters that only read an instance can share one. An `Option<Version>` parameter accepts `null` and is read-only. Any other value, including an instance from another addon or WebAssembly module, throws `ERR_INVALID_ARG_TYPE`.
+
+Use a class as a whole parameter or result. Records, collections, callbacks and properties cannot contain one.
 
 Mark an instance method with `/// @js get name=current` to expose a property. The getter takes only its receiver and returns a value. Optionally pair it with `/// @js set name=current` on a method with a mutable receiver, one argument of the same type and no return value. A getter alone creates a read-only property. The methods in [counter.blood](../examples/counter.blood) implement `current` and `isZero`.
 
 Use `dispose()` or a `using` declaration where supported. Repeated disposal is safe. A later method call throws `ERR_BLOOD_DISPOSED`. Garbage collection is a backup for unreferenced instances.
 
-A native method that traps or lets a JavaScript exception escape closes that instance. Catch the original error and construct a new instance. A declared `Result` or `fails` error leaves the instance usable. A WebAssembly trap closes the entire WebAssembly instance.
+A native call that traps or lets a JavaScript exception escape closes its receiver and every instance among its arguments. Catch the original error and construct new ones. Blood cannot free the interrupted state, so that memory stays in use until the process exits. Declare a `Result` or `fails` error for a failure you expect, which leaves each instance usable. A WebAssembly trap closes the entire WebAssembly instance.
 
 ### Run class methods on a worker
 
-Mark a public struct with `/// @js portable`. Blood checks that the stored state implements `std.Portable` and can move between threads. Select individual methods and factories with `/// @js async`, `/// @js await` for Promise callbacks, or a qualified name such as `--async Accumulator.add`. A worker can return an instance of any portable class, also from a free function. A [working example](../examples/portable.blood) uses a factory, a mutable method and a callback.
+Mark a public struct with `/// @js portable`. Blood checks that the stored state implements `std.Portable` and can move between threads. Select individual methods and factories with `/// @js async`, `/// @js await` for Promise callbacks, or a qualified name such as `--async Accumulator.add`. A worker can take and return instances of any portable class, also in a free function. A [working example](../examples/portable.blood) uses a factory, a mutable method and a callback.
 
 ```js
 import { Accumulator } from "./examples/portable.blood"
@@ -496,9 +512,9 @@ try {
 }
 ```
 
-Each instance allows one operation at a time. Wait for the Promise before reading properties, running another method or disposing of that instance. Overlap raises `ERR_BLOOD_BUSY`. Other instances can run at the same time. The binding reserves the instance before reading argument properties. A conversion error, an already aborted signal or a declared Blood failure releases it without discarding the state.
+Each instance allows one operation at a time, as a receiver or as an argument. Wait for the Promise before reading properties, running another method, passing the instance to another call or disposing of it. Overlap raises `ERR_BLOOD_BUSY`. Other instances can run at the same time. The binding reserves each instance before it reads the arguments that follow. A conversion error, an already aborted signal or a declared Blood failure releases them without discarding the state.
 
-Aborting an active call rejects its Promise immediately. The instance stays busy until the native job finishes and any mutations can still take effect. If a callback throws or an interrupted callback causes a trap, the binding retires the affected instance. Create a new one to continue. WebAssembly calls stay synchronous and reject worker annotations at build time.
+Aborting an active call rejects its Promise immediately. The instances stay busy until the native job finishes and any mutations can still take effect. If a callback throws or an interrupted callback causes a trap, the binding closes every instance of the call. Create new ones to continue. WebAssembly calls stay synchronous and reject worker annotations at build time.
 
 ### Loop over an instance
 

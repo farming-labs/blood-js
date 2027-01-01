@@ -124,6 +124,7 @@ export interface ClassType {
   optional?: boolean
   external?: boolean
   portable?: boolean
+  mutable?: boolean
 }
 
 export function isNumeric(type: unknown): type is Numeric {
@@ -154,14 +155,18 @@ export interface Member {
 
 export function requiresOwnerThread({
   member,
+  params,
   result,
 }: {
   member?: Member | undefined
+  params: Parameter[]
   result: BloodType
 }) {
   if (member?.kind === "new" || member?.access) return true
   if (member?.kind === "method" && !member.portable) return true
-  return typeof result === "object" && result.kind === "class" && !result.portable
+  return [result, ...params.map((p) => p.type)].some(
+    (type) => typeof type === "object" && type.kind === "class" && !type.portable,
+  )
 }
 
 export interface BloodFunction {

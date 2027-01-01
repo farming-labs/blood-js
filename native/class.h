@@ -65,9 +65,43 @@ static void bj_finalize(napi_env env, void *data, void *hint) {
     free(instance);
 }
 
-static inline void bj_finish_instance(bj_instance *instance) {
-    instance->busy = false;
-    if (instance->finalized) bj_finalize(NULL, instance, NULL);
+// An instance that a call uses. Each call lists an instance once, and an empty entry ends the list.
+typedef struct {
+    bj_instance *instance;
+    bool exclusive;
+    bool retired;
+} bj_hold;
+
+static bool bj_idle(napi_env env, const bj_instance *instance) {
+    if (!instance->busy) return true;
+    napi_throw_error(env, "ERR_BLOOD_BUSY", "Finish the current call before using this instance.");
+    return false;
+}
+
+static bool bj_hold_instance(napi_env env, bj_instance *instance, bool exclusive, bj_hold *held) {
+    if (!instance->handle) {
+        napi_throw_error(env, "ERR_BLOOD_DISPOSED", "This instance is disposed. Create a new instance.");
+        return false;
+    }
+    if (!bj_idle(env, instance)) return false;
+    while (held->instance) held++;
+    *held = (bj_hold){ .instance = instance, .exclusive = exclusive };
+    instance->busy = true;
+    return true;
+}
+
+// A trap interrupts the lease of each state. Only the thread that took it can release it.
+static inline void bj_retire_held(bj_hold *held) {
+    for (; held && held->instance; held++) held->retired = held->instance->type->drop(held->instance->handle);
+}
+
+static inline void bj_finish(bj_hold *held) {
+    for (; held && held->instance; held++) {
+        bj_instance *instance = held->instance;
+        if (held->retired) instance->handle = 0;
+        instance->busy = false;
+        if (instance->finalized) bj_finalize(NULL, instance, NULL);
+    }
 }
 
 static bool bj_new_target(napi_env env, napi_callback_info info, napi_value *receiver, const bj_class *type, bool *empty) {
@@ -129,6 +163,23 @@ static inline napi_value bj_make_instance(napi_env env, uint64_t *handle, const 
     return bj_attach(env, receiver, handle, type);
 }
 
+// A value that is not an instance of this class leaves *out empty.
+// Only the receiver of a method is known to be an object before this check.
+static bool bj_unwrap(napi_env env, napi_value value, bool object, const bj_class *type, bj_instance **out) {
+    napi_type_tag tag = bj_tag(env, type);
+    napi_valuetype kind;
+    void *wrapped = NULL;
+    if (!object) {
+        if (!bj_ok(env, napi_typeof(env, value, &kind))) return false;
+        object = kind == (type->external ? napi_external : napi_object);
+    }
+    if (object && !bj_ok(env, napi_check_object_type_tag(env, value, &tag, &object))) return false;
+    if (object && !bj_ok(env, type->external ? napi_get_value_external(env, value, &wrapped)
+                                             : napi_unwrap(env, value, &wrapped))) return false;
+    *out = wrapped;
+    return true;
+}
+
 static bj_instance *bj_receiver(napi_env env, napi_callback_info info, bool closing) {
     napi_value receiver, first;
     size_t count = 1;
@@ -143,44 +194,38 @@ static bj_instance *bj_receiver(napi_env env, napi_callback_info info, bool clos
         }
         receiver = first;
     }
-    napi_type_tag tag = bj_tag(env, type);
-    bool valid = false;
-    napi_valuetype kind;
-    if (type->external && !bj_ok(env, napi_typeof(env, receiver, &kind))) return NULL;
-    if ((!type->external || kind == napi_external) &&
-        !bj_ok(env, napi_check_object_type_tag(env, receiver, &tag, &valid))) return NULL;
-    if (!valid) {
+    bj_instance *instance;
+    if (!bj_unwrap(env, receiver, !type->external, type, &instance)) return NULL;
+    if (!instance)
         napi_throw_type_error(env, "ERR_BLOOD_RECEIVER", type->external
             ? "Pass an external handle from this factory."
             : "Call the method on its original Blood class.");
-        return NULL;
-    }
-    void *wrapped;
-    if (!bj_ok(env, type->external ? napi_get_value_external(env, receiver, &wrapped)
-                                  : napi_unwrap(env, receiver, &wrapped))) return NULL;
-    bj_instance *instance = wrapped;
-    if (!closing && !instance->handle) {
-        napi_throw_error(env, "ERR_BLOOD_DISPOSED", "This instance is disposed. Create a new instance.");
-        return NULL;
-    }
-    if (instance->busy) {
-        napi_throw_error(env, "ERR_BLOOD_BUSY", "Finish the current method before using this instance.");
-        return NULL;
-    }
     return instance;
 }
 
-static inline bool bj_reserve_instance(napi_env env, napi_callback_info info, bj_instance **out) {
+static inline bool bj_hold_receiver(napi_env env, napi_callback_info info, bool exclusive, bj_hold *held) {
     bj_instance *instance = bj_receiver(env, info, false);
-    if (!instance) return false;
-    instance->busy = true;
-    *out = instance;
+    return instance && bj_hold_instance(env, instance, exclusive, held);
+}
+
+// Parameters that only read a class can name the same instance.
+static inline bool bj_read_instance(napi_env env, napi_value value, const char *name, const char *expected,
+                                    const bj_class *type, bool exclusive, bj_hold *held, uint64_t *out) {
+    bj_instance *instance;
+    if (!bj_unwrap(env, value, false, type, &instance)) return false;
+    if (!instance) return bj_invalid(env, name, expected, false);
+    const bj_hold *known = held;
+    while (known->instance && known->instance != instance) known++;
+    if (known->instance && (exclusive || known->exclusive))
+        return bj_invalid(env, name, "a separate instance", false);
+    if (!known->instance && !bj_hold_instance(env, instance, exclusive, held)) return false;
+    *out = instance->handle;
     return true;
 }
 
 static napi_value bj_close(napi_env env, napi_callback_info info) {
     bj_instance *instance = bj_receiver(env, info, true);
-    if (!instance) return NULL;
+    if (!instance || !bj_idle(env, instance)) return NULL;
     if (!bj_retire(instance)) {
         napi_throw_error(env, "ERR_BLOOD_DISPOSE", "Blood could not release the instance.");
         return NULL;

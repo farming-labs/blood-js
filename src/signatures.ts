@@ -374,7 +374,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     if (classNames.has(id))
       fail(
         start,
-        `'${id}' is a class. Return it directly or in an Option, or take it as a receiver. Use a separate record for plain data.`,
+        `'${id}' is a class. Use it as a whole parameter or result, alone or in an Option. Use a separate record for plain data.`,
       )
     const known = cache.get(id)
     if (known) return known
@@ -500,7 +500,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       ...(portable.has(name) && { portable: true }),
     }
   }
-  // Only the whole result of a function comes with its inputs.
+  // Only a whole parameter or result comes with the inputs of its function.
   function type(
     position: "parameter" | "return" | "field",
     depth = 0,
@@ -840,7 +840,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       if (params.some((p) => p.name === param))
         fail(paramStart, `Duplicate parameter '${param}'. Rename it.`)
       expect(":")
-      let input = type("parameter")
+      let input = type("parameter", 0, params)
       if (take("->")) {
         if (tasks)
           fail(paramStart, "Remove the JS callback from this task export. Pass input data instead.")
@@ -874,14 +874,24 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
           )
         input = { kind: "callback", params: args, result: output, ...(awaited && { awaited }) }
       }
-      if (mutable && !(typeof input === "string" && input.startsWith("[")))
-        fail(paramStart, "Use mut only on a numeric slice such as mut bytes: [u8].")
+      const instance =
+        typeof input === "object" && input.kind === "class" && !input.optional ? input : undefined
+      if (mutable && !instance && !(typeof input === "string" && input.startsWith("[")))
+        fail(
+          paramStart,
+          "Use mut only on a class instance or a numeric slice such as mut bytes: [u8].",
+        )
       if (move && (member || !vectorElement(input)))
         fail(
           paramStart,
           "Use `move` on a numeric vector of a free function, such as `move bytes: Vec<u8>`.",
         )
-      params.push({ name: param, type: input, ...(move && { move }), ...(mutable && { mutable }) })
+      params.push({
+        name: param,
+        type: instance && mutable ? { ...instance, mutable } : input,
+        ...(move && { move }),
+        ...(mutable && !instance && { mutable }),
+      })
       if (!take(",")) {
         expect(")")
         break
@@ -910,7 +920,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     } else result = returns ? type("return", 0, params) : "()"
     if (access && typeof result === "object" && result.kind === "class")
       fail(start, "Return a new instance from a method instead of a property.")
-    if ((async || awaited) && requiresOwnerThread({ member, result }))
+    if ((async || awaited) && requiresOwnerThread({ member, params, result }))
       fail(
         start,
         "Keep constructors and properties synchronous. Mark each class that a worker uses or returns with `@js portable`.",

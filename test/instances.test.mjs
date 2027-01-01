@@ -359,7 +359,6 @@ pub fn Moved.new() -> Moved { Moved { n: 1 } }
       new RegExp(`bad\\.blood:${line}:\\d+: 'Plain' is a class\\.`),
       type,
     )
-  assert.throws(() => parse("pub fn read(plain: Plain) { }"), /'Plain' is a class\./)
   assert.throws(
     () => parse("pub struct Row { pub plain: Plain }\npub fn make() -> Row { }"),
     /'Plain' is a class\./,

@@ -203,7 +203,9 @@ function documentation(fn: BloodFunction, indent = "") {
   const docs = [...(fn.docs ?? [])]
   if (fn.externalElement)
     docs.push("In Node, copy a nonempty result before transferring its backing store.")
-  for (const param of fn.params) if (param.mutable) docs.push(`Mutates ${param.name} in place.`)
+  for (const { name, type, mutable } of fn.params)
+    if (mutable || (typeof type === "object" && type.kind === "class" && type.mutable))
+      docs.push(`Mutates ${name} in place.`)
   if (!docs.length) return ""
   const lines = docs.map((line) => indent + " * " + line.replaceAll("*/", "*\\/"))
   return indent + "/**\n" + lines.join("\n") + "\n" + indent + " */\n"

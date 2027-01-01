@@ -115,6 +115,7 @@ function wrapper(
         ? `{ ${block} => ${invoke}; ${verify} }`
         : `{ ${block} => let v = ${invoke}; ${verify}; v }`
     }
+    if (value.instance) return borrow(value.instance)
     const present = local("present")
     if (value.optional) params.push(present + ": bool")
     const arg = local("arg")
@@ -162,6 +163,63 @@ function wrapper(
       expression = option
     }
     return expression
+  }
+
+  interface Loan {
+    type: ClassType
+    handle: string
+    state: string
+    shown: string
+    item: string
+    // Earlier parameters that can hold the same instance, because nothing changes it.
+    peers: Loan[]
+  }
+  const loans: Loan[] = []
+  function borrow(type: ClassType) {
+    const peers = type.mutable
+      ? []
+      : loans.filter((l) => l.type.name === type.name && !l.type.mutable)
+    const state = local("state")
+    const loan: Loan = {
+      type,
+      handle: local("handle"),
+      state,
+      shown: peers.length ? local("shown") : state,
+      item: local("instance"),
+      peers,
+    }
+    loans.push(loan)
+    params.push(loan.handle + ": u64")
+    return type.optional ? loan.shown : (type.mutable ? "mut " : "") + loan.item
+  }
+
+  // Take the state out of its box for the call and put it back afterwards.
+  function lend(loan: Loan, body: string, otherwise: string) {
+    const { type, handle, state, shown, item, peers } = loan
+    const option = `Option<${namespace}.${type.name}>`
+    const take = `std.hot.box_take<${option}>(${handle})`
+    const put = (value: string) => `std.hot.box_put<${option}>(${handle}, ${value})`
+    if (!type.optional && !peers.length && !loans.some((l) => l.peers.includes(loan)))
+      return `if ${take} is .Some(${item}) {
+    defer ${put(`.Some(move ${item})`)}
+    ${body}
+} else ${otherwise}`
+    const own = [...(type.optional ? ["0u64"] : []), ...peers.map((p) => p.handle)]
+      .map((other) => `${handle} != ${other}`)
+      .join(" && ")
+    const lines = [
+      `let ${state}: ${option} = ${own ? `if ${own} { ${take} } else { .None }` : take}`,
+      `defer ${own ? `if ${own} { ${put("move " + state)} }` : put("move " + state)}`,
+    ]
+    // A box lends its state once, so a repeated instance shows the state that is already out.
+    if (peers.length) {
+      const known = peers.map((p) => `if ${handle} == ${p.handle} { ${p.state} } else `)
+      lines.push(`let ${shown}: view ${option} = ${known.join("")}{ ${state} }`)
+    }
+    lines.push(
+      type.optional ? body : `if ${shown} is .Some(${item}) {\n    ${body}\n} else ${otherwise}`,
+    )
+    return lines.join("\n")
   }
 
   function context() {
@@ -236,17 +294,17 @@ function wrapper(
   }
 
   const member = fn.member
-  const receiver = local("receiver")
-  const handle = local("handle")
-  if (member?.kind === "method") params.push(handle + ": u64")
-  const args = fn.params.map(({ value, mutable, move }) => {
+  const args: string[] = []
+  if (member?.kind === "method")
+    args.push(borrow({ kind: "class", name: member.owner, mutable: !!member.mutable }))
+  for (const { value, mutable, move } of fn.params) {
     const arg = input(value, mutable)
-    if (!move) return arg
-    const owned = local("owned")
-    prelude.push(`let ${owned} = ${arg}`)
-    return `move ${owned}`
-  })
-  if (member?.kind === "method") args.unshift((member.mutable ? "mut " : "") + receiver)
+    if (move) {
+      const owned = local("owned")
+      prelude.push(`let ${owned} = ${arg}`)
+      args.push("move " + owned)
+    } else args.push(arg)
+  }
   const typeArgs = fn.typeArgs ? `<${fn.typeArgs.join(", ")}>` : ""
   let call = `${namespace}.${fn.bloodName ?? fn.name}`
   if (!fn.constant)
@@ -295,13 +353,8 @@ ${emit(fn.result, result)}
   }
   if (fn.params.some((p) => p.value.kind === "leaf" && p.value.callback))
     body = `provide { BloodJsInput } {\n${body}\n}`
-  if (member?.kind === "method") {
-    const state = `Option<${namespace}.${member.owner}>`
-    body = `if std.hot.box_take<${state}>(${handle}) is .Some(${receiver}) {
-    defer std.hot.box_put<${state}>(${handle}, .Some(move ${receiver}))
-    ${body}
-} else { assert false; ${nativeReturn ? zero(nativeReturn) : "()"} }`
-  }
+  const otherwise = `{ assert false; ${nativeReturn ? zero(nativeReturn) : "()"} }`
+  for (const loan of loans.toReversed()) body = lend(loan, body, otherwise)
   return [
     `@export("bj_fn_${index}")`,
     `pub fn blood_js_call_${index}(${params.join(", ")})${nativeReturn ? " -> " + nativeReturn : ""} {`,

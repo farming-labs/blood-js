@@ -16,8 +16,7 @@ typedef struct {
     char *trap;
     bool trapped;
 #ifdef BLOOD_JS_CLASS_H
-    bj_instance *instance;
-    bool retired;
+    bj_hold *held;
 #endif
     bj_values values;
     bj_cancel *cancel;
@@ -45,9 +44,7 @@ static void bj_execute(napi_env env, void *data) {
             if (task->trap) memcpy(task->trap, msg, size);
         }
 #ifdef BLOOD_JS_CLASS_H
-        // Only the thread that took the box can restore a lease interrupted by a trap.
-        const bj_instance *instance = task->instance;
-        if (instance) task->retired = instance->type->drop(instance->handle);
+        bj_retire_held(task->held);
 #endif
     }
 }
@@ -57,10 +54,7 @@ static void bj_dispose(napi_env env, bj_task *task) {
     bj_close_channel(env, task->channel);
     bj_clear_values(env, &task->values);
 #ifdef BLOOD_JS_CLASS_H
-    if (task->instance) {
-        if (task->retired) task->instance->handle = 0;
-        bj_finish_instance(task->instance);
-    }
+    bj_finish(task->held);
 #endif
     if (task->release) task->release(env, task);
     free(task->trap);

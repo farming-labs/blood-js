@@ -614,6 +614,9 @@ function step(method: (this: object) => unknown) {
   }
 }
 
+type Receiver = { instance: object; handle: bigint } | undefined
+type Hold = { instance: object; exclusive: boolean }
+
 // This module ships in the browser package. Keep runtime dependencies out of it.
 export async function instantiateModule(
   bytes: ArrayBuffer | Uint8Array<ArrayBuffer>,
@@ -629,7 +632,27 @@ export async function instantiateModule(
   let callbacks: Function[] | undefined
   let thrown: { cause: unknown } | undefined
   let reply: Uint8Array | undefined
-  const attachers = new Map<string, (handle: bigint) => object>()
+  const registry = new Map<
+    string,
+    { handles: WeakMap<object, bigint>; attach(handle: bigint): object }
+  >()
+  const busy = new WeakSet<object>()
+  function idle(instance: object) {
+    if (busy.has(instance))
+      throw Object.assign(new Error("Finish the current call before using this instance."), {
+        code: "ERR_BLOOD_BUSY",
+      })
+  }
+  // Keep an instance out of other calls until this one ends.
+  function hold(held: Hold[], instance: object, handle: bigint, exclusive: boolean) {
+    if (!handle)
+      throw Object.assign(new Error("This instance is disposed. Create a new instance."), {
+        code: "ERR_BLOOD_DISPOSED",
+      })
+    idle(instance)
+    busy.add(instance)
+    held.push({ instance, exclusive })
+  }
   const env: WebAssembly.ModuleImports = {
     bj_copy_reply(_ctx: bigint, ptr: number, len: number) {
       if (!reply || reply.byteLength !== len >>> 0) return 0
@@ -749,7 +772,7 @@ export async function instantiateModule(
       // A constructor attaches the handle to the object that JavaScript already created.
       if (spec.instance && member?.kind !== "new") {
         const { name } = spec.instance
-        return () => (outputs[i] ? attachers.get(name)!(outputs[i] as bigint) : null)
+        return () => (outputs[i] ? registry.get(name)!.attach(outputs[i] as bigint) : null)
       }
       return spec.opaque
         ? () => lookup(handles!, outputs[i] as bigint, spec.opaque)
@@ -757,7 +780,12 @@ export async function instantiateModule(
     }
     const read = reader(ret)
     if (fallible) contexts.push(0n)
-    return (handle: bigint | undefined, ...values: unknown[]) => {
+    function run(held: Hold[], receiver: Receiver, values: unknown[]) {
+      const inputs: Scalar[] = []
+      if (receiver) {
+        hold(held, receiver.instance, receiver.handle, !!member!.mutable)
+        inputs.push(receiver.handle)
+      }
       if (!runtime) throw error("ERR_BLOOD_CLOSED")
       if (values.length !== params.length)
         throw Object.assign(
@@ -791,11 +819,22 @@ export async function instantiateModule(
           if (typeof value !== "function") invalid(p.name, "a function")
           checked.push(BigInt(borrowed.length))
           borrowed.push(value)
+        } else if (p.value.kind === "leaf" && p.value.instance) {
+          const { name, external, optional, mutable = false } = p.value.instance
+          if (optional && value === null) return checked.push(0n)
+          const instance = value as object
+          const handle = registry.get(name)!.handles.get(instance)
+          if (handle === undefined)
+            invalid(p.name, `${external ? "a handle from" : "an instance of"} ${name}`)
+          // Parameters that only read a class can name the same instance.
+          const known = held.find((h) => h.instance === instance)
+          if (!known) hold(held, instance, handle, mutable)
+          else if (known.exclusive || mutable) invalid(p.name, "a separate instance")
+          checked.push(handle)
         } else input(value, p.value, p.name, checked, refs)
       })
       handles = refs
       callbacks = borrowed
-      const inputs: Scalar[] = handle === undefined ? [] : [handle]
       const allocations: [number, number, Uint8Array | undefined][] = []
       failure = undefined
       try {
@@ -844,6 +883,14 @@ export async function instantiateModule(
         outputs = []
       }
     }
+    return (receiver: Receiver, ...values: unknown[]) => {
+      const held: Hold[] = []
+      try {
+        return run(held, receiver, values)
+      } finally {
+        for (const { instance } of held) busy.delete(instance)
+      }
+    }
   }
   const calls = functions.map(wrap)
   const exports: Record<string, unknown> = { ...references?.methods }
@@ -865,7 +912,6 @@ export async function instantiateModule(
       runtime?.[drop]?.(handle)
     })
     const handles = new WeakMap<object, bigint>()
-    const busy = new WeakSet<object>()
     function receiver(instance: object) {
       const handle = handles.get(instance)
       if (handle === undefined)
@@ -877,10 +923,6 @@ export async function instantiateModule(
           ),
           { code: "ERR_BLOOD_RECEIVER" },
         )
-      if (busy.has(instance))
-        throw Object.assign(new Error("Finish this method before using the same instance."), {
-          code: "ERR_BLOOD_BUSY",
-        })
       return handle
     }
     function attach(instance: object, handle: bigint) {
@@ -914,6 +956,7 @@ export async function instantiateModule(
             },
           )
         const handle = receiver(this)
+        idle(this)
         if (!handle) return
         if (callbacks) throw new Error("Do not dispose an instance during a WebAssembly callback.")
         if (runtime && !runtime[drop]!(handle))
@@ -933,7 +976,7 @@ export async function instantiateModule(
         : Object.create(BloodClass.prototype)
       return attach(instance, handle)
     }
-    attachers.set(owner, wrapHandle)
+    registry.set(owner, { handles, attach: wrapHandle })
     const factory = external
       ? (...args: unknown[]) => wrapHandle(calls[index]!(undefined, ...args) as bigint)
       : BloodClass
@@ -947,17 +990,7 @@ export async function instantiateModule(
       const invoke = isStatic
         ? call.bind(null, undefined)
         : function (this: object, ...args: unknown[]) {
-            const handle = receiver(this)
-            if (!handle)
-              throw Object.assign(new Error("This instance is disposed. Create a new instance."), {
-                code: "ERR_BLOOD_DISPOSED",
-              })
-            busy.add(this)
-            try {
-              return call(handle, ...args)
-            } finally {
-              busy.delete(this)
-            }
+            return call({ instance: this, handle: receiver(this) }, ...args)
           }
       const { iterator } = method.member
       if (iterator) Object.setPrototypeOf(BloodClass.prototype, iteratorPrototype)

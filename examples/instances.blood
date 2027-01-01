@@ -42,3 +42,27 @@ pub fn Range.format(range: Range) -> str { "^${Version.format(range.minimum)}" }
 pub fn Range.minimum(range: Range) -> Version { range.minimum }
 
 pub fn Version.compatible(version: Version) -> Range { Range { minimum: version } }
+
+/// Tell whether a release keeps working with the code of this range.
+pub fn Range.includes(range: Range, version: Version) -> bool {
+    let least = range.minimum
+    if Version.compare(version, least) < 0 { return false }
+    if least.major > 0u32 { return version.major == least.major }
+    if least.minor > 0u32 { return version.major == 0u32 && version.minor == least.minor }
+    Version.compare(version, least) == 0
+}
+
+/// Return a negative number, zero or a positive number, as a JavaScript sort function expects.
+pub fn Version.compare(version: Version, other: Version) -> i32 {
+    for (a, b) in [(version.major, other.major), (version.minor, other.minor), (version.patch, other.patch)] {
+        if a < b { return -1 }
+        if a > b { return 1 }
+    }
+    0
+}
+
+/// Return the newer of two releases. The second can be missing.
+pub fn newest(first: Version, second: Option<Version>) -> Version {
+    if second is .Some(other) { if Version.compare(other, first) > 0 { return other } }
+    first
+}
