@@ -7,32 +7,27 @@ typedef struct {
     bool (*drop)(uint64_t);
     bool external;
     bool factories;
+    uint32_t index;
     const char *iterator;
 } bj_class;
 
-typedef struct {
-    const bj_class *type;
-    napi_env env;
-    napi_ref constructor;
-    napi_ref marker;
-} bj_binding;
-
-static void bj_free_binding(void *data) {
-    bj_binding *binding = data;
-    if (binding->constructor) napi_delete_reference(binding->env, binding->constructor);
-    if (binding->marker) napi_delete_reference(binding->env, binding->marker);
-    free(binding);
+static void bj_free_constructors(napi_env env, void *ref, void *hint) {
+    (void)hint;
+    napi_delete_reference(env, ref);
 }
 
-// A strong reference belongs to this environment, never to the shared native image.
-static bool bj_factory_receiver(napi_env env, napi_callback_info info, napi_value *receiver) {
+// This private array belongs to one environment, never to the shared native image.
+// It holds the constructors and also tells one of them to create an empty instance.
+static inline bool bj_constructors(napi_env env, napi_value *table) {
     void *data;
-    napi_value ctor, marker;
-    if (!bj_ok(env, napi_get_cb_info(env, info, NULL, NULL, NULL, &data))) return false;
-    const bj_binding *binding = data;
-    return bj_ok(env, napi_get_reference_value(env, binding->constructor, &ctor)) &&
-           bj_ok(env, napi_get_reference_value(env, binding->marker, &marker)) &&
-           bj_ok(env, napi_new_instance(env, ctor, 1, &marker, receiver));
+    napi_ref ref;
+    if (!bj_ok(env, napi_get_instance_data(env, &data))) return false;
+    if (data) return bj_ok(env, napi_get_reference_value(env, data, table));
+    if (!bj_ok(env, napi_create_array(env, table)) ||
+        !bj_ok(env, napi_create_reference(env, *table, 1, &ref))) return false;
+    if (bj_ok(env, napi_set_instance_data(env, ref, bj_free_constructors, NULL))) return true;
+    napi_delete_reference(env, ref);
+    return false;
 }
 
 typedef struct {
@@ -88,26 +83,23 @@ static bool bj_new_target(napi_env env, napi_callback_info info, napi_value *rec
         napi_throw_type_error(env, "ERR_BLOOD_CONSTRUCTOR", "Use new to construct a Blood class.");
         return false;
     }
-    if (!type->factories)
-        return bj_ok(env, napi_get_cb_info(env, info, NULL, NULL, receiver, NULL));
-    void *data;
     size_t argc = 1;
-    napi_value arg, marker;
-    if (!bj_ok(env, napi_get_cb_info(env, info, &argc, &arg, receiver, &data))) return false;
-    const bj_binding *binding = data;
-    return argc != 1 || (bj_ok(env, napi_get_reference_value(env, binding->marker, &marker)) &&
-                         bj_ok(env, napi_strict_equals(env, arg, marker, empty)));
+    napi_value arg, table;
+    if (!bj_ok(env, napi_get_cb_info(env, info, &argc, &arg, receiver, NULL))) return false;
+    return !type->factories || argc != 1 ||
+           (bj_constructors(env, &table) && bj_ok(env, napi_strict_equals(env, arg, table, empty)));
 }
 
-static napi_value bj_attach(napi_env env, napi_value receiver, uint64_t handle, const bj_class *type) {
+// The call owns the handle until an instance takes it.
+static napi_value bj_attach(napi_env env, napi_value receiver, uint64_t *handle, const bj_class *type) {
     bj_instance *instance = calloc(1, sizeof(*instance));
     if (!instance) {
-        type->drop(handle);
         bj_oom(env);
         return NULL;
     }
-    instance->handle = handle;
+    instance->handle = *handle;
     instance->type = type;
+    *handle = 0;
     napi_type_tag tag = bj_tag(env, type);
     if (type->external) {
         if (!bj_ok(env, napi_create_external(env, instance, bj_finalize, NULL, &receiver))) {
@@ -129,17 +121,11 @@ static napi_value bj_attach(napi_env env, napi_value receiver, uint64_t handle, 
     return receiver;
 }
 
-static inline bool bj_hold_factory(napi_env env, napi_callback_info info, napi_ref *ref) {
-    napi_value receiver;
-    return bj_factory_receiver(env, info, &receiver) &&
-           bj_ok(env, napi_create_reference(env, receiver, 1, ref));
-}
-
-static inline napi_value bj_attach_result(napi_env env, napi_ref ref, uint64_t *owner, const bj_class *type) {
-    napi_value receiver = NULL;
-    if (!type->external && !bj_ok(env, napi_get_reference_value(env, ref, &receiver))) return NULL;
-    uint64_t handle = *owner;
-    *owner = 0;
+static inline napi_value bj_make_instance(napi_env env, uint64_t *handle, const bj_class *type) {
+    napi_value table, ctor, receiver = NULL;
+    if (!type->external && (!bj_constructors(env, &table) ||
+                            !bj_ok(env, napi_get_element(env, table, type->index, &ctor)) ||
+                            !bj_ok(env, napi_new_instance(env, ctor, 1, &table, &receiver)))) return NULL;
     return bj_attach(env, receiver, handle, type);
 }
 
@@ -148,7 +134,7 @@ static bj_instance *bj_receiver(napi_env env, napi_callback_info info, bool clos
     size_t count = 1;
     void *data;
     if (!bj_ok(env, napi_get_cb_info(env, info, &count, &first, &receiver, &data))) return NULL;
-    const bj_class *type = ((const bj_binding *)data)->type;
+    const bj_class *type = data;
     if (closing && !bj_args(env, info, type->external ? 1 : 0, &first)) return NULL;
     if (type->external) {
         if (!count) {
@@ -239,37 +225,22 @@ static bool bj_define_iterator(napi_env env, napi_value cls, const char *name) {
            bj_ok(env, napi_call_function(env, object, inherit, 2, chain, NULL));
 }
 
-static bool bj_define_class(napi_env env, napi_value exports, const char *name, const bj_binding *binding,
+static bool bj_define_class(napi_env env, napi_value exports, const char *name, const bj_class *type,
                             napi_callback constructor, napi_property_descriptor *members, size_t count) {
-    napi_value global, symbol, dispose, cls;
-    const bj_class *type = binding->type;
-    bj_binding *factory = NULL;
-    if (type->factories) {
-        factory = calloc(1, sizeof(*factory));
-        if (!factory) { bj_oom(env); return false; }
-        factory->type = type;
-        factory->env = env;
-        napi_value marker;
-        if (!bj_ok(env, napi_create_object(env, &marker)) ||
-            !bj_ok(env, napi_create_reference(env, marker, 1, &factory->marker)) ||
-            !bj_ok(env, napi_add_env_cleanup_hook(env, bj_free_binding, factory))) {
-            bj_free_binding(factory);
-            return false;
-        }
-        binding = factory;
-    }
-    for (size_t i = 0; i < count; i++) members[i].data = (void *)binding;
+    napi_value symbol, dispose, cls, table;
+    void *data = (void *)type;
+    for (size_t i = 0; i < count; i++) members[i].data = data;
     if (type->external) {
-        return bj_ok(env, napi_create_function(env, name, NAPI_AUTO_LENGTH, constructor, (void *)binding, &cls)) &&
+        return bj_ok(env, napi_create_function(env, name, NAPI_AUTO_LENGTH, constructor, data, &cls)) &&
                bj_ok(env, napi_define_properties(env, cls, count, members)) &&
                bj_ok(env, napi_set_named_property(env, exports, name, cls));
     }
-    if (!bj_ok(env, napi_get_global(env, &global)) ||
-        !bj_ok(env, napi_get_named_property(env, global, "Symbol", &symbol)) ||
+    if (!bj_builtin(env, "Symbol", &symbol) ||
         !bj_ok(env, napi_get_named_property(env, symbol, "dispose", &dispose))) return false;
     members[count - 1].name = dispose;
-    return bj_ok(env, napi_define_class(env, name, NAPI_AUTO_LENGTH, constructor, (void *)binding, count, members, &cls)) &&
-           (!factory || bj_ok(env, napi_create_reference(env, cls, 1, &factory->constructor))) &&
+    return bj_ok(env, napi_define_class(env, name, NAPI_AUTO_LENGTH, constructor, data, count, members, &cls)) &&
+           (!type->factories || (bj_constructors(env, &table) &&
+                                 bj_ok(env, napi_set_element(env, table, type->index, cls)))) &&
            (!type->iterator || bj_define_iterator(env, cls, type->iterator)) &&
            bj_ok(env, napi_set_named_property(env, exports, name, cls));
 }

@@ -1,0 +1,44 @@
+namespace releases
+
+/// A release number such as 1.4.2.
+@derive(Copy)
+pub struct Version { priv major: u32, priv minor: u32, priv patch: u32 }
+
+pub fn Version.new(major: u32, minor: u32, patch: u32) -> Version {
+    Version { major: major, minor: minor, patch: patch }
+}
+
+/// @js get name=text
+pub fn Version.format(version: Version) -> str {
+    "${version.major}.${version.minor}.${version.patch}"
+}
+
+/// Read a release number, or return null for any other text.
+/// @js name=parseVersion
+pub fn parse_version(text: str) -> Option<Version> {
+    let parts = Vec.new<u32>()
+    for part in std.text.split(text, ".") {
+        parts.push(std.num.parse_u32(part) catch { _ => { return .None } })
+    }
+    if parts.len() != 3u64 { return .None }
+    let version = Version.new(parts[0], parts[1], parts[2])
+    // Refuse other spellings of a number, such as 01 and +1.
+    if Version.format(version) == text { .Some(version) } else { .None }
+}
+
+/// The releases that code written for one version can use.
+pub struct Range { priv minimum: Version }
+
+pub fn Range.new(text: str) -> Result<Range, str> {
+    match parse_version(text) {
+        .Some(version) => .Ok(Version.compatible(version)),
+        .None => .Err("Use a release number such as 1.4.2."),
+    }
+}
+
+/// @js get name=text
+pub fn Range.format(range: Range) -> str { "^${Version.format(range.minimum)}" }
+
+pub fn Range.minimum(range: Range) -> Version { range.minimum }
+
+pub fn Version.compatible(version: Version) -> Range { Range { minimum: version } }

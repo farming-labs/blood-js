@@ -167,7 +167,7 @@ function sliceElement(type: BloodType) {
 function isOptional(type: BloodType) {
   return typeof type === "string"
     ? type.startsWith("Option<")
-    : type.kind === "option" || (type.kind === "list" && !!type.optional)
+    : type.kind === "option" || ((type.kind === "list" || type.kind === "class") && !!type.optional)
 }
 
 function annotation(source: string, start: number, fail: Fail) {
@@ -372,7 +372,10 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
   }
   function named(id: string, start: number): NamedType {
     if (classNames.has(id))
-      fail(start, `Use '${id}' as a class receiver. Use a separate record for plain data.`)
+      fail(
+        start,
+        `'${id}' is a class. Return it directly or in an Option, or take it as a receiver. Use a separate record for plain data.`,
+      )
     const known = cache.get(id)
     if (known) return known
     const def = definitions.get(id)!
@@ -489,6 +492,15 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     if (levels > maxVectorDepth) fail(start, limit)
     return { kind: "list", collection: name, element, depth: levels }
   }
+  function classType(name: string): BloodType {
+    return {
+      kind: "class",
+      name,
+      ...(externals.has(name) && { external: true }),
+      ...(portable.has(name) && { portable: true }),
+    }
+  }
+  // Only the whole result of a function comes with its inputs.
   function type(
     position: "parameter" | "return" | "field",
     depth = 0,
@@ -507,6 +519,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         )
       return word as BloodType
     }
+    if (word && inputs && classNames.has(word) && definitions.has(word)) return classType(word)
     if (word && definitions.has(word)) return named(word, start)
     switch (word) {
       case "Map":
@@ -528,7 +541,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         const hint =
           "Use Option<T> with a scalar, string, Date, owned vector, map, set, record, tuple, tagged enum or fieldless enum."
         if (peek() === "Option" || peek() === "[") fail(start, hint)
-        const inner = type(position, depth)
+        const inner = type(position, depth, inputs)
         if (
           typeof inner === "object" &&
           (inner.kind === "record" ||
@@ -541,7 +554,11 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
           expect(">")
           return { kind: "option", inner }
         }
-        if (typeof inner === "object" && inner.kind === "list" && !inner.optional) {
+        if (
+          typeof inner === "object" &&
+          (inner.kind === "list" || inner.kind === "class") &&
+          !inner.optional
+        ) {
           expect(">")
           return { ...inner, optional: true }
         }
@@ -889,16 +906,14 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     if (member?.kind === "new") {
       if (!returns || !take(owner))
         error(`Return ${owner} or Result<${owner}, str> from its constructor.`)
-      result = "u64"
-    } else if (member && returns && take(owner)) {
-      if (access) fail(start, "Return a new instance from a method instead of a property.")
-      member.factory = true
-      result = "u64"
+      result = classType(owner)
     } else result = returns ? type("return", 0, params) : "()"
-    if ((async || awaited) && requiresOwnerThread(member))
+    if (access && typeof result === "object" && result.kind === "class")
+      fail(start, "Return a new instance from a method instead of a property.")
+    if ((async || awaited) && requiresOwnerThread({ member, result }))
       fail(
         start,
-        "Keep constructors and properties synchronous. Mark the struct with `@js portable` to run methods or factories on a worker.",
+        "Keep constructors and properties synchronous. Mark each class that a worker uses or returns with `@js portable`.",
       )
     let failure: BloodFunction["error"]
     if (resultType) {

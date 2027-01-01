@@ -461,17 +461,18 @@ console.log(await Total.transform(sum, async (n) => n * 2)) // 84
 
 Constructors and property accessors stay synchronous. A constructor can return the class directly, return `Result<Score, str>` as in [Score](../examples/constructors.blood), or declare one `fails` type. The same choices apply to external constructors. Declared failures throw `ERR_BLOOD_RESULT` without creating a handle. Existing instances remain usable and you can retry with different arguments.
 
-A static method that returns its own class becomes a factory. An instance method can also return a new instance of the same class. Each result owns separate state, even after you dispose of the original. The binding uses the value returned by Blood without running `new` again.
+Any function or method can return an instance of a class in the same file. `Option<Version>` returns an instance or `null`, and a `Result` can report a failure. The [example](../examples/instances.blood) reads a release number and finds the releases that stay compatible with it.
 
 ```js
-import { Score } from "./examples/constructors.blood"
+import { parseVersion } from "./examples/instances.blood"
 
-using first = Score.fromPair(20, 22)
-using next = first.plus(1)
-console.log(first.value, next.value) // 42 43
+using version = parseVersion("1.4.2")
+using range = version.compatible()
+console.log(range.text) // ^1.4.2
+console.log(parseVersion("1.4")) // null
 ```
 
-On Node versions without `using`, call `dispose()` in a `finally` block. For an [external](externals.md), pass each returned handle to its factory's `dispose` method.
+Each result owns separate state, even after you dispose of the instance it came from. The binding uses the value returned by Blood without running `new` again. Return a class on its own, because records, collections, callbacks and properties cannot contain one. On Node versions without `using`, call `dispose()` in a `finally` block. For an [external](externals.md), pass each returned handle to its factory's `dispose` method.
 
 Mark an instance method with `/// @js get name=current` to expose a property. The getter takes only its receiver and returns a value. Optionally pair it with `/// @js set name=current` on a method with a mutable receiver, one argument of the same type and no return value. A getter alone creates a read-only property. The methods in [counter.blood](../examples/counter.blood) implement `current` and `isZero`.
 
@@ -481,7 +482,7 @@ A native method that traps or lets a JavaScript exception escape closes that ins
 
 ### Run class methods on a worker
 
-Mark a public struct with `/// @js portable`. Blood checks that the stored state implements `std.Portable` and can move between threads. Select individual methods and factories with `/// @js async`, `/// @js await` for Promise callbacks, or a qualified name such as `--async Accumulator.add`. A [working example](../examples/portable.blood) uses a factory, a mutable method and a callback.
+Mark a public struct with `/// @js portable`. Blood checks that the stored state implements `std.Portable` and can move between threads. Select individual methods and factories with `/// @js async`, `/// @js await` for Promise callbacks, or a qualified name such as `--async Accumulator.add`. A worker can return an instance of any portable class, also from a free function. A [working example](../examples/portable.blood) uses a factory, a mutable method and a callback.
 
 ```js
 import { Accumulator } from "./examples/portable.blood"
@@ -501,7 +502,7 @@ Aborting an active call rejects its Promise immediately. The instance stays busy
 
 ### Loop over an instance
 
-Mark a method with `/// @js iterator` to use its class in a `for...of` loop. The method takes only its receiver and returns `Option<T>`. A missing value ends the loop. The [example](../examples/iterators.blood) visits prime numbers.
+Mark a method with `/// @js iterator` to use its class in a `for...of` loop. The method takes only its receiver and returns `Option<T>`. A missing value ends the loop. Each item can also be an instance of another class. The [example](../examples/iterators.blood) visits prime numbers.
 
 ```js
 import { Batches, Primes } from "./examples/iterators.blood"

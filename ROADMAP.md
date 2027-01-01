@@ -61,6 +61,7 @@ See the [Vite](test/vite.test.mjs), [optional value](test/option.test.mjs), [Web
 - [x] Expose enums with positional or named data as tagged unions in Node, WebAssembly and TypeScript.
 - [x] Convert `Result<T, str>` and a single declared failure type into recoverable JS errors.
 - [x] Generate classes with private Blood state, [fallible constructors and factories](examples/constructors.blood), methods, properties and explicit disposal.
+- [x] Return [instances of other classes](examples/instances.blood) from functions, methods, iterators and workers. [Check](test/instances.test.mjs) missing values, failures, separate environments and released state.
 - [x] Run [portable methods and factories](examples/portable.blood) asynchronously with [exclusive access, cancellation and teardown checks](test/portable.test.mjs).
 - [x] Run [static methods](examples/static.blood) without class state on [workers and the Blood scheduler](test/static.test.mjs).
 - [x] Loop over [class instances](examples/iterators.blood) with `for...of`, or with `for await` on a worker. [Check](test/iterators.test.mjs) early exits, failures, delegation and garbage collection.

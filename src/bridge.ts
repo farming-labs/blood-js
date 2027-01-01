@@ -10,6 +10,7 @@ import {
   type Numeric,
   type Binding,
   type BloodModule,
+  type ClassType,
   type Shape,
   type ScalarType,
 } from "./types.js"
@@ -227,6 +228,13 @@ function wrapper(
     return `match ${expr} { ${arms.join(", ")} }`
   }
 
+  function box({ name, portable, optional }: ClassType, value: string) {
+    const create = `std.hot.${portable && !wasm ? "box_new_shared" : "box_new"}<Option<${namespace}.${name}>>`
+    return optional
+      ? `if ${value} is .None { 0u64 } else { ${create}(move ${value}) }`
+      : `${create}(.Some(move ${value}))`
+  }
+
   const member = fn.member
   const receiver = local("receiver")
   const handle = local("handle")
@@ -249,9 +257,9 @@ function wrapper(
     !wasm && fn.externalElement && fn.result.kind === "leaf" && fn.result.owned ? "u64" : scalar
   const unit = fn.result.kind === "leaf" && fn.result.type === "()"
   const result = local("result")
-  const construct = member?.kind === "new" || member?.factory
-  const success = construct
-    ? `std.hot.${member.portable && !wasm ? "box_new_shared" : "box_new"}<Option<${namespace}.${member.owner}>>(.Some(move ${result}))`
+  const instance = fn.result.kind === "leaf" ? fn.result.instance : undefined
+  const success = instance
+    ? box(instance, result)
     : scalar
       ? wireValue(fn.result, result)
       : unit
@@ -274,7 +282,7 @@ ${emit(fn.result, result)}
   } else if (
     unit ||
     (scalar &&
-      !construct &&
+      !instance &&
       fn.result.kind === "leaf" &&
       !fn.result.enumeration &&
       !fn.result.date &&

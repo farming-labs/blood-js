@@ -629,6 +629,7 @@ export async function instantiateModule(
   let callbacks: Function[] | undefined
   let thrown: { cause: unknown } | undefined
   let reply: Uint8Array | undefined
+  const attachers = new Map<string, (handle: bigint) => object>()
   const env: WebAssembly.ModuleImports = {
     bj_copy_reply(_ctx: bigint, ptr: number, len: number) {
       if (!reply || reply.byteLength !== len >>> 0) return 0
@@ -705,7 +706,7 @@ export async function instantiateModule(
   runtime = instance.exports as unknown as Runtime
   runtime.__wasm_call_ctors?.()
 
-  function wrap({ name, params, result: ret, error: fallible }: Binding, index: number) {
+  function wrap({ name, params, result: ret, error: fallible, member }: Binding, index: number) {
     const symbol = `bj_fn_${index}` as const
     const mutates = params.some((p) => p.mutable)
     if (typeof runtime?.[symbol] !== "function")
@@ -745,6 +746,11 @@ export async function instantiateModule(
         return () =>
           outputs[i] === null ? null : decodeList(outputs[i] as Uint8Array, spec, handles!)
       if (spec.reference) return () => references!.resolve(outputs[i] as bigint)
+      // A constructor attaches the handle to the object that JavaScript already created.
+      if (spec.instance && member?.kind !== "new") {
+        const { name } = spec.instance
+        return () => (outputs[i] ? attachers.get(name)!(outputs[i] as bigint) : null)
+      }
       return spec.opaque
         ? () => lookup(handles!, outputs[i] as bigint, spec.opaque)
         : () => result(outputs[i], spec)
@@ -927,6 +933,7 @@ export async function instantiateModule(
         : Object.create(BloodClass.prototype)
       return attach(instance, handle)
     }
+    attachers.set(owner, wrapHandle)
     const factory = external
       ? (...args: unknown[]) => wrapHandle(calls[index]!(undefined, ...args) as bigint)
       : BloodClass
@@ -937,12 +944,8 @@ export async function instantiateModule(
       if (method.member?.owner !== owner || method.member.kind === "new") continue
       const isStatic = method.member.kind === "static"
       const call = calls[i]!
-      const run = method.member.factory
-        ? (handle: bigint | undefined, ...args: unknown[]) =>
-            wrapHandle(call(handle, ...args) as bigint)
-        : call
       const invoke = isStatic
-        ? run.bind(null, undefined)
+        ? call.bind(null, undefined)
         : function (this: object, ...args: unknown[]) {
             const handle = receiver(this)
             if (!handle)
@@ -951,7 +954,7 @@ export async function instantiateModule(
               })
             busy.add(this)
             try {
-              return run(handle, ...args)
+              return call(handle, ...args)
             } finally {
               busy.delete(this)
             }

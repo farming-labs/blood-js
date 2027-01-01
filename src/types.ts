@@ -61,6 +61,7 @@ export type BloodType =
   | EnumType
   | TaggedType
   | TupleType
+  | ClassType
   | { kind: "option"; inner: RecordType | TupleType | EnumType | TaggedType }
   | CallbackType
 
@@ -117,6 +118,13 @@ export interface TupleType {
   kind: "tuple"
   fields: Parameter[]
 }
+export interface ClassType {
+  kind: "class"
+  name: string
+  optional?: boolean
+  external?: boolean
+  portable?: boolean
+}
 
 export function isNumeric(type: unknown): type is Numeric {
   return typeof type === "string" && Object.hasOwn(numeric, type)
@@ -140,15 +148,20 @@ export interface Member {
   mutable?: boolean
   external?: boolean
   portable?: boolean
-  factory?: boolean
   access?: "get" | "set"
   iterator?: boolean
 }
 
-export function requiresOwnerThread(member?: Member) {
-  if (!member) return false
-  if (member.kind === "new" || member.access) return true
-  return !member.portable && (member.kind === "method" || !!member.factory)
+export function requiresOwnerThread({
+  member,
+  result,
+}: {
+  member?: Member | undefined
+  result: BloodType
+}) {
+  if (member?.kind === "new" || member?.access) return true
+  if (member?.kind === "method" && !member.portable) return true
+  return typeof result === "object" && result.kind === "class" && !result.portable
 }
 
 export interface BloodFunction {
@@ -188,6 +201,7 @@ export type Leaf = {
   json?: NonNullable<ReturnType<typeof jsonVector>>
   list?: Shape
   collection?: Collection
+  instance?: ClassType
   enumeration?: EnumType
   callback?: CallbackType & { symbol: string }
 }
@@ -275,6 +289,8 @@ export function shape(type: BloodType): Shape {
     }
     if (type.kind === "enum")
       return { kind: "leaf", type: "u32", optional: false, enumeration: type }
+    // Zero is never a valid handle, so it also stands for a missing instance.
+    if (type.kind === "class") return { kind: "leaf", type: "u64", optional: false, instance: type }
     return {
       kind: type.kind,
       ...(type.kind === "record" && { name: type.name }),

@@ -171,7 +171,7 @@ function declaration(type: BloodType): string {
     }
     if (type.kind === "tuple")
       return "[" + type.fields.map((f) => declaration(f.type)).join(", ") + "]"
-    return type.name
+    return type.name + (type.kind === "class" && type.optional ? " | null" : "")
   }
   const value = shape(type)
   if (value.kind !== "leaf") throw new TypeError("Expected a simple value.")
@@ -225,7 +225,7 @@ function members(mod: BloodModule, owner: string) {
 }
 
 function memberResult(fn: BloodFunction) {
-  const result = fn.member?.factory ? fn.member.owner : declaration(fn.result)
+  const result = declaration(fn.result)
   return fn.member?.iterator
     ? `globalThis.IteratorResult<${iteratorItem(result)}, undefined>`
     : result
@@ -238,7 +238,7 @@ function iteratorItem(result: string) {
 
 function memberSignature(fn: BloodFunction, asyncNames?: ReadonlySet<string>) {
   const async = asyncNames?.has(fn.name)
-  const result = fn.member?.kind === "new" ? fn.member.owner : memberResult(fn)
+  const result = memberResult(fn)
   return `${signature(fn, async)}: ${async ? `globalThis.Promise<${result}>` : result}`
 }
 
@@ -271,7 +271,7 @@ function declarations(mod: BloodModule, wasm = false, asyncNames?: ReadonlySet<s
         "$JsonValue",
         "export type $JsonValue = null | boolean | number | string | $JsonValue[] | { [key: string]: $JsonValue }\n",
       )
-    if (typeof type === "string" || type.kind === "callback") return
+    if (typeof type === "string" || type.kind === "callback" || type.kind === "class") return
     if (type.kind === "option") return collect(type.inner)
     if (type.kind === "list") {
       collect(type.element)
