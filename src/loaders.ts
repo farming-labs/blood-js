@@ -39,7 +39,7 @@ export type EnumTables = Record<string, Record<string, string | number>>
 
 function enumTable(type: EnumType): Record<string, string | number> {
   return Object.fromEntries(
-    type.variants.map((name, i) => [type.keys?.[i] ?? name, type.numeric ? i : name]),
+    type.variants.map((name, i) => [type.keys?.[i] ?? name, type.numbers?.[i] ?? name]),
   )
 }
 

@@ -12,6 +12,7 @@ import {
   isOpaque,
   scalarCType,
   type Shape,
+  type EnumType,
   type UnionKind,
   type Leaf,
   type Binding,
@@ -20,6 +21,13 @@ import {
 
 function strings(values: string[]) {
   return `(const char*[]){${values.map((x) => JSON.stringify(x)).join(", ")}}`
+}
+
+// The values of an enum in JavaScript, as the arguments `names`, `numbers` and `count`.
+function choices({ variants, numbers }: EnumType) {
+  const names = numbers ? "NULL" : strings(variants)
+  const values = numbers ? `(const double[]){${numbers.join(", ")}}` : "NULL"
+  return `${names}, ${values}, ${variants.length}`
 }
 
 function unionKinds(kinds: UnionKind[]) {
@@ -57,11 +65,11 @@ function listSpec(value: Shape, fallback = false): string {
     return start + `${kind}, .fields = (const bj_list_spec[]){${listSpec(value.list)}} }`
   }
   if (value.enumeration) {
-    const names = value.enumeration.variants
-    return (
-      start +
-      `enum, .count = ${names.length}, .names = ${value.enumeration.numeric ? "NULL" : strings(names)} }`
-    )
+    const { variants, numbers } = value.enumeration
+    const values = numbers
+      ? `.numbers = (const double[]){${numbers.join(", ")}}`
+      : `.names = ${strings(variants)}`
+    return start + `enum, .count = ${variants.length}, ${values} }`
   }
   if (value.element) {
     const [type, js, view] = numeric[value.element]
@@ -227,7 +235,7 @@ function renderFunction(
         const tag = property(source, "tag", path)
         const names = strings(value.variants.map((v) => v.name))
         checks.push(
-          `bj_read_enum(env, ${tag}, "${path}.tag", &${ref}, ${names}, ${value.variants.length})`,
+          `bj_read_enum(env, ${tag}, "${path}.tag", &${ref}, ${names}, NULL, ${value.variants.length})`,
         )
       }
       for (const [i, arm] of value.variants.entries()) {
@@ -336,8 +344,7 @@ function renderFunction(
         value.encoding === "path"
           ? `bj_read_path(${params})`
           : `bj_read_units(${params}, ${value.encoding === "utf16"})`
-    if (enumeration)
-      read = `bj_read_enum(${params}, ${enumeration.numeric ? "NULL" : strings(enumeration.variants)}, ${enumeration.variants.length})`
+    if (enumeration) read = `bj_read_enum(${params}, ${choices(enumeration)})`
     if (value.optional) {
       const present = field("bool")
       checks.push(`bj_present(env, ${source}, &${present})`)
@@ -460,8 +467,7 @@ function renderFunction(
           : `bj_make_buffer(env, ${item}, ${value.view === "DataView"})`
     if (value.encoding && value.encoding !== "path")
       result = `bj_make_units(env, ${item}, ${value.encoding === "utf16"})`
-    if (enumeration)
-      result = `bj_make_enum(env, ${item}, ${enumeration.numeric ? "NULL" : strings(enumeration.variants)}, ${enumeration.variants.length})`
+    if (enumeration) result = `bj_make_enum(env, ${item}, ${choices(enumeration)})`
     return value.optional ? `${ref}.missing ? bj_make_null(env) : ${result}` : result
   }
   let convert = output(fn.result, true)
@@ -674,7 +680,7 @@ NAPI_MODULE_INIT() {
         : ""
     }
     ${[...objects, ...constants].join("\n    ")}
-    ${(mod.enums ?? []).map((e) => `if (!bj_export_enum(env, exports, "${e.name}", ${strings(e.keys ?? e.variants)}, ${e.numeric ? "NULL" : strings(e.variants)}, ${e.variants.length})) return NULL;`).join("\n    ")}
+    ${(mod.enums ?? []).map((e) => `if (!bj_export_enum(env, exports, "${e.name}", ${strings(e.keys ?? e.variants)}, ${choices(e)})) return NULL;`).join("\n    ")}
     return exports;
 }
 `

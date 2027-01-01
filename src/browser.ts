@@ -383,14 +383,10 @@ function scalar(value: unknown, spec: Leaf, name: string): Scalar {
   const { type, enumeration } = spec
   const expected = "a valid " + type
   if (enumeration) {
-    if (enumeration.numeric) {
-      if (typeof value !== "number") invalid(name, "a number")
-      return Number.isInteger(value) && value >= 0 && value < enumeration.variants.length
-        ? value
-        : invalid(name, "a declared enum variant", true)
-    }
-    if (typeof value !== "string") invalid(name, "a string")
-    const index = enumeration.variants.indexOf(value)
+    const choices: unknown[] = enumeration.numbers ?? enumeration.variants
+    const kind = enumeration.numbers ? "number" : "string"
+    if (typeof value !== kind) invalid(name, "a " + kind)
+    const index = choices.indexOf(value)
     return index < 0 ? invalid(name, "a declared enum variant", true) : index
   }
   if (type === "bool")
@@ -592,7 +588,7 @@ function result(value: unknown, spec: Leaf) {
       throw Object.assign(new Error("Blood returned an unknown enum variant."), {
         code: "ERR_BLOOD_RESULT",
       })
-    return spec.enumeration.numeric ? value : name
+    return spec.enumeration.numbers?.[value as number] ?? name
   }
   if (spec.type === "str") {
     const text = decoder.decode(value as Uint8Array<ArrayBuffer>)

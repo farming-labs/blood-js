@@ -19,7 +19,7 @@ function isEnumTables(value: unknown, names: string[]): value is EnumTables {
         values.length > 0 &&
         new Set(values).size === values.length &&
         Object.keys(table).every((key) => key !== "__proto__" && /^[A-Za-z_]\w*$/.test(key)) &&
-        (values.every(isMemberName) || values.every((member, i) => member === i))
+        (values.every(isMemberName) || values.every(Number.isSafeInteger))
       )
     })
   )

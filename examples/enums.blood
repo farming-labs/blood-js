@@ -6,6 +6,17 @@ pub enum Status { Waiting, Ready, Done }
 /// @js enum number
 pub enum Priority { Low, Normal, High }
 
+/// The HTTP status to answer with.
+/// @js enum number
+pub enum HttpStatus {
+    /// @js value=200
+    Ok,
+    Created,
+    Accepted,
+    /// @js value=404
+    NotFound,
+}
+
 pub fn advance(status: Status) -> Status {
     match status {
         .Waiting => .Ready,
@@ -16,4 +27,9 @@ pub fn advance(status: Status) -> Status {
 
 pub fn high(priority: Priority) -> bool {
     if priority is .High { true } else { false }
+}
+
+/// @js name=httpStatus
+pub fn http_status(status: Status) -> HttpStatus {
+    if status is .Done { .Ok } else { .Accepted }
 }

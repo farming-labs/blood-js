@@ -102,7 +102,8 @@ export interface EnumType extends Named {
   variants: string[]
   // The names in Blood, which are also the properties of an exported enum.
   keys?: string[]
-  numeric?: boolean
+  // The values in JavaScript, if the enum uses numbers instead of names.
+  numbers?: number[]
 }
 export type UnionKind =
   | "null"
@@ -266,7 +267,7 @@ export function shape(type: BloodType, argument = false, blood = false): Shape {
   if (typeof type === "object") {
     if (type.kind === "option") {
       const inner = type.inner
-      const kind = inner.kind === "enum" ? (inner.numeric ? "number" : "string") : "object"
+      const kind = inner.kind === "enum" ? (inner.numbers ? "number" : "string") : "object"
       return {
         kind: "tagged",
         name: "Option",

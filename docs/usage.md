@@ -197,7 +197,7 @@ Use one namespace per standalone file. The binding generator exposes explicit to
 | `Map<str, T>`, `std.BTreeMap<str, T>`  | Plain object         | Own enumerable string keys. A tree returns them sorted                   |
 | `Set<T>`, `std.BTreeSet<T>`            | `Set`                | Scalars, strings and fieldless enums                                     |
 | Public struct                          | Object               | Public fields as own properties. A field with a default can be missing   |
-| Fieldless enum                         | `string` or `number` | Exact names by default, zero-based ordinals with `@js enum number`       |
+| Fieldless enum                         | `string` or `number` | Exact names by default. [Numbers](#use-an-enum-at-runtime) on request    |
 | Enum with data                         | Union                | Tagged by default. Use `@js union` for distinct JavaScript types         |
 | Tuple                                  | Tuple                | Array with matching length, order and types                              |
 | [Class](#keep-state-in-blood)          | Instance             | A whole parameter or result. `Option<T>` adds `null`                     |
@@ -334,16 +334,32 @@ Use synchronous free functions with only scalar and numeric slice arguments. The
 
 ### Use an enum at runtime
 
-Put `/// @js enum` above a public fieldless enum to import its names as a frozen object. Use `/// @js enum number` for zero-based integers in declaration order. The [example](../examples/enums.blood) exports both forms.
+Put `/// @js enum` above a public fieldless enum to import its names as a frozen object. Use `/// @js enum number` for whole numbers that count from zero. Add `/// @js value=200` above a variant to choose its number. The variants after it count on from there. The [example](../examples/enums.blood) exports each form.
+
+```blood
+/// The HTTP status to answer with.
+/// @js enum number
+pub enum HttpStatus {
+    /// @js value=200
+    Ok,
+    Created,
+    Accepted,
+    /// @js value=404
+    NotFound,
+}
+```
 
 ```js
-import { Status, Priority, advance, high } from "./examples/enums.blood"
+import { HttpStatus, Priority, Status, advance, high, httpStatus } from "./examples/enums.blood"
 
 console.log(advance(Status.Waiting)) // "Ready"
 console.log(Priority.High, high(Priority.High)) // 2 true
+console.log(httpStatus(Status.Done), HttpStatus.Created) // 200 201
 ```
 
-The generated TypeScript declarations use the same name for the object and its union of values. WebAssembly exposes the objects on the result of `instantiate()`. Values outside the declared choices throw. Reordering numeric variants changes their values. [Rename a variant](#rename-a-type-a-field-or-a-variant) to choose another string. Unmarked fieldless enums still accept their exact names as strings. Each module also needs a public function or an [exported constant](#export-a-constant).
+A number can be negative or hexadecimal, such as `0x1F`. Two variants cannot share one.
+
+The generated TypeScript declarations use the same name for the object and its union of values. WebAssembly exposes the objects on the result of `instantiate()`. Values outside the declared choices throw. Reordering variants changes the numbers that you did not choose. [Rename a variant](#rename-a-type-a-field-or-a-variant) to choose another string. Unmarked fieldless enums still accept their exact names as strings. Each module also needs a public function or an [exported constant](#export-a-constant).
 
 ### Export a constant
 

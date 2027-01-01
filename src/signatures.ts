@@ -25,7 +25,7 @@ function unionKind({ named, fields }: TaggedType["variants"][number]): UnionKind
   if (named || fields.length > 1) return "object"
   const type = fields[0]!.type
   if (typeof type === "object") {
-    if (type.kind === "enum") return type.numeric ? "number" : "string"
+    if (type.kind === "enum") return type.numbers ? "number" : "string"
     if (
       type.kind === "option" ||
       (type.kind === "tagged" && type.union) ||
@@ -502,14 +502,15 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
   }
 
   // The names of a field or a variant, from the `@js` line above it.
-  function memberLabel(id: string, above: Token[] = [], hidden?: string) {
+  function memberLabel(id: string, above: Token[] = [], union = false) {
     const lines = above.filter(directive)
     if (!lines.length) return label(id)
     const { start } = lines[0]!
-    if (hidden)
-      fail(start, `Remove this line. JavaScript never sees the variant names of ${hidden}.`)
+    if (union) fail(start, "Remove this line. JavaScript never sees the variant names of a union.")
     for (const line of lines) unused.delete(line.start)
     const words = lines.flatMap((line) => directive(line)!)
+    if (words[0]?.startsWith("value="))
+      fail(start, "Put `/// @js enum number` above the enum to choose the number of a variant.")
     const alias = words[0]?.startsWith("name=") ? words[0].slice(5) : ""
     if (words.length !== 1 || !isMemberName(alias))
       fail(
@@ -517,6 +518,24 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         `Use \`/// @js name=publicName\` above '${id}', with letters, digits or any of \`_ $ @ # : . / + -\`.`,
       )
     return label(id, alias)
+  }
+
+  // Each variant counts on from the one above it, as in TypeScript and Rust.
+  function variantNumber({ text: id, start, docs: above = [] }: Token, numbers: number[]) {
+    const lines = above.filter(directive)
+    for (const line of lines) unused.delete(line.start)
+    const words = lines.flatMap((line) => directive(line)!).join(" ")
+    const given = /^value=(0|-?[1-9]\d*|0x[\da-fA-F]+)$/.exec(words)?.[1]
+    const value = given ? Number(given) : (numbers.at(-1) ?? -1) + 1
+    const at = lines[0]?.start ?? start
+    if ((lines.length && !given) || !Number.isSafeInteger(value))
+      fail(
+        at,
+        `Use \`/// @js value=10\` above '${id}', with a whole number that is safe in JavaScript.`,
+      )
+    if (numbers.includes(value))
+      fail(at, `Choose another number for '${id}'. This enum already has ${value}.`)
+    return value
   }
 
   const visiting = new Set<string>()
@@ -553,16 +572,17 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       const variants: TaggedType["variants"] = []
       const fields: Parameter[] = []
       const names = new Set<string>()
-      const numeric = enumExports.get(id)?.numeric
-      const hidden = numeric ? "a numeric enum" : unions.has(id) ? "a union" : undefined
+      const numbers: number[] | undefined = enumExports.get(id)?.numeric ? [] : undefined
       while (peek() !== undefined) {
-        const above = tokens[cursor]!.docs
+        const first = tokens[cursor]!
+        const above = first.docs
         if (def.kind === "record" && !take("pub"))
           error(
             `Expose every field of '${id}' with pub, or keep its state in Blood with \`@js class\` above the struct.`,
           )
         const field = name("parameter")
-        const member = memberLabel(field, above, hidden)
+        const member = numbers ? label(field) : memberLabel(field, above, unions.has(id))
+        numbers?.push(variantNumber(first, numbers))
         if (member.name === "__proto__" || names.has(member.name))
           error(`Invalid or duplicate field '${member.name}' in '${id}'.`)
         names.add(member.name)
@@ -634,7 +654,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
             ...(variants.some((variant) => variant.bloodName) && {
               keys: variants.map((variant) => nameOf(variant, true)),
             }),
-            ...(numeric && { numeric }),
+            ...(numbers && { numbers }),
           }
         : { kind: "record", ...own, fields }
     })

@@ -19,6 +19,7 @@ typedef struct bj_list_spec {
     bool fallback;
     uint32_t count;
     const char *const *names;
+    const double *numbers;
     const napi_valuetype *kinds;
     const struct bj_list_spec *fields;
     napi_typedarray_type view;
@@ -127,7 +128,7 @@ static bool bj_list_write(napi_env env, napi_value value, const char *path,
             return arm->kind == BJ_L_empty || bj_list_write(env, value, path, writer, arm);
         }
         if (!bj_group(env, value, path, -1) || !bj_get(env, value, "tag", path, &tag) ||
-            !bj_read_enum(env, tag, path, &index, spec->names, spec->count) ||
+            !bj_read_enum(env, tag, path, &index, spec->names, NULL, spec->count) ||
             !bj_list_append(env, writer, &index, sizeof(index))) return false;
         const bj_list_spec *arm = &spec->fields[index];
         if (arm->kind == BJ_L_empty) return bj_no_payload(env, value, path);
@@ -210,7 +211,7 @@ static bool bj_list_write(napi_env env, napi_value value, const char *path,
     }
     case BJ_L_enum: {
         uint32_t index;
-        return bj_read_enum(env, value, path, &index, spec->names, spec->count) &&
+        return bj_read_enum(env, value, path, &index, spec->names, spec->numbers, spec->count) &&
                bj_list_append(env, writer, &index, sizeof(index));
     }
     case BJ_L_ArrayBuffer:
@@ -297,7 +298,7 @@ static napi_value bj_list_read(napi_env env, bj_bytes *input, const bj_list_spec
         const bj_list_spec *arm = &spec->fields[index];
         bool has_value = arm->kind != BJ_L_empty;
         if (spec->kinds) return has_value ? bj_list_read(env, input, arm, values) : bj_make_null(env);
-        napi_value tag = bj_make_enum(env, index, spec->names, spec->count);
+        napi_value tag = bj_make_enum(env, index, spec->names, NULL, spec->count);
         if (!tag) return NULL;
         napi_value payload = has_value ? bj_list_read(env, input, arm, values) : NULL;
         if (has_value && !payload) return NULL;
@@ -369,7 +370,7 @@ static napi_value bj_list_read(napi_env env, bj_bytes *input, const bj_list_spec
     case BJ_L_enum: {
         uint32_t index;
         if (!bj_list_take(env, input, &index, sizeof(index))) return NULL;
-        return bj_make_enum(env, index, spec->names, spec->count);
+        return bj_make_enum(env, index, spec->names, spec->numbers, spec->count);
     }
     case BJ_L_str:
     case BJ_L_json:

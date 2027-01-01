@@ -395,7 +395,7 @@ test("a name that JavaScript cannot use is refused at its source line", () => {
     [
       "/// @js enum number\npub enum A {\n/// @js name=low\nLow }",
       4,
-      "Remove this line. JavaScript never sees the variant names of a numeric enum.",
+      "Use `/// @js value=10` above 'Low'",
     ],
     [
       "/// @js union\npub enum A {\n/// @js name=text\nText(str), None }",

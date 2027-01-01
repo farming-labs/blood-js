@@ -394,22 +394,24 @@ static void bj_copy(uint64_t ctx, const void *data, size_t len, size_t width) {
     bj_copy_with(ctx, data, len, width, memcpy);
 }
 
-static inline bool bj_read_enum(napi_env env, napi_value value, const char *name,
-                                uint32_t *out, const char *const *choices, uint32_t count) {
-    if (!choices)
-        return bj_read_u32(env, value, name, out) &&
-               (*out < count || bj_invalid(env, name, "a declared enum variant", true));
+// A numeric enum has numbers. Every other enum has names.
+static inline bool bj_read_enum(napi_env env, napi_value value, const char *name, uint32_t *out,
+                                const char *const *names, const double *numbers, uint32_t count) {
+    double number = 0;
     bj_bytes text = {0};
-    if (!bj_read_str(env, value, name, &text)) return false;
-    for (uint32_t i = 0; i < count; ++i) {
-        if (text.len == strlen(choices[i]) && memcmp(text.data, choices[i], text.len) == 0) {
-            free(text.data);
-            *out = i;
-            return true;
-        }
+    if (numbers) {
+        napi_status status = napi_get_value_double(env, value, &number);
+        if (status == napi_number_expected) return bj_invalid(env, name, "a number", false);
+        if (!bj_ok(env, status)) return false;
+    } else if (!bj_read_str(env, value, name, &text)) {
+        return false;
     }
+    uint32_t i = 0;
+    while (i < count && (numbers ? numbers[i] != number
+                                 : text.len != strlen(names[i]) || memcmp(text.data, names[i], text.len) != 0)) ++i;
     free(text.data);
-    return bj_invalid(env, name, "a declared enum variant", true);
+    *out = i;
+    return i < count || bj_invalid(env, name, "a declared enum variant", true);
 }
 
 static inline bool bj_read_union(napi_env env, napi_value value, const char *name, uint32_t *out,
@@ -430,23 +432,25 @@ static inline napi_value bj_bad_variant(napi_env env) {
     return NULL;
 }
 
-static inline napi_value bj_make_enum(napi_env env, uint32_t index, const char *const *choices, uint32_t count) {
+static inline napi_value bj_make_enum(napi_env env, uint32_t index, const char *const *names,
+                                      const double *numbers, uint32_t count) {
     if (index >= count) return bj_bad_variant(env);
     napi_value result;
-    if (!choices)
-        return bj_ok(env, napi_create_uint32(env, index, &result)) ? result : NULL;
-    return bj_ok(env, napi_create_string_utf8(env, choices[index], NAPI_AUTO_LENGTH, &result)) ? result : NULL;
+    napi_status status = numbers ? napi_create_double(env, numbers[index], &result)
+                                 : napi_create_string_utf8(env, names[index], NAPI_AUTO_LENGTH, &result);
+    return bj_ok(env, status) ? result : NULL;
 }
 
 static inline bool bj_export_enum(napi_env env, napi_value exports, const char *name,
-                                  const char *const *keys, const char *const *choices, uint32_t count) {
+                                  const char *const *keys, const char *const *names,
+                                  const double *numbers, uint32_t count) {
     napi_value object;
     if (!bj_ok(env, napi_create_object(env, &object))) return false;
     for (uint32_t i = 0; i < count; ++i) {
         napi_property_descriptor member = {
             .utf8name = keys[i],
             .attributes = napi_enumerable,
-            .value = bj_make_enum(env, i, choices, count)
+            .value = bj_make_enum(env, i, names, numbers, count)
         };
         if (!member.value || !bj_ok(env, napi_define_properties(env, object, 1, &member))) return false;
     }
@@ -600,7 +604,7 @@ static inline napi_value bj_throw_result(napi_env env, bj_bytes x) {
 // The name of the variant is the code, and its data is the value of the error.
 static inline napi_value bj_throw_fault(napi_env env, bj_bytes x, uint32_t index, const char *const *names,
                                         uint32_t count, const bool *has_value, napi_value value) {
-    napi_value code = bj_make_enum(env, index, names, count);
+    napi_value code = bj_make_enum(env, index, names, NULL, count);
     if (!code || (has_value[index] && !value)) return NULL;
     return bj_throw_coded(env, x, code, value);
 }
@@ -659,7 +663,7 @@ static inline napi_value bj_group_result(napi_env env, bool tuple, size_t count,
 
 static inline napi_value bj_tagged_result(napi_env env, uint32_t index, const char *const *names,
                                           uint32_t count, const bool *has_value, napi_value value) {
-    napi_value tag = bj_make_enum(env, index, names, count);
+    napi_value tag = bj_make_enum(env, index, names, NULL, count);
     if (!tag) return NULL;
     return bj_group_result(env, false, has_value[index] ? 2 : 1,
                            (const char *[]){"tag", "value"}, (napi_value[]){tag, value});
