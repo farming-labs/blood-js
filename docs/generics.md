@@ -13,7 +13,7 @@ namespace generics
 pub fn copy<T: Clone>(value: T) -> T { value.clone() }
 ```
 
-Use `name=` to give each specialization a distinct JS name. Omitting it keeps the Blood name. Separate multiple type arguments with commas and no spaces, as in `types=i32,str`. Mark a Node specialization with `async` on its own directive. Use the JS names with `--async` or the build API to select workers while keeping the source usable on WebAssembly.
+Use `name=` to give each specialization a distinct JS name. Omitting it keeps the Blood name. Separate multiple type arguments with commas and no spaces, as in `types=i32,str`. Write a type of the standard library with its full name, such as `types=std.json.Value`. Mark a Node specialization with `async` on its own directive. Use the JS names with `--async` or the build API to select workers while keeping the source usable on WebAssembly.
 
 Try the [example](../examples/generics.blood) from the repository root after `pnpm build`.
 

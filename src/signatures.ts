@@ -234,7 +234,7 @@ function annotation(comments: Token[], start: number, fail: Fail) {
       else if (word.startsWith("types=") && !settings.types) {
         const text = word.slice(6)
         const offset = comment.start + comment.text.indexOf(word) + 6
-        if (!/^[\w<>()[\],]+$/.test(text))
+        if (!/^[\w<>()[\],.]+$/.test(text))
           fail(offset, "Use concrete Blood types in `types=`, separated by commas without spaces.")
         settings.types = { text, start: offset, end: offset + text.length }
       } else
@@ -916,7 +916,10 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         args.push(
           tokens
             .slice(start, cursor)
-            .map((t) => (definitions.has(t.text) ? namespace + "." + t.text : t.text))
+            .map(({ text }, i, all) =>
+              // A name after a dot belongs to the standard library.
+              definitions.has(text) && all[i - 1]?.text !== "." ? namespace + "." + text : text,
+            )
             .join(""),
         )
       } while (take(","))

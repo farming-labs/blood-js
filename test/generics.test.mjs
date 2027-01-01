@@ -25,10 +25,14 @@ test("generic free functions generate concrete native and WebAssembly exports", 
     readFileSync(example, "utf8") +
       `
 pub struct Reading { pub label:str, pub count:u64 }
+pub struct Value { pub id:u32 }
 /// @js types=Reading name=copyReading
 /// @js types=(str,bool) name=copyPair
 /// @js types=Option<Vec<u8>> name=copyOptional
 /// @js types=Vec<Vec<u8>> name=copyRows
+/// @js types=std.json.Value name=copyJson
+/// @js types=Map<str,std.BTreeSet<u32>> name=copySorted
+/// @js types=(Value,Vec<std.json.Value>) name=copyBoth
 pub fn duplicate<T: Clone>(x:T) -> T { x.clone() }
 
 /// @js types=Vec<i32> name=copyColumns
@@ -36,6 +40,7 @@ pub fn duplicate<T: Clone>(x:T) -> T { x.clone() }
 pub fn columns<T: Clone>(items: Vec<T>) -> Vec<T> { items.clone() }
 
 /// @js types=i32 name=apply
+/// @js types=Vec<Value> name=applyRows
 pub fn run<T>(x:T, f:T -> T) -> T { f(x) }
 
 /// @js types=i32,str
@@ -59,9 +64,13 @@ pub fn checked<T:Clone,E:Clone>(ok:bool, value:T, problem:E) -> Result<T,E> {
     "copyPair",
     "copyOptional",
     "copyRows",
+    "copyJson",
+    "copySorted",
+    "copyBoth",
     "copyColumns",
     "copyNullableColumns",
     "apply",
+    "applyRows",
     "checked",
   ])
   assert.deepEqual(w.exports, n.exports)
@@ -80,6 +89,9 @@ pub fn checked<T:Clone,E:Clone>(ok:bool, value:T, problem:E) -> Result<T,E> {
     assert.equal(m.copyOptional(null), null)
     const [row] = m.copyRows([Uint8Array.of(0, 255)])
     assert.deepEqual([...row], [0, 255])
+    assert.deepEqual(m.copyJson({ a: [1, null] }), { a: [1, null] })
+    assert.deepEqual(m.copySorted({ a: new Set([2, 1]) }), { a: new Set([1, 2]) })
+    assert.deepEqual(m.copyBoth([{ id: 1 }, ["x", 2]]), [{ id: 1 }, ["x", 2]])
     const values = [Int32Array.of(42), new Int32Array()]
     assert.deepEqual(m.copyColumns(values), values)
     assert.deepEqual(m.copyNullableColumns([null, ...values]), [null, ...values])
@@ -87,6 +99,10 @@ pub fn checked<T:Clone,E:Clone>(ok:bool, value:T, problem:E) -> Result<T,E> {
     assert.equal(
       m.apply(41, (n) => n + 1),
       42,
+    )
+    assert.deepEqual(
+      m.applyRows([{ id: 1 }], (rows) => [...rows, { id: 2 }]),
+      [{ id: 1 }, { id: 2 }],
     )
     assert.throws(() => m.checked(false, 42, "invalid"), {
       code: "ERR_BLOOD_RESULT",
@@ -204,6 +220,8 @@ test("ambiguous and invalid generic declarations report the source location", ()
     "/// @js types=Vec<Vec<[u8]>>\npub fn f<T>(x:T) {}",
     "/// @js types=[u8]\npub fn f<T>(x:T) {}",
     "/// @js types=unknown\npub fn f<T>(x:T) {}",
+    "/// @js types=std.Duration\npub fn f<T>(x:T) {}",
+    "/// @js types=json.Value\npub fn f<T>(x:T) {}",
     "/// @js types=i32//x\npub fn f<T>(x:T) {}",
     "/// @js types=i32)\npub fn f<T>(x:T) {}",
     "/// @js types=i32\n/// @js types=str\npub fn f<T>(x:T) {}",
