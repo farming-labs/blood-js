@@ -219,6 +219,71 @@ pub fn same<T: Copy>(value: T) -> T { value }
   assert.doesNotMatch(types, /@js|plain comment/)
 })
 
+test("attributes can stand on types, fields and variants", async (t) => {
+  const dir = fixture(t)
+  const entry = join(dir, "feed.blood")
+  writeFileSync(
+    entry,
+    `namespace feed
+
+pub type Age = u32 where self < 200
+/// A person who reads the feed.
+/// @js name=Person
+@std.Json(rename_all: "camelCase")
+@derive(std.Json)
+pub struct Reader {
+    pub first_name: str,
+    /// Most readers have none.
+    /// @js name=nickname
+    @std.Json(omit_empty, alias: "nick)")
+    pub nick: Option<str> = .None,
+    @std.Json(rename: "years (full)")
+    /// In years.
+    pub age: u32,
+}
+
+/// @js case=kebab-case
+@derive(std.Json)
+@std.Json(rename_all: "SCREAMING_SNAKE_CASE")
+pub enum Event {
+    @std.Json(rename: "in") SignedIn,
+    /// The session ended.
+    @std.Json(rename: "out")
+    SignedOut { @std.Json(rename: "why") reason: str, at: u32 },
+}
+
+pub fn write(reader: Reader) -> str { std.json.encode(reader) }
+pub fn read(text: str) -> Event fails { std.json.Bad } { std.json.decode<Event>(text)? }
+pub fn next(age: Age) -> u32 { age + 1 }
+`,
+  )
+  const native = build({ entry, outDir: join(dir, "native") })
+  const web = buildWasm({ entry, outDir: join(dir, "web") })
+  for (const { next, read, write } of [
+    createRequire(import.meta.url)(native.binary),
+    await (await import(pathToFileURL(web.esm))).instantiate(readFileSync(web.binary)),
+  ]) {
+    const reader = { first_name: "Ada", age: 36 }
+    assert.equal(write(reader), '{"firstName":"Ada","years (full)":36}')
+    assert.equal(
+      write({ ...reader, nickname: "A" }),
+      '{"firstName":"Ada","nick":"A","years (full)":36}',
+    )
+    assert.deepEqual(read('"in"'), { tag: "signed-in" })
+    assert.deepEqual(read('{"out":{"why":"idle","at":5}}'), {
+      tag: "signed-out",
+      value: { reason: "idle", at: 5 },
+    })
+    assert.equal(next(36), 37)
+  }
+  const types = readFileSync(native.types, "utf8")
+  assert.match(types, /\* A person who reads the feed\.\n \*\/\nexport interface Person \{/)
+  assert.match(types, /\* Most readers have none\.\n   \*\/\n  nickname\?: string/)
+  assert.match(types, /\* In years\.\n   \*\/\n  age: number/)
+  assert.match(types, /The session ended\./)
+  assert.doesNotMatch(types, /Json|@js/)
+})
+
 test("a setting without a declaration or with a misspelled name fails at its source line", () => {
   const parse = (text) =>
     parseModule("namespace bad\n" + text + "\npub fn ready() {}\n", "bad.blood")
@@ -226,6 +291,8 @@ test("a setting without a declaration or with a misspelled name fails at its sou
     ["/// @js async\nfn hidden() {}", 2],
     ["/// @js enum\nenum Hidden { A, B }", 2],
     ["/// @js const\n@inline\nconst HIDDEN: i32 = 1", 2],
+    ['/// @js enum\n@std.Json(rename_all: "x")\n@derive(Show)\nenum Hidden { A, B }', 2],
+    ["pub fn first() {}\n/// @js async\n@derive(Show", 3, ""],
     ["/// @js async\n\npub fn apart() {}", 2],
     ["/// @js async\n// A note.\n \t\n@inline\npub fn apart() {}", 2],
     ["/// @js async\r\n\r\npub fn apart() {}", 2],

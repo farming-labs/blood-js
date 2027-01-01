@@ -202,7 +202,30 @@ function scan(source: string, fail: Fail, comments: Token[] = []): Token[] {
   }
 
   scanCode()
-  return tokens
+  return withoutAttributes(tokens)
+}
+
+// Only Blood reads an attribute, such as `@derive(Show)` or `@std.Json(omit_empty)`. Documentation
+// can stand above or below one and belongs to the next declaration, field or variant.
+function withoutAttributes(tokens: Token[]) {
+  const rest: Token[] = []
+  for (let i = 0; i < tokens.length; i++) {
+    const first = i
+    while (tokens[i]?.text === "@") {
+      i += 2
+      while (tokens[i]?.text === ".") i += 2
+      if (tokens[i]?.text !== "(") continue
+      for (let depth = 0; i < tokens.length;) {
+        const { text } = tokens[i++]!
+        if (text === "(") depth++
+        else if (text === ")" && !--depth) break
+      }
+    }
+    const token = tokens[i]
+    const docs = tokens.slice(first, i + 1).flatMap(({ docs = [] }) => docs)
+    if (token) rest.push(docs.length ? { ...token, docs } : token)
+  }
+  return rest
 }
 
 type Settings = {
@@ -467,21 +490,6 @@ export function parseModule(
   // Keep the name from the source only if JavaScript uses another one.
   const label = (id: string, name = id) => ({ name, ...(name !== id && { bloodName: id }) })
 
-  // Attributes and documentation can stand in any order above a declaration.
-  function docsAbove(index: number) {
-    let first = index
-    for (let at = index - 1, depth = 0; at > 0; at--) {
-      const { text } = tokens[at]!
-      if (text === ")") depth++
-      else if (text === "(") depth--
-      else if (!depth) {
-        if (tokens[at - 1]!.text !== "@") break
-        first = --at
-      }
-    }
-    return tokens.slice(first, index + 1).flatMap((token) => token.docs ?? [])
-  }
-
   // The base and the rule of `type Port = u16 where self >= 1024`. The declaration ends with its
   // line, unless an operator or an open bracket continues it.
   function refinement(index: number) {
@@ -489,7 +497,7 @@ export function parseModule(
     for (let at = index, end = 0, depth = 0; at < tokens.length; at++) {
       const token = tokens[at]!
       const gap = source.slice(end, token.start)
-      const fresh = /^(?!(?:where|else)$)[\w@]/.test(token.text) && gap.includes("\n")
+      const fresh = /^(?!(?:where|else)$)\w/.test(token.text) && gap.includes("\n")
       const continued = /^(?:where|[-+*/%&|^=<>!.])$/.test(tokens[at - 1]!.text)
       if (!depth && (token.text === ";" || (fresh && !continued))) break
       if (token.text === "(" || token.text === "[") depth++
@@ -512,7 +520,7 @@ export function parseModule(
   // A namespace lasts until the next one. The line above it applies to all of its names, and the
   // one in the entry also to the types that the entry uses from other files.
   function openNamespace(index: number, convert = false) {
-    const lines = docsAbove(index).filter(directive)
+    const lines = (tokens[index]!.docs ?? []).filter(directive)
     if (lines.length && lines.flatMap((line) => directive(line)!).join(" ") !== "camelCase")
       fail(lines[0]!.start, "Use only `/// @js camelCase` above a namespace.")
     for (const line of lines) unused.delete(line.start)
@@ -530,14 +538,13 @@ export function parseModule(
 
   // Read the settings of a type. Its fields wait until something uses the type.
   function declare(index: number) {
-    const [, { text: kind }, { text: word }, body] = tokens.slice(index) as [
+    const [{ docs: above = [] }, { text: kind }, { text: word }, body] = tokens.slice(index) as [
       Token,
       Token,
       Token,
       Token,
     ]
     const id = namespace === home ? word : namespace + "." + word
-    const above = docsAbove(index)
     for (const line of above) unused.delete(line.start)
     const lines = above.filter(directive)
     const words = lines.flatMap((line) => directive(line)!)
@@ -665,10 +672,8 @@ export function parseModule(
       openNamespace(i)
       home = namespace
     } else if (home && isType(i)) declare(i)
-    else if (token.text === "pub" && /^(?:fn|const)$/.test(tokens[i + 1]?.text ?? "")) {
-      token.docs = docsAbove(i)
-      for (const line of token.docs) unused.delete(line.start)
-    }
+    else if (token.text === "pub" && /^(?:fn|const)$/.test(tokens[i + 1]?.text ?? ""))
+      for (const line of token.docs ?? []) unused.delete(line.start)
   }
   cursor = 0
   const bodies = [...definitions.values()].map(({ body }) => body)

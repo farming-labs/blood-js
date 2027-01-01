@@ -71,6 +71,8 @@ Arguments, results, error messages and the generated types use the new name. The
 
 Put `/// @js case=kebab-case` above an enum to convert all of its variants. `NotFound` then becomes `not-found`. Choose from `lowercase`, `UPPERCASE`, `camelCase`, `snake_case`, `SCREAMING_SNAKE_CASE` and `kebab-case`. A number stays with the word in front of it, as in `http2-stream`. A `name=` above a variant always wins.
 
+Attributes such as `@std.Json(rename: "max-age")` can stand beside these lines. Only Blood reads them. They change the JSON that Blood writes, but no name in JavaScript.
+
 Combine the name with another setting on the same line, such as `/// @js class name=Reader`. A type needs a valid identifier. A field or a variant can also contain any of `@ # : . / + -`, as in `content-type` or `text/html`. The build stops if two names collide, or if no export uses the renamed declaration.
 
 ### Use a reserved word as a name
