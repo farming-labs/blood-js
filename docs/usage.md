@@ -295,6 +295,7 @@ Use one namespace per standalone file. The binding generator exposes explicit to
 | Type with a `where` rule               | Its base type        | Blood [checks the rule](#check-a-number-with-a-rule) before the call     |
 | `Option<T>`                            | `T \| null`          | Scalars, strings, dates, arrays, maps, sets, records, tuples and enums   |
 | `Box<T>`                               | Same as `T`          | JavaScript only sees [what is inside](#pass-a-tree)                      |
+| Struct with `@js transparent`          | Same as its field    | One public field. Blood [keeps the type](#give-an-id-a-type-of-its-own)  |
 | `str`                                  | `string`             | UTF-8, including embedded NULs                                           |
 | `[T]`                                  | Matching typed array | Numeric input or input-backed result. JS owns a copy of the result       |
 | `Vec<T>`                               | Typed array or array | Numeric elements use typed arrays. Node returns a `Buffer` for `Vec<u8>` |
@@ -375,6 +376,46 @@ fade([{ name: "lead", volume: 3 }], 0.5)
 Use such a type in parameters, structs, enums, arrays, maps, options, defaults and constants. Blood also checks what a callback returns. JavaScript sees an ordinary number, and the declarations contain `export type Volume = number` with the rule in its comment. TypeScript itself does not check the rule. A `Vec<Volume>` is an array instead of a typed array, because Blood has to look at each number.
 
 A rule can call your own functions, as in `where is_prime(self)`. If one of them traps, the call throws `ERR_BLOOD_TRAP`. The build refuses a rule on a `str`, a vector or another type with a rule, because Blood can only check those by trapping.
+
+### Give an id a type of its own
+
+In Blood, a struct around a number keeps two kinds of ids apart. Put `/// @js transparent` above the struct, and JavaScript only sees the number. The [example](../examples/orders.blood) has one type for orders and one for products.
+
+```blood
+/// The number of an order.
+/// @js transparent
+@derive(Copy, Eq)
+pub struct OrderId { pub raw: u64 }
+
+/// The number of a product.
+/// @js transparent
+@derive(Copy, Eq)
+pub struct ProductId { pub raw: u64 }
+
+/// The orders that contain a product.
+pub fn containing(product: ProductId, orders: Vec<Order>) -> Vec<OrderId> {
+```
+
+```js
+import { OrderId, containing } from "./examples/orders.blood"
+
+const orders = [
+  { id: OrderId.parse("#1042"), products: [7n, 8n] },
+  { id: 1043n, products: [8n] },
+]
+console.log(containing(7n, orders)) // [1042n]
+```
+
+The struct needs exactly one field, which can have any type that fits into another struct, except a class. Everything else works as for the field alone, such as the checks of an argument. A `Vec<OrderId>` is an ordinary array instead of a typed array.
+
+TypeScript gets `export type OrderId = bigint`, so it still accepts a product where a function expects an order. [Refine the type](#refine-a-typescript-type) of the field to tell them apart there too. A caller then needs a cast, or a function such as `OrderId.parse`.
+
+```blood
+pub struct OrderId {
+    /// @js type bigint & { readonly kind: "order" }
+    pub raw: u64,
+}
+```
 
 ### Check the conditions of a call
 
@@ -569,7 +610,7 @@ console.log(pageCount(41n, DEFAULT_SIZE)) // 3n
 console.log(MAX_TOTAL) // 1099511627776n
 ```
 
-Use a scalar, a [type with a rule](#check-a-number-with-a-rule), `str` or a fieldless enum. Blood computes the value, so it can depend on private constants. The addon reads it once when it loads and exports a read-only property. WebAssembly does the same in `instantiate()`. The other documentation lines appear in the generated types.
+Use a scalar, a [type with a rule](#check-a-number-with-a-rule), `str`, a fieldless enum or a [transparent struct](#give-an-id-a-type-of-its-own) around one of them. Blood computes the value, so it can depend on private constants. The addon reads it once when it loads and exports a read-only property. WebAssembly does the same in `instantiate()`. The other documentation lines appear in the generated types.
 
 A public constant without the marker stays out of the JavaScript API. Return an array or a record from a function instead. Every importer would share one exported object, and any of them could change it.
 
@@ -594,7 +635,7 @@ console.log(Color.toHex(Color.mix(red, white))) // #dc8e8e
 
 A color is an ordinary object, so pass it as an argument, as in `Color.toHex(red)`. Everything else works as in a free function, such as defaults, callbacks and `/// @js async name=publicName`. TypeScript declares both a type and a constant called `Color`. An enum with [`@js enum`](#use-an-enum-at-runtime) keeps its variants and its functions on one object, and `Object.keys` lists only the variants.
 
-To group functions that have no type in common, declare an empty struct such as `pub struct Units {}`. A struct with a `Color.new` constructor or with `/// @js class` is a [class](#keep-state-in-blood) instead.
+To group functions that have no type in common, declare an empty struct such as `pub struct Units {}`. A struct with a `Color.new` constructor or with `/// @js class` is a [class](#keep-state-in-blood) instead, unless it is [transparent](#give-an-id-a-type-of-its-own).
 
 ### Pass a union without tags
 

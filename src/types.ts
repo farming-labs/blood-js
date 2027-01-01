@@ -89,6 +89,8 @@ interface Named {
 export interface RecordType extends Named {
   kind: "record"
   fields: Parameter[]
+  // JavaScript sees the value of the only field instead of an object.
+  transparent?: true
 }
 // Maps have `str` keys. Hash collections keep insertion order and trees sort.
 export type Collection = "Map" | "Set" | "BTreeMap" | "BTreeSet"
@@ -329,17 +331,19 @@ export interface BloodModule {
   references?: boolean
 }
 
-// The boxes around a value. Only the bridge has to know them.
-type Boxed = { boxes?: number }
-export type Leaf = Boxed & {
+// What Blood has around a value: a `Box`, or a transparent struct with one field. Only the bridge has
+// to know these layers, from the outside to the inside.
+export type Layer = "Box" | { name: string; field: string }
+type Layered = { layers?: Layer[] }
+export type Leaf = Layered & {
   kind: "leaf"
   type: ScalarType | "str" | "array" | "()"
   element?: Numeric
   owned?: boolean
   size?: number
   optional: boolean
-  // The boxes inside the `Option` of an optional value.
-  inner?: number
+  // The layers inside the `Option` of an optional value.
+  inner?: Layer[]
   opaque?: OpaqueType
   date?: boolean
   reference?: boolean
@@ -362,7 +366,7 @@ export type Leaf = Boxed & {
 }
 export type Shape =
   | Leaf
-  | (Boxed & {
+  | (Layered & {
       kind: "tagged"
       name: string
       union?: UnionKind[]
@@ -370,7 +374,7 @@ export type Shape =
       tag?: string
       variants: { name: string; payload: Shape | null; grouped: boolean; flat?: true }[]
     })
-  | (Boxed & {
+  | (Layered & {
       kind: "record" | "tuple"
       name?: string
       fields: { name: string; value: Shape; fallback?: true }[]
@@ -448,7 +452,7 @@ function callbackValue(type: BloodType, reply: boolean, blood: boolean): Leaf {
   const value = shape(type, reply, blood)
   const plain =
     value.kind === "leaf" &&
-    !(typeof type === "object" && type.kind === "box") &&
+    !shape(type, reply, true).layers?.includes("Box") &&
     !(value.optional || value.list || value.recursive) &&
     !(value.json || value.encoding || value.view) &&
     !(reply && value.element && (value.size || value.element !== "u8"))
@@ -457,13 +461,13 @@ function callbackValue(type: BloodType, reply: boolean, blood: boolean): Leaf {
 
 // The value inside the `Option` of an optional one.
 export function present({ inner, ...value }: Leaf): Leaf {
-  return { ...value, optional: false, ...(inner && { boxes: inner }) }
+  return { ...value, optional: false, ...(inner && { layers: inner }) }
 }
 
-// The value inside a box.
-export function unboxed({ boxes, ...value }: Shape): Shape | undefined {
-  if (!boxes) return
-  return boxes > 1 ? { ...value, boxes: boxes - 1 } : value
+// The outermost layer, and the value inside it.
+export function peel({ layers, ...value }: Shape): { layer: Layer; content: Shape } | undefined {
+  const [layer, ...rest] = layers ?? []
+  return layer && { layer, content: rest.length ? { ...value, layers: rest } : value }
 }
 
 // A short rule tells the caller what to pass.
@@ -471,19 +475,26 @@ function expected({ name, rule }: RefinedType) {
   return `a valid ${name}` + (rule.length <= 120 ? ` (\`${rule}\`)` : "")
 }
 
+function layered(layer: Layer, type: BloodType, argument: boolean, blood: boolean): Shape {
+  const value = shape(type, argument, blood)
+  return blood ? { ...value, layers: [layer, ...(value.layers ?? [])] } : value
+}
+
 // An argument can leave out fields with a default. Blood always returns every field.
 export function shape(type: BloodType, argument = false, blood = false): Shape {
   if (typeof type === "object") {
-    if (type.kind === "box") {
-      const value = shape(type.inner, argument, blood)
-      return blood ? { ...value, boxes: (value.boxes ?? 0) + 1 } : value
+    if (type.kind === "box") return layered("Box", type.inner, argument, blood)
+    if (type.kind === "record" && type.transparent) {
+      const [field] = type.fields as [Parameter]
+      const layer = { name: nameOf(type, true), field: nameOf(field, true) }
+      return layered(layer, field.type, argument, blood)
     }
     if (type.kind === "option") {
       const payload = shape(type.inner, argument, blood)
       const { enumeration, recursive } = payload.kind === "leaf" ? payload : {}
       if (payload.kind === "leaf" && !enumeration && !recursive) {
-        const { boxes, ...value } = payload
-        return { ...value, optional: true, ...(boxes && { inner: boxes }) }
+        const { layers, ...value } = payload
+        return { ...value, optional: true, ...(layers && { inner: layers }) }
       }
       const kind = enumeration ? (enumeration.numbers ? "number" : "string") : "object"
       return {

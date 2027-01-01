@@ -363,7 +363,8 @@ function insertBeforeTags(docs: string[], lines: string[]) {
   return [...docs.slice(0, end), ...lines, ...docs.slice(end)]
 }
 
-// The documentation of a named type. Editors show no comment on a variant, so list the variants.
+// The documentation of a named type. Editors show no comment on a variant, so list the variants. A
+// transparent struct stands for its field.
 function typeComment(
   mod: BloodModule,
   type: RecordType | EnumType | TaggedType | ClassType,
@@ -373,13 +374,14 @@ function typeComment(
   const docs = [...docsOf(mod, type)]
   if (type.name.startsWith("$"))
     docs.unshift(`\`${type.name.slice(1)}\` as Blood returns it, with every field.`)
+  const field = type.kind === "record" && type.transparent ? docsOf(mod, type, type.fields[0]!) : []
   const items = variants.flatMap((variant) =>
     docsOf(mod, type, variant)
       // A tag would apply to the whole type.
       .map((line) => line.replace(/(^|\s)@(?=\S)/g, "$1\\@"))
       .map((line, i) => (i ? "  " : `- \`${variant.label}\`: `) + line),
   )
-  return comment(insertBeforeTags(docs, items), indent)
+  return comment(insertBeforeTags(docs, [...field, ...items]), indent)
 }
 
 function functionDocs(fn: BloodFunction) {
@@ -536,7 +538,11 @@ function declarations(mod: BloodModule, wasm = false, asyncNames?: ReadonlySet<s
       return
     }
     for (const field of type.fields) collect(field.type)
-    if (type.kind === "record") {
+    if (type.kind === "record" && type.transparent) {
+      const [{ type: content, declared }] = type.fields as [Parameter]
+      const text = declared ?? declaration(content)
+      types.set(type.name, `${typeComment(mod, type)}export type ${type.name} = ${text}\n`)
+    } else if (type.kind === "record") {
       const fields = type.fields.map((f) => {
         const docs = comment(docsOf(mod, type, f), "  ")
         const [mark, missing] = f.fallback ? ["?", " | undefined"] : ["", ""]

@@ -3,8 +3,9 @@ import {
   direct,
   maxLevels,
   owning,
+  peel,
   present,
-  unboxed,
+  type Layer,
   type Leaf,
   type Numeric,
   type Shape,
@@ -52,19 +53,30 @@ function typeArguments(value: Leaf, path: Path) {
     .join(", ")
 }
 
-// The expression for the value inside a box.
-export function open(content: Shape, box: string, path: Path) {
+// Put a value into a layer.
+export function wrap(layer: Layer, value: string, path: Path) {
+  return layer === "Box"
+    ? `std.Box.new(move ${value})`
+    : `${path(layer.name)} { ${layer.field}: ${value} }`
+}
+
+// The expression for the value inside a layer.
+export function open(layer: Layer, content: Shape, outer: string, path: Path) {
+  if (layer !== "Box") return `${outer}.${layer.field}`
   const type = listType(content, path)
-  if (owning(content)) return `std.Box.into_inner<${type}>(move ${box})`
-  if (direct(content) && !content.boxes) return `std.Box.get<${type}>(${box})`
+  if (owning(content)) return `std.Box.into_inner<${type}>(move ${outer})`
+  if (direct(content) && !content.layers) return `std.Box.get<${type}>(${outer})`
   // Only a range turns the view of a vector or an array into a slice.
   const range = /^(?:Vec<|\[)/.test(type) && content.kind === "leaf" && content.type === "array"
-  return `std.Box.view<${type}>(${box})${range ? "[..]" : ""}`
+  return `std.Box.view<${type}>(${outer})${range ? "[..]" : ""}`
 }
 
 export function listType(value: Shape, path: Path): string {
-  const content = unboxed(value)
-  if (content) return `std.Box<${listType(content, path)}>`
+  const outer = peel(value)
+  if (outer) {
+    const { layer, content } = outer
+    return layer === "Box" ? `std.Box<${listType(content, path)}>` : path(layer.name)
+  }
   if (value.kind === "tagged" && value.option)
     return `Option<${listType(value.variants[1]!.payload!, path)}>`
   if (value.kind === "tuple")
@@ -147,8 +159,8 @@ export function listHelper(
     return part
   }
   function read(v: Shape): string {
-    const content = unboxed(v)
-    if (content) return bind(`std.Box.new(move ${read(content)})`)
+    const outer = peel(v)
+    if (outer) return bind(wrap(outer.layer, read(outer.content), path))
     if (v.kind === "tagged") {
       const tag = number("u32")
       const arms = v.variants.map((arm, i) => {
@@ -284,8 +296,12 @@ export function listHelper(
   // The levels around the value. Each object and array of the host inside this one adds another.
   const level = inside ? local() : ""
   function write(v: Shape, expr: string, depth: number) {
-    const content = unboxed(v)
-    if (content) return write(content, bind(open(content, expr, path)), depth)
+    const outer = peel(v)
+    if (outer) {
+      const { layer, content } = outer
+      const inner = open(layer, content, expr, path)
+      return write(content, layer === "Box" ? bind(inner) : inner, depth)
+    }
     const source = owning(v) ? "move " + expr : expr
     if (v.kind === "tagged") {
       lines.push(`match ${source} {`)

@@ -32,15 +32,24 @@ import {
   type Member,
 } from "./types.js"
 
-// The type that JavaScript sees instead of a box.
-function unboxed(type: BloodType): BloodType {
-  return typeof type === "object" && type.kind === "box" ? unboxed(type.inner) : type
+// The type that JavaScript sees instead of a box or a transparent struct.
+function visible(type: BloodType): BloodType {
+  if (typeof type === "string") return type
+  if (type.kind === "box") return visible(type.inner)
+  return type.kind === "record" && type.transparent ? visible(type.fields[0]!.type) : type
+}
+
+// A set and a constant can only hold a single value that never changes.
+function isSingle(type: BloodType): boolean {
+  if (typeof type === "string") return type === "str" || isScalar(type)
+  if (type.kind === "record" && type.transparent) return isSingle(type.fields[0]!.type)
+  return type.kind === "enum" || type.kind === "refined"
 }
 
 function unionKind({ named, fields }: TaggedType["variants"][number]): UnionKind | undefined {
   if (!fields.length) return "null"
   if (named || fields.length > 1) return "object"
-  const payload = unboxed(fields[0]!.type)
+  const payload = visible(fields[0]!.type)
   const type = typeof payload === "object" && payload.kind === "refined" ? payload.base : payload
   if (typeof type === "object") {
     if (type.kind === "enum") return type.numbers ? "number" : "string"
@@ -457,6 +466,7 @@ export function parseModule(
   const marked = new Map<string, string>()
   const externals = new Set<string>()
   const portable = new Set<string>()
+  const transparent = new Map<string, number>()
   const classNames = new Set<string>()
   // The other types with public functions. JavaScript finds these on an object.
   const grouped = new Set<string>()
@@ -606,6 +616,10 @@ export function parseModule(
       if (!isExportName(publicType(id)))
         fail(body.start, `Rename '${id}'. This enum needs a valid JS export name.`)
       enumExports.set(id, { start: body.start, numeric: marker === "enum number" })
+    } else if (marker === "transparent" || marker.startsWith("transparent ")) {
+      if (kind !== "struct" || marker !== "transparent")
+        fail(body.start, "Use `@js transparent` on a public struct with one field.")
+      transparent.set(id, body.start)
     } else if (/^(class|portable|external)(?: |$)/.test(marker)) {
       if (
         kind !== "struct" ||
@@ -652,7 +666,7 @@ export function parseModule(
         lines[0]!.start,
         kind === "enum"
           ? `Replace ${wrong} on an enum. Use \`@js union\`, \`@js tag=type\`, \`@js case=kebab-case\`, \`@js enum\`, \`@js enum number\` or \`@js error\`.`
-          : `Replace ${wrong} on a struct. Use \`@js class\`, \`@js portable\`, \`@js external\` or \`@js external portable\` for a class, or the setting of a wrapper such as \`@js date\`.`,
+          : `Replace ${wrong} on a struct. Use \`@js class\`, \`@js portable\`, \`@js external\` or \`@js external portable\` for a class, \`@js transparent\` for a struct around one value, or the setting of a wrapper such as \`@js date\`.`,
       )
     }
     if (definitions.has(id)) fail(body.start, `Duplicate type '${id}'.`)
@@ -822,8 +836,9 @@ export function parseModule(
     const start = tokens[cursor]?.start ?? limit
     if (!take("=")) return
     const text = defaultValue()
-    const kind = typeof type === "object" && type.kind
-    if (mutable || isOpaque(type) || type === "JSReference" || kind === "callback")
+    const value = visible(type)
+    const kind = typeof value === "object" && value.kind
+    if (mutable || isOpaque(value) || value === "JSReference" || kind === "callback")
       fail(start, `Remove the default of '${id}'. Only JavaScript can supply this value.`)
     if (kind === "class" && !/^(?:Option)?\.None$/.test(text))
       fail(start, `Use \`.None\` as the default of '${id}'.`)
@@ -831,11 +846,11 @@ export function parseModule(
   }
 
   // The names of a field or a variant, from the `@js` line above it.
-  function memberLabel(id: string, above: Token[] = [], initial = publicMember(id), union = false) {
+  function memberLabel(id: string, above: Token[] = [], initial = publicMember(id), unseen = "") {
     const lines = above.filter(directive)
     if (!lines.length) return label(id, initial)
     const { start } = lines[0]!
-    if (union) fail(start, "Remove this line. JavaScript never sees the variant names of a union.")
+    if (unseen) fail(start, `Remove this line. JavaScript never sees ${unseen}.`)
     for (const line of lines) unused.delete(line.start)
     const words = lines.flatMap((line) => directive(line)!)
     if (words[0]?.startsWith("value="))
@@ -850,7 +865,7 @@ export function parseModule(
   }
 
   // The names and the TypeScript type of a field, from the `@js` lines above it.
-  function fieldLabel(id: string, above: Token[] = []) {
+  function fieldLabel(id: string, above: Token[] = [], unseen = "") {
     const typed = above.filter((line) => typeLine(line)?.word === "type")
     for (const line of typed) unused.delete(line.start)
     const [declared] = typed.map((line) => typeLine(line)!.text)
@@ -860,7 +875,7 @@ export function parseModule(
         `Use \`/// @js type "GET" | "POST"\` once above '${id}', with a complete TypeScript type.`,
       )
     const others = above.filter((line) => !typed.includes(line))
-    return { ...memberLabel(id, others), ...(declared && { declared }) }
+    return { ...memberLabel(id, others, undefined, unseen), ...(declared && { declared }) }
   }
 
   // Each variant counts on from the one above it, as in TypeScript and Rust.
@@ -890,7 +905,8 @@ export function parseModule(
     if (pub !== "pub" || fn !== "fn" || dot !== ".") continue
     const id = lookup(word) ?? word!
     const kind = definitions.get(id)?.kind
-    if (method === "new" && kind !== "enum" && kind !== "type") classNames.add(id)
+    if (method === "new" && kind !== "enum" && kind !== "type" && !transparent.has(id))
+      classNames.add(id)
     grouped.add(id)
   }
   cursor = 0
@@ -918,7 +934,16 @@ export function parseModule(
         )
       return known
     }
-    if (visiting.has(id)) {
+    if (visiting.has(id) && transparent.has(id)) {
+      // JavaScript has no object for this struct, so the type around this use gets the value itself.
+      const open = [...visiting.keys()]
+      if (open.slice(open.indexOf(id)).every((other) => transparent.has(other)))
+        refuse(
+          id,
+          `Remove \`@js transparent\` from '${id}'. A struct that contains itself needs an object in JavaScript.`,
+        )
+      visiting.delete(id)
+    } else if (visiting.has(id)) {
       const own = label(id, publicType(id))
       const union = unions.has(id) && { union: true as const }
       const type = visiting.get(id) ?? ({ kind: "recursive", ...own, ...union } as RecursiveType)
@@ -956,6 +981,12 @@ export function parseModule(
       const names = new Set<string>()
       const numbers: number[] | undefined = enumExports.get(id)?.numeric ? [] : undefined
       const tag = tags.get(id)?.name
+      const lone = transparent.has(id)
+      const unseen = lone
+        ? "the field of a transparent struct"
+        : unions.has(id)
+          ? "the variant names of a union"
+          : ""
       const publicVariant = (name: string) => cases.get(id)?.spell(wordsOf(name)) ?? name
       while (peek() !== undefined) {
         const first = tokens[cursor]!
@@ -970,8 +1001,8 @@ export function parseModule(
         const member = numbers
           ? label(field, plainName(field))
           : def.kind === "enum"
-            ? memberLabel(field, above, publicVariant(plainName(field)), unions.has(id))
-            : fieldLabel(field, above)
+            ? memberLabel(field, above, publicVariant(plainName(field)), unseen)
+            : fieldLabel(field, above, unseen)
         numbers?.push(variantNumber(first, numbers))
         if (member.name === "__proto__" || names.has(member.name))
           error(`Invalid or duplicate field '${member.name}' in '${id}'.`)
@@ -1018,15 +1049,26 @@ export function parseModule(
         } else {
           expect(":")
           const value = type("field")
-          fields.push({
-            ...member,
-            type: value,
-            ...(fallback(field, value) && { fallback: true }),
-          })
+          const given = fallback(field, value)
+          // JavaScript has no object that could leave out the field of a transparent struct.
+          fields.push({ ...member, type: value, ...(given && !lone && { fallback: true }) })
         }
         take(",")
       }
       if (!names.size) fail(def.body.start, `Use a nonempty type for '${id}'.`)
+      if (lone) {
+        const [{ type: content }] = fields as [Parameter]
+        if (fields.length > 1)
+          fail(
+            def.body.start,
+            `Use \`@js transparent\` on a struct with one field. '${id}' has ${fields.length}.`,
+          )
+        if (typeof content === "object" && content.kind === "class")
+          fail(
+            def.body.start,
+            `Return '${nameOf(content, true)}' instead of '${id}'. JavaScript only holds a handle for an instance.`,
+          )
+      }
       if (unions.has(id)) {
         if (variants.length < 2)
           fail(def.body.start, `Declare at least two variants for union '${id}'.`)
@@ -1064,7 +1106,7 @@ export function parseModule(
             }),
             ...(numbers && { numbers }),
           }
-        : { kind: "record", ...own, fields }
+        : { kind: "record", ...own, fields, ...(lone && { transparent: true }) }
     })
     const recursive = visiting.get(id)
     visiting.delete(id)
@@ -1133,13 +1175,7 @@ export function parseModule(
     if (depth >= maxVectorDepth) fail(start, limit)
     const element = type(position, depth + 1)
     if (element === "()") fail(start, "Store a value under each key of this map.")
-    if (
-      !map &&
-      element !== "str" &&
-      !isScalar(element) &&
-      !(typeof element === "object" && (element.kind === "enum" || element.kind === "refined"))
-    )
-      fail(start, "Use a scalar, string or fieldless enum in a set.")
+    if (!map && !isSingle(element)) fail(start, "Use a scalar, string or fieldless enum in a set.")
     expect(">")
     const rows = typeof element === "string" ? jsonVector(element)?.depth : undefined
     // A tree keeps its leaves in one more nested type than a hash collection.
@@ -1314,7 +1350,7 @@ export function parseModule(
         // A slice, which has no length behind its element.
         if (peek() === "[" && tokens[cursor + 2]?.text === "]") fail(start, hint)
         const given = type(position, depth, inputs)
-        const inner = unboxed(given)
+        const inner = visible(given)
         if (typeof inner === "object" && "union" in inner && inner.union)
           fail(start, "Remove Option from this untagged union. Use an empty variant for null.")
         if (
@@ -1501,13 +1537,9 @@ export function parseModule(
     const start = tokens[cursor]?.start ?? limit
     const word = typeName() ?? ""
     const id = lookup(word)
-    const kind = id && definitions.get(id)!.kind
-    const value = kind === "enum" || kind === "type" ? named(id!, start) : word
-    if (
-      value !== "str" &&
-      !isScalar(value) &&
-      (typeof value === "string" || (value.kind !== "enum" && value.kind !== "refined"))
-    )
+    const plain = id && definitions.get(id)!.kind === "record" && !transparent.has(id)
+    const value = id && !plain ? named(id, start) : (word as BloodType)
+    if (!isSingle(value))
       return fail(start, "Use a scalar, string or fieldless enum for an exported constant.")
     expect("=")
     return value
@@ -1699,12 +1731,13 @@ export function parseModule(
       if (member || async || awaited || tasks)
         fail(start, "Use mutable slices only on synchronous free functions.")
       if (
-        !params.every(({ type }) =>
-          typeof type === "string"
+        !params.every((param) => {
+          const type = visible(param.type)
+          return typeof type === "string"
             ? isScalar(type) || type.startsWith("[")
             : type.kind === "refined" ||
-              (type.kind === "list" && type.size && isNumeric(type.element) && !type.optional),
-        )
+                (type.kind === "list" && type.size && isNumeric(type.element) && !type.optional)
+        })
       )
         fail(start, "Use only scalar and slice arguments alongside a mutable slice.")
     }
@@ -1902,7 +1935,7 @@ export function parseModule(
       )
   }
   inResult = true
-  for (const [id, start] of unions) named(id, start)
+  for (const [id, start] of [...unions, ...transparent]) named(id, start)
   for (const [id, { start }] of tags) named(id, start)
   inResult = false
   for (const [id, start] of errors) named(id, start, true)

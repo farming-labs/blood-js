@@ -73,6 +73,7 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
     "mixer",
     "causes",
     "signing",
+    "orders",
   ].map((name) =>
     readFileSync(new URL(`../examples/${name}.blood`, import.meta.url), "utf8")
       .replace(/^(\/\/\/ @js camelCase\n)?namespace \w+\s*/, "")
@@ -152,6 +153,7 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
         api.verify(api.publicKey(seed), Uint8Array.of(1, 2), signature),
         api.fingerprint(api.publicKey(seed)),
       ],
+      orders: api.containing(7n, [{ id: api.OrderId.parse("#5"), products: [7n] }]),
       nullable: [api.display(api.lookup(false)), api.lookup(true)],
       union: [api.toggle(true), api.toggle(null), api.describeInput("ሰላም")],
       choices: [
@@ -202,6 +204,7 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
     mixer: [{ name: "lead", volume: 0.5 }],
     causes: { message: "a", cause: { message: "b", cause: null } },
     signing: [64, true, ["139e", "3940", "e64b", "5491"]],
+    orders: [5n],
     nullable: ["Guest", { name: "Ada", level: "Writer" }],
     union: [false, 0, "ሰላም"],
     choices: ["Ready", true, true, 202],

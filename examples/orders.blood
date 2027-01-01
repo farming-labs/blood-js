@@ -1,0 +1,28 @@
+namespace orders
+
+/// The number of an order.
+/// @js transparent
+@derive(Copy, Eq)
+pub struct OrderId { pub raw: u64 }
+
+/// The number of a product.
+/// @js transparent
+@derive(Copy, Eq)
+pub struct ProductId { pub raw: u64 }
+
+pub struct Order {
+    pub id: OrderId,
+    pub products: Vec<ProductId>,
+}
+
+/// The orders that contain a product.
+pub fn containing(product: ProductId, orders: Vec<Order>) -> Vec<OrderId> {
+    [order.id for order in orders if order.products.contains(product)]
+}
+
+/// Read a number that a person typed, such as `#1042`.
+pub fn OrderId.parse(text: str) -> Result<OrderId, str> {
+    let digits = text.trim().strip_prefix("#") catch { _ => text.trim() }
+    let raw = digits.parse_u64() catch { _ => return .Err("Expected a number such as #1042.") }
+    .Ok(OrderId { raw: raw })
+}

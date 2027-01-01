@@ -7,8 +7,8 @@ import {
   externalElements,
   snapshotElement,
   owning,
+  peel,
   present,
-  unboxed,
   type Numeric,
   type Binding,
   type BloodModule,
@@ -23,7 +23,7 @@ import {
   isSystemError,
   type ErrorType,
 } from "./types.js"
-import { listHelper, listType, open, variant, type ListContext, type Names } from "./lists.js"
+import { listHelper, listType, open, variant, wrap, type ListContext, type Names } from "./lists.js"
 import { addState, keyOf, storeHelpers } from "./stores.js"
 import { messageOf, problemType, systemHelper, systemHelpers } from "./errors.js"
 
@@ -67,8 +67,8 @@ function wrapper(
   }
 
   function input(value: Shape, mutable = false): string {
-    const content = unboxed(value)
-    if (content) return `std.Box.new(move ${input(content)})`
+    const outer = peel(value)
+    if (outer) return wrap(outer.layer, input(outer.content), path)
     if (value.kind === "tagged") {
       const tag = local("tag")
       params.push(tag + ": u32")
@@ -121,7 +121,10 @@ function wrapper(
       const verify = `assert BloodJsInput.ok(${ctx})`
       if (unit) return `{ ${block} => ${invoke}; ${verify} }`
       const raw = local("raw")
-      if (!bytes) return `{ ${block} => let ${raw} = ${invoke}; ${verify}; ${typed(result, raw)} }`
+      const inLayers = (value: string) =>
+        (result.layers ?? []).reduceRight((inner, layer) => wrap(layer, inner, path), value)
+      if (!bytes)
+        return `{ ${block} => let ${raw} = ${invoke}; ${verify}; ${inLayers(typed(result, raw))} }`
       callbacks.set("copy_reply", "(context: u64, mut data: [u8]) -> bool")
       const reply = local("reply")
       const decoded = result.encoded
@@ -129,7 +132,7 @@ function wrapper(
         : result.type === "str"
           ? `std.bytes.to_str(${reply}) catch { _ => { assert false; "" } }`
           : reply
-      return `{ ${block} => let ${raw} = ${invoke}; ${verify}; let ${reply} = std.Vec.zeroed_u8(${raw}); assert BloodJsInput.copy_reply(${ctx}, mut ${reply}); ${decoded} }`
+      return `{ ${block} => let ${raw} = ${invoke}; ${verify}; let ${reply} = std.Vec.zeroed_u8(${raw}); assert BloodJsInput.copy_reply(${ctx}, mut ${reply}); ${inLayers(decoded)} }`
     }
     if (value.instance) return borrow(value.instance)
     if (value.optional) {
@@ -258,10 +261,13 @@ function wrapper(
   }
 
   function emit(value: Shape, expression: string, slot?: string): string {
-    const content = unboxed(value)
-    if (content) {
+    const outer = peel(value)
+    if (outer) {
+      const { layer, content } = outer
+      const inner = open(layer, content, expression, path)
+      if (layer !== "Box") return emit(content, inner, slot)
       const item = local("content")
-      return `let ${item} = ${open(content, expression, path)}\n${emit(content, item, slot)}`
+      return `let ${item} = ${inner}\n${emit(content, item, slot)}`
     }
     const source = owning(value) ? "move " + expression : expression
     if (value.kind === "tagged") {
@@ -327,8 +333,8 @@ function wrapper(
   }
 
   function wireValue(value: Shape, expr: string): string {
-    const content = unboxed(value)
-    if (content) return wireValue(content, open(content, expr, path))
+    const outer = peel(value)
+    if (outer) return wireValue(outer.content, open(outer.layer, outer.content, expr, path))
     if (value.kind === "leaf" && value.instance) return keep(value.instance, expr)
     if (value.kind === "leaf" && value.encoded) return `${codec(value.encoded, false)}(${expr})`
     if (value.kind === "leaf" && value.date) return expr + ".milliseconds"
@@ -444,7 +450,7 @@ ${emit(fn.result, result)}
     unit ||
     (scalar &&
       fn.result.kind === "leaf" &&
-      !fn.result.boxes &&
+      !fn.result.layers &&
       !fn.result.instance &&
       !fn.result.enumeration &&
       !fn.result.date &&
