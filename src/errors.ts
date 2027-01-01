@@ -1,4 +1,4 @@
-import type { SystemError } from "./types.js"
+import type { ErrorType, SystemError } from "./types.js"
 
 // The names that Node has for the failures of the system. Blood only keeps the number of some.
 const io = {
@@ -61,6 +61,43 @@ ${arms(dns, (kind, code) => `${kind} { host, .. } => BloodJsDnsError { code: ${c
 
 export function systemHelper(error: SystemError) {
   return "blood_js_" + error.slice(error.lastIndexOf(".") + 1)
+}
+
+// Blood has no text for two of its errors, and shows an `Errno` only as a number.
+const messages = new Map([
+  ["std.DivByZero", '"Division by zero"'],
+  ["std.os.Errno", "problem.message()"],
+  [
+    "std.sys.Nonzero",
+    '"Program failed with ${problem.output.status}: ${problem.output.stderr.trim()}"',
+  ],
+])
+export function messageOf({ name }: ErrorType) {
+  return messages.get(name) ?? '"$problem"'
+}
+
+/**
+ * Put one of several errors into an enum of the bridge, which states its type. Blood only binds a
+ * caught error to a name if no other type is left, so take the others apart and build them again.
+ */
+export function problemType(name: string, errors: ErrorType[], path: (name: string) => string) {
+  const arms = errors.map(({ name: type, parts }, i) => {
+    const arm = (pattern: string) => `${pattern} => .Err(${name}.E${i}(${pattern}))`
+    if (!parts) return arm("problem")
+    return parts.map(({ variant, fields, named }) => {
+      const items = fields.map((field, n) => `${named ? field + ": " : ""}item${n}`).join(", ")
+      const data = named ? ` { ${items} }` : items && `(${items})`
+      return arm(path(type) + (variant ? "." + variant : "") + data)
+    })
+  })
+  const last = errors.findIndex(({ parts }) => !parts)
+  if (last >= 0) arms.push(...arms.splice(last, 1))
+  return {
+    source: `priv enum ${name} { ${errors.map((error, i) => `E${i}(${path(error.name)})`).join(", ")} }
+
+priv fn ${name}.ok<T: ?Discard>(move value: T) -> Result<T, ${name}> { .Ok(move value) }`,
+    wrap: (call: string) => `try { ${name}.ok(${call}) } catch {\n${arms.flat().join(",\n")},\n}`,
+  }
 }
 
 export function systemHelpers(errors: ReadonlySet<SystemError>) {

@@ -285,7 +285,12 @@ function completeResults(mod: BloodModule): BloodModule {
           : param,
       ),
       result: complete(fn.result),
-      ...(fn.fault && { fault: complete(fn.fault) }),
+      ...(fn.errors && {
+        errors: fn.errors.map((error) => ({
+          ...error,
+          ...(error.fault && { fault: complete(error.fault) }),
+        })),
+      }),
     })),
   }
 }
@@ -348,8 +353,8 @@ function documentation(fn: BloodFunction, indent = "") {
     if (mutable || (typeof type === "object" && type.kind === "class" && type.mutable))
       notes.push(`Mutates ${name} in place.`)
   const docs = insertBeforeTags(fn.docs ?? [], notes)
-  if (fn.fault && !docs.some((line) => /^@throws\b/.test(line)))
-    docs.push(`@throws {${fn.fault.name}}`)
+  if (!docs.some((line) => /^@throws\b/.test(line)))
+    for (const { fault } of fn.errors ?? []) if (fault) docs.push(`@throws {${fault.name}}`)
   return comment(docs, indent)
 }
 
@@ -506,7 +511,7 @@ function declarations(mod: BloodModule, wasm = false, asyncNames?: ReadonlySet<s
   for (const fn of mod.functions) {
     fn.params.forEach((p) => collect(p.type))
     collect(fn.result)
-    if (fn.fault) collect(fn.fault, "code")
+    for (const { fault } of fn.errors ?? []) if (fault) collect(fault, "code")
   }
   for (const type of classes(mod)) {
     const { name: owner } = type

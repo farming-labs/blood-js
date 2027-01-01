@@ -251,6 +251,41 @@ export const systemErrors = {
   "std.os.Errno": ["code"],
 } as const
 export type SystemError = keyof typeof systemErrors
+export function isSystemError(name: string): name is SystemError {
+  return Object.hasOwn(systemErrors, name)
+}
+
+// A struct, or one variant of an enum. The bridge tells several errors apart by these names, and the
+// parser cannot read the ones of Blood's library.
+export type ErrorPart = { variant?: string; fields: string[]; named: boolean }
+const part = (...fields: string[]): ErrorPart => ({ fields, named: true })
+export const libraryErrors: Record<string, ErrorPart[]> = {
+  "std.DivByZero": [part()],
+  "std.Malformed": [part("at")],
+  "std.NotFound": [part()],
+  "std.Overflow": [part()],
+  "std.io.TooLong": [part("max")],
+  "std.json.Bad": [part("at", "field", "expected", "found")],
+  "std.os.Errno": [part("code")],
+  "std.sys.DnsError": [
+    ...["InvalidHost", "NotFound", "TemporaryFailure", "ServerFailure", "OutOfMemory"].map(
+      (variant) => ({ variant, ...part("host") }),
+    ),
+    { variant: "Platform", ...part("host", "code") },
+  ],
+  "std.sys.IoError": [part("kind", "path")],
+  "std.sys.Nonzero": [part("output")],
+  "std.tasks.Cancelled": [part()],
+}
+
+// A type that a function can fail with.
+export interface ErrorType {
+  name: string
+  // An enum with `@js error`, which names its variant in the `code` of the thrown error.
+  fault?: TaggedType
+  // Missing if the bridge does not know all fields or cannot use them.
+  parts?: ErrorPart[]
+}
 
 export interface BloodFunction {
   name: string
@@ -266,9 +301,7 @@ export interface BloodFunction {
   result: BloodType
   // `Result<T, str>`, a `Result` with another error type, or a `fails` clause.
   error?: "result" | "typed" | "fails"
-  // An enum with `@js error`, which names its variant in the `code` of the thrown error.
-  fault?: TaggedType
-  system?: SystemError
+  errors?: ErrorType[]
   member?: Member
   // TypeScript from the source: type parameters and the type of the result.
   template?: string
@@ -343,7 +376,7 @@ export interface Binding {
   constant?: boolean
   // Only for the bridge.
   needs?: Service[]
-  system?: SystemError
+  errors?: ErrorType[]
   params: {
     name: string
     value: Shape
@@ -353,8 +386,9 @@ export interface Binding {
   }[]
   result: Shape
   error?: BloodFunction["error"]
-  // An enum supplies the `code` and the `value` of the error. A record lists its properties.
-  fault?: Shape
+  // What each type of error adds to the message. An enum supplies the `code` and the `value`, and a
+  // record lists the properties. Missing if the only type adds nothing.
+  faults?: (Shape | null)[]
   member?: Member
   // The classes whose instances a call uses or creates. Their stores are its first arguments.
   stores?: string[]
@@ -571,9 +605,9 @@ function visitTypes(mod: BloodModule, visit: (type: BloodType, argument: boolean
     visit(type, argument)
     for (const part of partsOf(type)) walk(part, argument)
   }
-  for (const { params, result, fault } of mod.functions) {
+  for (const { params, result, errors = [] } of mod.functions) {
     for (const { type } of params) walk(type, true)
-    for (const type of [result, ...(fault ? [fault] : [])]) walk(type, false)
+    for (const type of [result, ...errors.flatMap(({ fault }) => fault ?? [])]) walk(type, false)
   }
 }
 
@@ -613,21 +647,23 @@ function storesOf(fn: BloodFunction, blood: boolean) {
   return [...new Set(names)]
 }
 
-function systemFault(error: SystemError): Shape {
+function faultShape({ name, fault }: ErrorType, blood: boolean): Shape | null {
+  if (fault) return shape(fault, false, blood)
+  if (!isSystemError(name)) return null
   const value: Shape = { kind: "leaf", type: "str", optional: false }
-  return { kind: "record", fields: systemErrors[error].map((name) => ({ name, value })) }
+  return { kind: "record", fields: systemErrors[name].map((name) => ({ name, value })) }
 }
 
 // The bridge calls Blood, so it needs the names that the source uses.
 export function binding(fn: BloodFunction, blood = false): Binding {
   const stores = storesOf(fn, blood)
+  const faults = fn.errors?.map((error) => faultShape(error, blood)) ?? []
   return {
     name: fn.name,
     ...(fn.member && { member: fn.member }),
     ...(fn.error && { error: fn.error }),
-    ...(fn.fault && { fault: shape(fn.fault, false, blood) }),
-    ...(fn.system && { fault: systemFault(fn.system) }),
-    ...(blood && fn.system && { system: fn.system }),
+    ...((faults.length > 1 || faults[0]) && { faults }),
+    ...(blood && fn.errors && { errors: fn.errors }),
     ...(fn.bloodName && { bloodName: fn.bloodName }),
     ...(fn.typeArgs && { typeArgs: fn.typeArgs }),
     ...(fn.constant && { constant: true }),

@@ -653,3 +653,15 @@ Leave out `std.sys.Signals`, since the signal handlers of the process belong to 
 Leave out `errno` and `syscall`. Blood does not report which call failed, and Node has numbers of its own on Windows. Keep the message of Blood, but use the text of an `Errno` instead of its `Show`, which only prints the number. An author who prefers other codes can convert the failure into an enum with `@js error`.
 
 **Verification.** Fail with every kind of each error in Node and WebAssembly, and compare all properties. Check the names of several numbers against `util.getSystemErrorName`. Open missing files and a folder, and resolve an invalid name, in synchronous calls, workers, callbacks and constructors. Compare the generated code of all existing examples with the code from before the change. Link both Windows targets.
+
+## D079. Fail with one of several types.
+
+**Problem.** The `fails` clause of a Blood function can name several types. Functions of the library often have two, such as `std.sys.IoError` and `Malformed` for a text file. The builder accepted only one, so an author had to declare an enum and convert each error by hand.
+
+**Decision.** Accept any number of types. Each error arrives in the form that its type has on its own. An enum with `@js error` has its code and data, an error of the system has the code of Node, and any other type has the general code.
+
+Blood has no pattern for a type as a whole. It binds a caught error to a name only if no other type is left. The bridge therefore takes an error apart by its fields, builds it again and puts it into an enum that states the type. Read the names of the fields from the source, and skip their types, because an error can contain data that JavaScript never sees. Keep a list of the common errors of the library, since the declarations must work without a compiler. The last type can stay closed, so accept one with private fields or from an unknown package. Refuse a second one and name both.
+
+Write a message for `std.DivByZero` and `std.sys.Nonzero`. Blood has no text for them, and the library uses them next to `std.Overflow` and `std.sys.IoError`.
+
+**Verification.** Fail with each of eight types in one clause, with and without a default argument, in Node and WebAssembly. Repeat every test of an error with three more types in each clause. They cover all kinds of results, constructors, methods, properties, iterators and worker calls. Take every known error of the library apart in a build. Check the source line of each refusal. Compare the generated code of all existing examples with the code from before the change. Link both Windows targets.

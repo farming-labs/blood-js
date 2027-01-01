@@ -652,6 +652,8 @@ Without the marker, a public struct or enum with `Show` is still a valid error t
 
 The errors of the system have the code that Node uses for the same failure. A `std.sys.IoError` for a missing file arrives with the `code` `ENOENT` and its `path`, as from `node:fs`. A `std.sys.DnsError` has a `hostname`, and a `std.os.Errno` only the code. A failure that Blood cannot name keeps `ERR_BLOOD_RESULT`. In TypeScript, use `error as NodeJS.ErrnoException`.
 
+A `fails` clause can name several types, as in `fails { std.sys.IoError, Malformed }`. JavaScript gets the one that occurs, in the form that this type has on its own. Only one of the types can be closed to the bridge, such as a struct with private fields or a type from a package outside the workspace. The build names a second one.
+
 ### Call JavaScript from Blood
 
 [callbacks.blood](../examples/callbacks.blood) takes a borrowed function such as `transform: i32 -> i32`.

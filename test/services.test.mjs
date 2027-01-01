@@ -43,10 +43,11 @@ pub fn echo() needs { std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Stdio.write_out(input)?
     std.sys.Stdio.eprintln("done")
 }
-pub fn run(program: str, arg: str) -> str needs { std.sys.Process } fails { std.sys.IoError } {
+pub fn run(program: str, args: Vec<str>) -> str
+needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
     let command = std.sys.command(program)
-    command.args.push(arg.clone())
-    std.sys.Process.run_status(command)?.stdout
+    for arg in args { command.args.push(arg.clone()) }
+    std.sys.Process.run(command)?.stdout
 }
 /// @js async
 pub fn ask(port: u16, text: str) -> str needs { std.sys.Net, std.sys.Fs } fails { std.sys.IoError } {
@@ -116,16 +117,18 @@ const text = "one\ntwo ሰላም\n"
 const absent = { code: "ENOENT", path: missing, message: missing + ": No such file or directory" }
 let output, api
 before(() => {
+  writeFileSync(file, text)
   output = build({ entry, outDir: join(dir, "native"), release: true })
   api = require(output.binary)
 })
 
 test("functions read and write files", async () => {
-  const { countLines, matching, read, sizes, write } = api
+  const { countLines, matching, read, readText, sizes, write } = api
   assert.equal(write(file, text), undefined)
   assert.equal(readFileSync(file, "utf8"), text)
   assert.equal(read(pathToFileURL(file)), text)
   assert.equal(await countLines(file), 2)
+  assert.equal(await readText(file), text)
   assert.deepEqual(
     await sizes([file, missing, file]),
     Float64Array.of(...[text, "", text].map((t) => Buffer.byteLength(t))),
@@ -139,16 +142,22 @@ test("functions read and write files", async () => {
 })
 
 test("a function provides its own services, also on top of the ones of the system", () => {
-  writeFileSync(file, text)
   assert.equal(api.stored(file), `<${text}>`)
   assert.equal(api.remembered("a"), "<memory a>")
   assert.throws(() => api.stored(missing), absent)
 })
 
 test("a failure arrives as an error and the function still works", async () => {
-  const { countLines, matching, read, write } = api
+  const { countLines, matching, read, readText, write } = api
   assert.throws(() => read(missing), absent)
   await assert.rejects(countLines(missing), absent)
+  await assert.rejects(readText(missing), absent)
+  const broken = join(dir, "broken.txt")
+  writeFileSync(broken, Uint8Array.of(97, 98, 255))
+  await assert.rejects(readText(broken), {
+    code: "ERR_BLOOD_RESULT",
+    message: "Malformed { at: 2 }",
+  })
   assert.throws(() => matching(missing, () => true), absent)
   assert.throws(() => read(dir), { code: "EISDIR", path: dir })
   assert.throws(() => write(join(missing, "a"), ""), { code: "ENOENT" })
@@ -185,8 +194,12 @@ test("functions use the standard streams and run programs", () => {
   const code = `require(${JSON.stringify(output.binary)}).echo()`
   const child = spawnSync(process.execPath, ["-e", code], { input: text, encoding: "utf8" })
   assert.deepEqual([child.status, child.stdout, child.stderr], [0, text, "done\n"])
-  assert.equal(api.run(process.execPath, "--version"), process.version + "\n")
-  assert.throws(() => api.run(missing, ""), absent)
+  assert.equal(api.run(process.execPath, ["--version"]), process.version + "\n")
+  assert.throws(() => api.run(missing, []), absent)
+  assert.throws(() => api.run(process.execPath, ["-e", "console.error('no'); process.exit(3)"]), {
+    code: "ERR_BLOOD_RESULT",
+    message: "Program failed with code(3): no",
+  })
 })
 
 test("functions connect to a server and resolve names", async (t) => {
@@ -216,7 +229,7 @@ test("the bridge provides each service only where a function needs it", () => {
     manifest,
     /caps: \[\.Fs, \.Clock, \.Random, \.Env, \.Stdio, \.Process, \.Net, \.Scheduler\]/,
   )
-  assert.equal(bridge.match(/provide { std\.sys\.SystemFs }/g).length, 8)
+  assert.equal(bridge.match(/provide { std\.sys\.SystemFs }/g).length, 9)
   assert.equal(bridge.match(/provide { std\.sys\.Net\.Live, std\.sys\.SystemFs }/g).length, 1)
   assert.equal(bridge.match(/provide { std\.tasks\.PoolTasks, std\.sys\.SystemFs }/g).length, 1)
   assert.match(bridge, /-> u32 {\n    services\.plain\(\)|-> u32 {\n    files\.plain\(\)/)
@@ -248,7 +261,7 @@ test("a project has to declare the capability, and WebAssembly has no services",
     })
   }
   manifest(", caps: [.Fs]")
-  assert.deepEqual(build({ entry, outDir }).exports, ["countLines"])
+  assert.deepEqual(build({ entry, outDir }).exports, ["countLines", "readText"])
   const wasm = join(dir, "wasm.blood")
   writeFileSync(wasm, "namespace wasm\npub fn now() -> u64 needs { std.sys.Clock } { 0 }\n")
   assert.throws(() => buildWasm({ entry: wasm, outDir: join(dir, "wasm") }), {

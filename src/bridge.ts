@@ -20,10 +20,12 @@ import {
   rules,
   capabilities,
   services,
+  isSystemError,
+  type ErrorType,
 } from "./types.js"
 import { listHelper, listType, open, variant, type ListContext, type Names } from "./lists.js"
 import { addState, keyOf, storeHelpers } from "./stores.js"
-import { systemHelper, systemHelpers } from "./errors.js"
+import { messageOf, problemType, systemHelper, systemHelpers } from "./errors.js"
 
 type Imports = Map<string, string>
 
@@ -341,7 +343,12 @@ function wrapper(
   const source = nameOf(fn, true)
   const name = `${namespace}.${source}`
   const typeArgs = fn.typeArgs ? `<${fn.typeArgs.join(", ")}>` : ""
-  const invoke = () => `${fn.error === "fails" ? "try " : ""}${name}${typeArgs}(${args.join(", ")})`
+  const { errors = [] } = fn
+  const several = errors.length > 1 && problemType("BloodJsProblem" + index, errors, path)
+  const invoke = () => {
+    const call = `${name}${typeArgs}(${args.join(", ")})`
+    return several ? call + "?" : fn.error === "fails" ? "try " + call : call
+  }
   if (member?.kind === "method")
     args.push(borrow({ kind: "class", name: source.split(".")[0]!, mutable: !!member.mutable }))
   let call = ""
@@ -375,6 +382,7 @@ function wrapper(
   call ||= fn.constant ? name : invoke()
   const layers = fn.needs?.map((name) => services[name].layer)
   if (layers) call = `provide { ${layers.join(", ")} } { ${call} }`
+  if (several) call = several.wrap(call)
   const scalar = direct(fn.result) ? fn.result.type : undefined
   const nativeReturn =
     !wasm && fn.externalElement && fn.result.kind === "leaf" && fn.result.owned ? "u64" : scalar
@@ -391,21 +399,29 @@ ${emit(fn.result, result)}
   if (fn.error) {
     const ctx = context()
     imports.set("failure", "context: u64, data: [u8]")
-    const message =
-      fn.error === "result"
-        ? "problem"
-        : fn.system === "std.os.Errno"
-          ? "problem.message()"
-          : '"$problem"'
-    let details = ""
-    if (fn.system) {
-      const known = local("known")
-      details = `\nlet ${known} = ${systemHelper(fn.system)}(problem)\n${emit(fn.fault!, known)}`
-    } else if (fn.fault) details = "\n" + emit(fn.fault, "problem")
-    body = `match ${branches ? `(${call})` : call} {
+    const report = (error: ErrorType, i: number) => {
+      const lines = [`BloodJsOutput.failure(${ctx}, ${messageOf(error)})`]
+      const fault = fn.faults?.[i]
+      if (fault && isSystemError(error.name)) {
+        const known = local("known")
+        lines.push(`let ${known} = ${systemHelper(error.name)}(problem)`, emit(fault, known))
+      } else if (fault) lines.push(emit(fault, "problem"))
+      return lines.join("\n")
+    }
+    let failure = `BloodJsOutput.failure(${ctx}, problem)`
+    if (several) {
+      const which = context()
+      imports.set("put_u32", "context: u64, data: u32")
+      const arms = errors.map(
+        (error, i) =>
+          `.E${i}(problem) => { BloodJsOutput.put_u32(${which}, ${i}u32)\n${report(error, i)} }`,
+      )
+      failure = `match problem {\n${arms.join(",\n")},\n}`
+    } else if (errors[0]) failure = report(errors[0], 0)
+    body = `match ${branches && !several ? `(${call})` : call} {
     .Ok(${unit ? "_" : result}) => { ${success} },
     .Err(problem) => {
-        provide { BloodJsOutput } { BloodJsOutput.failure(${ctx}, ${message})${details} }
+        provide { BloodJsOutput } { ${failure} }
         ${nativeReturn ? zero(nativeReturn) : "()"}
     }
 }`
@@ -430,6 +446,7 @@ ${emit(fn.result, result)}
   for (const loan of loans.toReversed()) body = lend(loan, body, otherwise)
   if (shared && stores.size) body = `provide { BloodJsThread } {\n${body}\n}`
   return [
+    ...(several ? [several.source, ""] : []),
     `@export("bj_fn_${index}")`,
     `pub fn blood_js_call_${index}(${params.join(", ")})${nativeReturn ? " -> " + nativeReturn : ""} {`,
     ...[...prelude, body]
@@ -502,7 +519,8 @@ export function renderBridge(
     symbols.push("bj_pause")
     sections.push('priv extern service BloodJsThread {\n    fn pause() = "bj_pause"\n}')
   }
-  sections.push(...systemHelpers(new Set(mod.functions.flatMap((fn) => fn.system ?? []))))
+  const thrown = mod.functions.flatMap(({ errors = [] }) => errors.map(({ name }) => name))
+  sections.push(...systemHelpers(new Set(thrown.filter(isSystemError))))
   if (owners.length) sections.push(storeHelpers(shared))
   for (const type of owners) {
     const state = path(nameOf(type, true))

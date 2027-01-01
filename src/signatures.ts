@@ -12,7 +12,7 @@ import {
   referenceNames,
   jsonVector,
   services,
-  systemErrors,
+  libraryErrors,
   type RecordType,
   type EnumType,
   type RefinedType,
@@ -24,7 +24,8 @@ import {
   type ClassType,
   type RecursiveType,
   type Service,
-  type SystemError,
+  type ErrorPart,
+  type ErrorType,
   type Collection,
   type Parameter,
   type Member,
@@ -1141,7 +1142,56 @@ export function parseModule(
   // come from a package outside the project, such as `std.json.Bad`, or from the prelude.
   function errorType() {
     const word = typeName()
-    return lookup(word) ?? (word && /\.|^(?:Malformed|NotFound)$/.test(word) ? word : undefined)
+    const id = lookup(word)
+    if (id || !word) return id
+    return /^(?:Malformed|NotFound)$/.test(word)
+      ? "std." + word
+      : word.includes(".")
+        ? word
+        : undefined
+  }
+  // Read only the names, because JavaScript never sees the fields of an unmarked error.
+  function errorParts(id: string): ErrorPart[] | undefined {
+    const def = definitions.get(id)
+    if (!def) return Object.hasOwn(libraryErrors, id) ? libraryErrors[id] : undefined
+    const fields = (open: boolean) => {
+      const names: string[] = []
+      for (; peek() !== undefined; take(",")) {
+        // Blood only builds a struct with a private field where it is declared.
+        if (!open && !take("pub")) return
+        names.push(name("field"))
+        expect(":")
+        defaultValue()
+      }
+      return { fields: names, named: true }
+    }
+    return within(def.place, () =>
+      inside(def.body, () => {
+        if (def.kind !== "enum") {
+          const part = fields(false)
+          return part && [part]
+        }
+        const parts: ErrorPart[] = []
+        for (; peek() !== undefined; take(",")) {
+          const variant = name("field")
+          if (peek() === "{") {
+            parts.push({ variant, ...inside(tokens[cursor++]!, () => fields(true)!) })
+            continue
+          }
+          const items: string[] = []
+          if (take("(")) {
+            do {
+              defaultValue()
+              items.push(String(items.length))
+            } while (take(",") && peek() !== ")")
+            expect(")")
+          }
+          if (take("=")) defaultValue()
+          parts.push({ variant, fields: items, named: false })
+        }
+        return parts
+      }),
+    )
   }
   // Blood can give an instance away with any result, but it only borrows each argument.
   let inResult = false
@@ -1579,12 +1629,13 @@ export function parseModule(
         "Keep constructors and properties synchronous. Mark each class that a worker uses or returns with `@js portable`.",
       )
     let failure: BloodFunction["error"]
-    let fault: string | undefined
+    const failures: string[] = []
     if (resultType) {
       expect(",")
       const save = cursor
-      fault = errorType()
-      if (!fault) {
+      const fault = errorType()
+      if (fault) failures.push(fault)
+      else {
         cursor = save
         if (type("return") !== "str")
           error("Use `str` or a public type with Show as the error of this Result.")
@@ -1614,16 +1665,35 @@ export function parseModule(
       fail(start, "Use `@js async tasks` together with `needs { std.tasks.Tasks }`.")
     if (take("fails")) {
       const row = tokens[cursor]
-      if (failure || row?.text !== "{") error("Use one declared fails type or a Result, not both.")
+      if (failure || row?.text !== "{") error("Use either a fails clause or a Result, not both.")
       expect("{")
-      fault = inside(row!, () => {
-        const id = errorType()
-        take(",")
-        return peek() === undefined ? id : undefined
+      inside(row!, () => {
+        while (peek() !== undefined) {
+          const at = tokens[cursor]!.start
+          const fault = errorType()
+          if (!fault || failures.includes(fault))
+            return fail(at, "Use public error types with Show in `fails`, each of them once.")
+          failures.push(fault)
+          if (peek() !== undefined) expect(",")
+        }
+        if (!failures.length) error("Name a public error type with Show in `fails`.")
       })
-      if (!fault) fail(row!.start, "Declare a single public error type with Show for fails.")
       failure = "fails"
     }
+    const thrown = failures.map((name): ErrorType => {
+      const parts = failures.length > 1 && errorParts(name)
+      return {
+        name,
+        ...(errors.has(name) && { fault: named(name, start, true) }),
+        ...(parts && { parts }),
+      }
+    })
+    const [first, second] = failures.length > 1 ? thrown.filter(({ parts }) => !parts) : []
+    if (first && second)
+      fail(
+        start,
+        `Convert '${first.name}' or '${second.name}' in '${id}'. Blood can catch only one error whose fields the bridge cannot use.`,
+      )
     if (!take("{"))
       error(
         `Expected a body for '${id}'. Remove '${peek() ?? ""}' or wrap it in a plain public function.`,
@@ -1680,8 +1750,7 @@ export function parseModule(
       params,
       result,
       ...(failure && { error: failure }),
-      ...(fault && errors.has(fault) && { fault: named(fault, start, true) }),
-      ...(fault && Object.hasOwn(systemErrors, fault) && { system: fault as SystemError }),
+      ...(thrown.length && { errors: thrown }),
       ...(member && { member }),
       ...(template && { template }),
       ...(resultText && { declared: resultText }),

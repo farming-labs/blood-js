@@ -9,6 +9,7 @@ import { pathToFileURL } from "node:url"
 import { getSystemErrorName } from "node:util"
 import { build, buildWasm, generateTypes } from "@farming-labs/blood-js"
 import { parseModule } from "../dist/signatures.js"
+import { libraryErrors } from "../dist/types.js"
 
 const dir = mkdtempSync(join(tmpdir(), "blood-js-errors-"))
 after(() => rmSync(dir, { recursive: true, force: true }))
@@ -146,6 +147,44 @@ pub fn listen(kind: u32) -> u32 fails { std.os.Errno } {
     if kind == 3 { return kind }
     fail std.os.Errno { code: codes[kind.to_u64()] }
 }
+// A function can fail with several types, and one of them can hide its fields.
+/// @js error
+@derive(Show)
+pub enum Other { Empty, Long { max: u32, r#type: str }, Two(i64, Vec<str>) }
+@derive(Show)
+pub struct Hidden { priv secret: u32, pub shown: u32 }
+@derive(Show)
+pub struct Open {
+    @std.Json(rename: "a (b") pub text: str,
+    pub rows: Vec<Map<str, (u32, bool)>> = [],
+    pub last: u32,
+}
+@derive(Show)
+pub enum Mixed {
+    One,
+    @std.Json(rename: "2", alias: "two")
+    Two(Vec<str>, Option<u32>),
+    Three { @std.Json(omit_empty) r#match: u32, b: str = "b" },
+}
+pub fn pick(kind: u32, text: str = "fine") -> str
+fails { Other, Hidden, Open, Mixed, std.sys.IoError, std.Overflow, Malformed, std.DivByZero, } {
+    match kind {
+        0 => fail Other.Empty,
+        1 => fail Other.Long { max: 3, r#type: "long" },
+        2 => fail Other.Two(-7, ["a", "b"]),
+        3 => fail Hidden { secret: 42, shown: 1 },
+        4 => fail Open { text: "open", last: 9 },
+        5 => fail Mixed.One,
+        6 => fail Mixed.Two(["x"], .Some(1)),
+        7 => fail Mixed.Three { r#match: 2 },
+        8 => fail std.sys.io(.NotFound, "a.txt"),
+        9 => fail std.Overflow {},
+        10 => fail Malformed { at: 5 },
+        11 => fail std.DivByZero {},
+        _ => text.clone(),
+    }
+}
+pub fn divide(a: i32, b: i32) -> i32 fails { std.DivByZero, std.Overflow } { a.checked_div(b)? }
 pub fn texted(ok: bool) -> Result<bool, str> { if ok { .Ok(true) } else { .Err(r#""$x" \${y} $$ ሰላም"#) } }
 
 /// @js await
@@ -166,7 +205,6 @@ pub fn split(values: [f64]) -> Vec<f64> needs { std.tasks.Tasks } fails { Proble
 }
 `
 const entry = join(dir, "errors.blood")
-writeFileSync(entry, source)
 const given = { given: true }
 const message = 'Refused "$x" \\n ሰላም'
 const names = Object.defineProperty({}, "__proto__", { value: 7, enumerable: true })
@@ -213,18 +251,29 @@ function matches(error, [code, ...value]) {
   assert.deepEqual(Object.keys(error), ["code", ...(value.length ? ["value"] : [])])
 }
 
-let native, web, output
+const apis = {}
+let native, output
 before(async () => {
-  output = build({ entry, outDir: join(dir, "native"), release: true })
-  native = require(output.binary)
-  const webEntry = join(dir, "web.blood")
-  writeFileSync(webEntry, source.replace(/\/\/\/ @js await\n[^]*$/, ""))
-  const wasm = buildWasm({ entry: webEntry, outDir: join(dir, "web"), release: true })
-  web = await (await import(pathToFileURL(wasm.esm))).instantiate(readFileSync(wasm.binary))
+  // More types in a clause change nothing for the one that occurs.
+  for (const more of ["", ", std.sys.IoError, Hidden, Mixed"]) {
+    const text = source.replace(/^(pub fn .* fails \{ Problem)(?= \})/gm, "$1" + more)
+    const name = more && "several "
+    const entry = join(dir, name.trim() + "errors.blood")
+    writeFileSync(entry, text)
+    const built = build({ entry, outDir: join(dir, name + "native"), release: true })
+    apis[name + "native"] = require(built.binary)
+    output ??= built
+    const webEntry = join(dir, name.trim() + "web.blood")
+    writeFileSync(webEntry, text.replace(/\/\/\/ @js await\n[^]*$/, ""))
+    const wasm = buildWasm({ entry: webEntry, outDir: join(dir, name + "web"), release: true })
+    const { instantiate } = await import(pathToFileURL(wasm.esm))
+    apis[name + "web"] = await instantiate(readFileSync(wasm.binary))
+  }
+  native = apis.native
 })
 
-for (const runtime of ["native", "web"]) {
-  const api = () => (runtime === "native" ? native : web)
+for (const runtime of ["native", "web", "several native", "several web"]) {
+  const api = () => apis[runtime]
 
   test(runtime + " an error names its variant and carries the data", () => {
     const { reserve, total } = api()
@@ -346,7 +395,49 @@ for (const runtime of ["native", "web"]) {
     // Each C library has its own text for a number without a name.
     assert.match(thrown(() => listen(2)).message, /^Unknown error:? 9999$/)
   })
+
+  test(runtime + " a function fails with one of several types", () => {
+    const { divide, pick } = api()
+    const general = { code: "ERR_BLOOD_RESULT" }
+    for (const [kind, [message, rest]] of [
+      ["Other.Empty", { code: "Empty" }],
+      ["Other.Long { max: 3, type: long }", { code: "Long", value: { max: 3, type: "long" } }],
+      ["Other.Two { 0: -7, 1: [a, b] }", { code: "Two", value: [-7n, ["a", "b"]] }],
+      ["Hidden { secret: 42, shown: 1 }", general],
+      ["Open { text: open, rows: [], last: 9 }", general],
+      ["Mixed.One", general],
+      ["Mixed.Two { 0: [x], 1: Option.Some { value: 1 } }", general],
+      ["Mixed.Three { match: 2, b: b }", general],
+      ["a.txt: No such file or directory", { code: "ENOENT", path: "a.txt" }],
+      ["Overflow {}", general],
+      ["Malformed { at: 5 }", general],
+      ["Division by zero", general],
+    ].entries()) {
+      for (const args of [[kind], [kind, "text"]]) {
+        const error = thrown(() => pick(...args))
+        assert.deepEqual([error.message, { ...error }], [message, rest])
+      }
+    }
+    assert.deepEqual([pick(12), pick(12, "text")], ["fine", "text"])
+    assert.equal(divide(7, 2), 3)
+    assert.throws(() => divide(7, 0), { message: "Division by zero" })
+    assert.throws(() => divide(-2147483648, -1), { message: "Overflow {}" })
+  })
 }
+
+test("the bridge knows the fields of each library error", () => {
+  const entry = join(dir, "library.blood")
+  const names = Object.keys(libraryErrors)
+  writeFileSync(
+    entry,
+    "namespace library\n@derive(Show)\npub struct Hidden { priv secret: u32 }\n" +
+      names
+        .map((name, i) => `pub fn f${i}(n: u32) -> u32 fails { ${name}, Hidden } { n }\n`)
+        .join(""),
+  )
+  const api = require(build({ entry, outDir: join(dir, "library") }).binary)
+  for (const i of names.keys()) assert.equal(api["f" + i](i), i)
+})
 
 test("the number of a system error stands for the same code in Node", () => {
   for (const name of ["EMFILE", "ENAMETOOLONG", "ECONNRESET", "EXDEV", "ENOSPC"]) {
@@ -506,15 +597,34 @@ test("an error type is refused wherever JavaScript cannot catch it", () => {
   assert.throws(
     () => parse(fault + "pub fn f() -> Result<u32, Fault> fails { Fault } { .Ok(1) }"),
     {
-      message: /Use one declared fails type or a Result, not both\./,
+      message: /Use either a fails clause or a Result, not both\./,
     },
   )
-  for (const row of ["Missing", "Fault, Fault", "", "str", "u32"])
+  const clause = (row) => parse(fault + `pub fn f() -> u32 fails { ${row} } { 1 }`)
+  for (const [row, column] of [
+    ["Missing", 27],
+    ["Fault, Fault", 34],
+    ["str", 27],
+    ["Fault, u32", 34],
+    ["Malformed, std.Malformed", 38],
+  ])
     assert.throws(
-      () => parse(fault + `pub fn f() -> u32 fails { ${row} } { 1 }`),
-      /Declare a single public error type with Show for fails\./,
+      () => clause(row),
+      new RegExp(`bad\\.blood:5:${column}: Use public error types with Show in \`fails\`, each`),
       row,
     )
+  assert.throws(() => clause(""), /5:\d+: Name a public error type with Show in `fails`\.$/)
+  assert.throws(() => clause("Fault std.Overflow"), /5:33: Expected ','\. Found std\.$/)
+  assert.throws(
+    () => parse("pub enum Cut { A(u32 }\npub fn f() -> u32 fails { Cut, std.Overflow } { 1 }"),
+    /2:\d+: Expected '\)'\. Found end of file\.$/,
+  )
+  // Blood can only bind an error if no other type is left.
+  const hidden = "pub struct Hidden { priv a: u32 }\n"
+  assert.throws(
+    () => parse(`${hidden}pub fn f() -> u32 fails { other.Unknown, std.Overflow, Hidden } { 1 }`),
+    /3:8: Convert 'other\.Unknown' or 'Hidden' in 'f'\. Blood can catch only one error whose/,
+  )
   // Blood names the trait that the message needs.
   const silent = join(dir, "silent.blood")
   writeFileSync(

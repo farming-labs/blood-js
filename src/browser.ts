@@ -803,7 +803,15 @@ export async function instantiateModule(
   }
 
   function wrap(
-    { name, params, result: ret, error: fallible, fault, member, stores: used = [] }: Binding,
+    {
+      name,
+      params,
+      result: ret,
+      error: fallible,
+      faults = [null],
+      member,
+      stores: used = [],
+    }: Binding,
     index: number,
   ) {
     const symbol = `bj_fn_${index}` as const
@@ -879,7 +887,11 @@ export async function instantiateModule(
     }
     const read = reader(ret, direct)
     if (fallible) contexts.push(0n)
-    const problem = fault ? reader(fault) : () => ({ tag: "ERR_BLOOD_RESULT" })
+    const which = contexts.length
+    if (faults.length > 1) contexts.push(BigInt(which))
+    const problems = faults.map((fault) =>
+      fault ? reader(fault) : () => ({ tag: "ERR_BLOOD_RESULT" }),
+    )
     function run(held: Hold[], receiver: Receiver, values: unknown[]) {
       const inputs: Scalar[] = used.map((owner) => stores.get(owner)!)
       if (receiver) {
@@ -987,6 +999,7 @@ export async function instantiateModule(
         for (const claim of claims) claim()
         if (failure !== undefined) {
           // An enum gives its variant as the tag. A system error has its own code.
+          const problem = problems[faults.length > 1 ? (outputs[which] as number) : 0]!
           const { tag: code, ...rest } = problem() as { tag?: string }
           throw Object.assign(new Error(failure), { code, ...rest })
         }

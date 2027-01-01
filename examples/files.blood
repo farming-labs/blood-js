@@ -10,5 +10,11 @@ pub fn count_lines(file: FilePath) -> u32 needs { std.sys.Fs } fails { std.sys.I
     lines
 }
 
+/// Read a text file. Any other content fails with the place of the first wrong byte.
+/// @js async name=readText
+pub fn read_text(file: FilePath) -> str needs { std.sys.Fs } fails { std.sys.IoError, Malformed } {
+    std.sys.Fs.read_text(file.text)?
+}
+
 /// @js path
 pub struct FilePath { pub text: str }
