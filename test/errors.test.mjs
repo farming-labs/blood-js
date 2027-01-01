@@ -115,6 +115,10 @@ impl Show for Reason { fn show(reason: Reason, mut out: str) { out.push(reason.t
 pub fn plain(n: u32) -> Result<u32, Plain> { if n > 3 { .Err(.Large { limit: 3 }) } else { .Ok(n) } }
 pub fn plainly(n: u32) -> u32 fails { Plain } { if n > 3 { fail .Large { limit: 3 } }; n }
 pub fn reasoned(ok: bool) -> Result<bool, Reason> { if ok { .Ok(true) } else { .Err(Reason { text: "no" }) } }
+// Blood's own errors keep it, too.
+pub fn decoded(text: str) -> i64 fails { std.json.Bad } { std.json.decode<i64>(text)? }
+pub fn added(a: u32, b: u32) -> u32 fails { std.Overflow, } { a.checked_add(b)? }
+pub fn found(at: u64) -> Result<u64, Malformed> { if at > 3 { .Err(Malformed { at }) } else { .Ok(at) } }
 pub fn texted(ok: bool) -> Result<bool, str> { if ok { .Ok(true) } else { .Err(r#""$x" \${y} $$ ሰላም"#) } }
 
 /// @js await
@@ -265,13 +269,20 @@ for (const runtime of ["native", "web"]) {
   })
 
   test(runtime + " an error without the marker keeps the general code", () => {
-    const { plain, plainly, reasoned, texted } = api()
+    const { added, decoded, found, plain, plainly, reasoned, texted } = api()
     assert.deepEqual([plain(3), plainly(3), reasoned(true), texted(true)], [3, 3, true, true])
+    assert.deepEqual([decoded("12"), added(1, 2), found(3n)], [12n, 3, 3n])
     const code = "ERR_BLOOD_RESULT"
     for (const [call, message] of [
       [() => plain(4), "Plain.Large { limit: 3 }"],
       [() => plainly(4), "Plain.Large { limit: 3 }"],
       [() => reasoned(false), "no"],
+      [
+        () => decoded("[]"),
+        "Bad { at: 0, field: Option.None, expected: i64, found: Token.OpenList }",
+      ],
+      [() => added(4294967295, 1), "Overflow {}"],
+      [() => found(4n), "Malformed { at: 4 }"],
       [() => texted(false), '"$x" ${y} $$ ሰላም'],
     ]) {
       const error = thrown(call)
@@ -433,6 +444,12 @@ test("an error type is refused wherever JavaScript cannot catch it", () => {
       message: /Use one declared fails type or a Result, not both\./,
     },
   )
+  for (const row of ["Missing", "Fault, Fault", "", "str", "u32"])
+    assert.throws(
+      () => parse(fault + `pub fn f() -> u32 fails { ${row} } { 1 }`),
+      /Declare a single public error type with Show for fails\./,
+      row,
+    )
   // Blood names the trait that the message needs.
   const silent = join(dir, "silent.blood")
   writeFileSync(

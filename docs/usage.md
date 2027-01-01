@@ -646,7 +646,7 @@ The `code` is the name of the variant. Use `/// @js error case=SCREAMING_SNAKE_C
 
 TypeScript does not know what a function throws. The declarations export `OrderError` and name it in a `@throws` tag. Write `const { code, value } = error as OrderError` in the `catch` block, and a check of `code` narrows `value`.
 
-Without the marker, a public struct or enum with `Show` is still a valid error type and keeps the code `ERR_BLOOD_RESULT`. With it, an enum cannot be a parameter or part of a result. Either failure leaves a WebAssembly instance usable. A trap closes that instance.
+Without the marker, a public struct or enum with `Show` is still a valid error type and keeps the code `ERR_BLOOD_RESULT`. So are the errors of Blood's library and of other packages, such as `std.json.Bad`. An enum with the marker cannot be a parameter or part of a result. Either failure leaves a WebAssembly instance usable. A trap closes that instance.
 
 ### Call JavaScript from Blood
 

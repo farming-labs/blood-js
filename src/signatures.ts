@@ -1128,6 +1128,12 @@ export function parseModule(
     while (id && /^\w/.test(id) && take(".")) id += "." + (tokens[cursor++]?.text ?? "")
     return id
   }
+  // JavaScript only sees the text of an unmarked error, so Blood can check the type on its own. It can
+  // come from a package outside the project, such as `std.json.Bad`, or from the prelude.
+  function errorType() {
+    const word = typeName()
+    return lookup(word) ?? (word && /\.|^(?:Malformed|NotFound)$/.test(word) ? word : undefined)
+  }
   // Blood can give an instance away with any result, but it only borrows each argument.
   let inResult = false
   // Only a whole parameter or result comes with the inputs of its function.
@@ -1568,7 +1574,7 @@ export function parseModule(
     if (resultType) {
       expect(",")
       const save = cursor
-      fault = lookup(typeName())
+      fault = errorType()
       if (!fault) {
         cursor = save
         if (type("return") !== "str")
@@ -1593,7 +1599,8 @@ export function parseModule(
       if (failure || row?.text !== "{") error("Use one declared fails type or a Result, not both.")
       expect("{")
       fault = inside(row!, () => {
-        const id = lookup(typeName())
+        const id = errorType()
+        take(",")
         return peek() === undefined ? id : undefined
       })
       if (!fault) fail(row!.start, "Declare a single public error type with Show for fails.")
