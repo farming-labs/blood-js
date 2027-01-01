@@ -80,6 +80,7 @@ See the [value](test/values.test.mjs), [record](test/records.test.mjs), [class](
 
 - [x] Accept an optional `AbortSignal` on async calls, including raw addon exports.
 - [x] Call JS with numbers, booleans, strings and byte views. Copy variable-length replies and preserve the original thrown value.
+- [x] Pass [records, unions, tuples, options and collections](examples/callbacks.blood) to a callback and back. [Check](test/callback-values.test.mjs) defaults, identity, wrong replies, getters, workers, awaited replies and TypeScript.
 - [x] Route a pool worker's callbacks onto the caller's JS thread. Preserve order and wake waiting workers on shutdown.
 
 The [native tests](test/native.test.mjs) cover cancellation and listener cleanup. The [callback](test/callbacks.test.mjs) and [worker callback](test/worker-callbacks.test.mjs) tests exercise replies, failures, concurrency and termination.

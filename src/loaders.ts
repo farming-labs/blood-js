@@ -212,7 +212,8 @@ function declaration(type: BloodType): string {
 function completeResults(mod: BloodModule): BloodModule {
   const partial = new Set<string>()
   function defaults(type: BloodType): boolean {
-    if (typeof type === "string" || type.kind === "callback") return false
+    if (typeof type === "string") return false
+    if (type.kind === "callback") return defaults(type.result)
     if (type.kind === "option") return defaults(type.inner)
     if (type.kind === "list") return defaults(type.element)
     if (type.kind === "enum" || type.kind === "class") return false
@@ -224,7 +225,9 @@ function completeResults(mod: BloodModule): BloodModule {
   }
   function complete<T extends BloodType>(type: T): T
   function complete(type: BloodType): BloodType {
-    if (typeof type === "string" || type.kind === "callback") return type
+    if (typeof type === "string") return type
+    // Blood supplies the arguments of a callback, and JavaScript supplies its result.
+    if (type.kind === "callback") return { ...type, params: type.params.map(complete) }
     if (type.kind === "option") return { ...type, inner: complete(type.inner) }
     if (type.kind === "list") return { ...type, element: complete(type.element) }
     if (type.kind === "enum" || type.kind === "class") return type
@@ -246,6 +249,11 @@ function completeResults(mod: BloodModule): BloodModule {
     ...mod,
     functions: mod.functions.map((fn) => ({
       ...fn,
+      params: fn.params.map((param) =>
+        typeof param.type === "object" && param.type.kind === "callback"
+          ? { ...param, type: complete(param.type) }
+          : param,
+      ),
       result: complete(fn.result),
       ...(fn.fault && { fault: complete(fn.fault) }),
     })),
@@ -382,7 +390,11 @@ function declarations(mod: BloodModule, wasm = false, asyncNames?: ReadonlySet<s
         "$JsonValue",
         "export type $JsonValue = null | boolean | number | string | $JsonValue[] | { [key: string]: $JsonValue }\n",
       )
-    if (typeof type === "string" || type.kind === "callback" || type.kind === "class") return
+    if (typeof type === "string" || type.kind === "class") return
+    if (type.kind === "callback") {
+      for (const part of [...type.params, type.result]) collect(part)
+      return
+    }
     if (type.kind === "option") return collect(type.inner)
     if (type.kind === "list") {
       collect(type.element)

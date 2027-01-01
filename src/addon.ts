@@ -1,6 +1,5 @@
 import {
   binding,
-  callbackScalar,
   canBorrowInputs,
   classes,
   constructorOf,
@@ -9,7 +8,6 @@ import {
   type Numeric,
   direct,
   numeric,
-  isOpaque,
   scalarCType,
   type Shape,
   type EnumType,
@@ -80,45 +78,95 @@ function listSpec(value: Shape, fallback = false): string {
   return start + value.type + " }"
 }
 
-function callbackBridge({ symbol, params, result }: NonNullable<Leaf["callback"]>) {
-  const args = params.flatMap((t, i) =>
-    t === "str" || t === "[u8]"
-      ? [`const uint8_t *a${i}`, `size_t len${i}`]
-      : [`${scalarCType(callbackScalar(t))} a${i}`],
+// Values that convert in one step. `values` is the table of JavaScript values of this call.
+function makeValue(
+  value: Leaf,
+  item: string,
+  values: () => string,
+  list: (value: Shape) => string,
+) {
+  const { type, element, enumeration } = value
+  const items = value.encoded ?? (value.list && { ...value, optional: false })
+  if (items) return `bj_make_list(env, ${item}, ${list(items)}, ${values()})`
+  if (value.opaque) return `bj_make_opaque(env, ${values()}, ${item}, BJ_${value.opaque})`
+  if (value.reference) return `bj_reference_value(env, ${item})`
+  if (value.date) return `bj_make_date(env, ${item})`
+  if (value.json) return `bj_make_json(env, ${item})`
+  if (value.view === "Uint8ClampedArray")
+    return `bj_make_array(env, ${item}, napi_uint8_clamped_array, 1)`
+  if (value.view) return `bj_make_buffer(env, ${item}, ${value.view === "DataView"})`
+  if (value.encoding && value.encoding !== "path")
+    return `bj_make_units(env, ${item}, ${value.encoding === "utf16"})`
+  if (element) {
+    const [c, , kind] = numeric[element]
+    return `bj_make_array(env, ${item}, ${kind}, sizeof(${c}))`
+  }
+  if (enumeration) return `bj_make_enum(env, ${item}, ${choices(enumeration)})`
+  return `bj_make_${type}(env, ${item})`
+}
+
+function readValue(
+  value: Leaf,
+  source: string,
+  path: string,
+  target: string,
+  values: () => string,
+  list: (value: Shape) => string,
+) {
+  const { type, element, enumeration } = value
+  const params = `env, ${source}, "${path}", ${target}`
+  const items = value.encoded ?? (value.list && { ...value, optional: false })
+  if (items) return `bj_read_list(${params}, ${list(items)}, ${values()})`
+  if (value.opaque) return `bj_read_opaque(${params}, ${values()}, BJ_${value.opaque})`
+  if (value.reference) return `bj_read_reference(env, ${source}, ${values()}, ${target})`
+  if (value.date) return `bj_read_date(${params})`
+  if (value.json)
+    return `bj_read_json(${params}, ${jsonKind(value.json.element)}, ${value.json.depth})`
+  if (value.encoding === "path") return `bj_read_path(${params})`
+  if (value.encoding) return `bj_read_units(${params}, ${value.encoding === "utf16"})`
+  if (element) {
+    const [c, js, kind] = numeric[element]
+    return `bj_read_array(${params}, ${kind}, sizeof(${c}), "a ${js}")`
+  }
+  if (enumeration) return `bj_read_enum(${params}, ${choices(enumeration)})`
+  return `bj_read_${type}(${params})`
+}
+
+function callbackBridge(
+  { symbol, params, result }: NonNullable<Leaf["callback"]>,
+  list: (value: Shape) => string,
+) {
+  const args = params.flatMap((p, i) =>
+    direct(p)
+      ? [`${scalarCType(p.type)} a${i}`]
+      : [`const ${p.element ? numeric[p.element][0] : "uint8_t"} *a${i}`, `size_t len${i}`],
   )
-  const bytes = result === "str" || result === "Vec<u8>"
-  const ret = result === "()" ? "void" : bytes ? "uint64_t" : scalarCType(callbackScalar(result))
-  const values = params.map((t, i) => {
+  const unit = result.type === "()"
+  const bytes = !unit && !direct(result)
+  const ret = unit ? "void" : direct(result) ? scalarCType(result.type) : "uint64_t"
+  const table = () => "cb->values"
+  const values = params.map((p, i) => {
     const view = `(bj_bytes){.data = (void *)frame->a${i}, .len = frame->len${i}}`
-    if (isOpaque(t)) return `bj_make_opaque(env, cb->values, frame->a${i}, BJ_${t})`
-    if (t === "str") return `bj_make_str(env, ${view})`
-    if (t === "[u8]") return `bj_make_array(env, ${view}, napi_uint8_array, 1)`
-    return `bj_make_${t === "JSDate" ? "date" : t}(env, frame->a${i})`
+    return makeValue(p, direct(p) ? `frame->a${i}` : view, table, list)
   })
-  const read =
-    result === "()"
-      ? "true"
-      : isOpaque(result)
-        ? `bj_read_opaque(env, out, "callback result", &frame->result, cb->values, BJ_${result})`
-        : result === "Vec<u8>"
-          ? 'bj_read_array(env, out, "callback result", &cb->reply, napi_uint8_array, 1, "a Uint8Array")'
-          : `bj_read_${result === "JSDate" ? "date" : result}(env, out, "callback result", ${bytes ? "&cb->reply" : "&frame->result"})`
+  const target = bytes ? "&cb->reply" : "&frame->result"
+  const consume = unit ? "true" : readValue(result, "out", "callback result", target, table, list)
   const invoke = `bj_invoke(cb, ${params.length}, ${params.length ? "argv" : "NULL"}, &out)`
   return `typedef struct {
     bj_request request;
     ${args.map((a) => a + ";").join("\n    ")}
-    ${result === "()" || bytes ? "" : ret + " result;"}
+    ${unit || bytes ? "" : ret + " result;"}
 } frame_${symbol};
 
 static bool consume_${symbol}(bj_request *request, napi_value out) {
     ${
-      result === "()"
+      unit
         ? "(void)request; (void)out;"
         : `bj_callback *cb = request->callback;
     napi_env env = cb->env;`
     }
-    ${result !== "()" && !bytes ? `frame_${symbol} *frame = (frame_${symbol} *)request;` : ""}
-    return ${read};
+    ${unit || bytes ? "" : `frame_${symbol} *frame = (frame_${symbol} *)request;`}
+    return ${consume};
 }
 
 static bool deliver_${symbol}(bj_request *request) {
@@ -137,10 +185,10 @@ ${ret} bj_${symbol}(${["uint64_t ctx", ...args].join(", ")}) {
     bj_callback *cb = (bj_callback *)(uintptr_t)ctx;
     frame_${symbol} frame = {
         .request = { .callback = cb, .invoke = deliver_${symbol}, .consume = consume_${symbol} },
-        ${params.map((t, i) => `.a${i} = a${i},` + (t === "str" || t === "[u8]" ? ` .len${i} = len${i},` : "")).join("\n        ")}
+        ${params.map((p, i) => `.a${i} = a${i},` + (direct(p) ? "" : ` .len${i} = len${i},`)).join("\n        ")}
     };
     cb->failed = !(cb->send ? cb->send(&frame.request) : frame.request.invoke(&frame.request));
-    ${result === "()" ? "" : bytes ? "return cb->reply.len;" : "return frame.result;"}
+    ${unit ? "" : bytes ? "return cb->reply.len;" : "return frame.result;"}
 }`
 }
 
@@ -152,8 +200,8 @@ function renderFunction(
   lists: Map<string, string>,
   snapshots: Set<Numeric>,
 ): string {
-  function list(value: Leaf) {
-    const spec = listSpec({ ...value, optional: false })
+  function list(value: Shape) {
+    const spec = listSpec(value)
     if (!lists.has(spec)) lists.set(spec, "bj_list_" + lists.size)
     return "&" + lists.get(spec)
   }
@@ -261,19 +309,19 @@ function renderFunction(
       }
       return
     }
-    const { type, element, enumeration } = value
+    const { type, element } = value
     if (value.callback) {
+      const { symbol, params, result } = value.callback
       const ref = field("bj_callback")
       borrowed.push(ref + ".failed")
-      if (value.callback.result === "str" || value.callback.result === "Vec<u8>")
-        cleanup.push(`free(${ref}.reply.data);`)
-      bridges.set(value.callback.symbol, callbackBridge(value.callback))
+      if (result.type === "str" || result.type === "array") cleanup.push(`free(${ref}.reply.data);`)
+      bridges.set(symbol, callbackBridge(value.callback, list))
       checks.push(
         async
           ? `bj_worker_callback(env, ${source}, "${path}", &${ref}, &call->task.channel, ${!!value.callback.awaited})`
           : `bj_read_callback(env, ${source}, "${path}", &${ref})`,
       )
-      if (value.callback.params.some(isOpaque) || isOpaque(value.callback.result))
+      if ([...params, result].some((v) => v.encoded || v.opaque || v.reference))
         checks.push(`((${ref}.values = ${table()}), true)`)
       args.push(`(uint64_t)(uintptr_t)&${ref}`)
       return
@@ -297,14 +345,7 @@ function renderFunction(
     const ref = field(bytes ? "bj_bytes" : scalarCType(type))
     const snapshot = !canBorrow && snapshotElement(value)
     const params = `env, ${source}, "${path}", &${snapshot ? "view" : ref}`
-    let read = value.opaque
-      ? `bj_read_opaque(${params}, ${table()}, BJ_${value.opaque})`
-      : `bj_read_${type}(${params})`
-    if (value.date) read = `bj_read_date(${params})`
-    if (value.reference) read = `bj_read_reference(env, ${source}, ${table()}, &${ref})`
-    if (value.json)
-      read = `bj_read_json(${params}, ${jsonKind(value.json.element)}, ${value.json.depth})`
-    if (value.list) read = `bj_read_list(${params}, ${list(value)}, ${table()})`
+    let check = readValue(value, source, path, "&" + ref, table, list)
     // Capture the view before another argument can reenter JavaScript.
     const borrow = canBorrow && element
     const privateSlice =
@@ -315,19 +356,19 @@ function renderFunction(
     if (local) {
       localStrings++
       fields.push(`char ${ref}_utf8[BJ_LOCAL_STR_CAPACITY];`)
-      read = `bj_read_local_str(${params}, ${ref}_utf8)`
+      check = `bj_read_local_str(${params}, ${ref}_utf8)`
     }
-    if (element) {
+    if (element && !value.encoding) {
       const reader = borrow || snapshot || privateSlice ? "borrow" : "read"
       const [c, js, kind] = numeric[element]
       if (value.view === "ArrayBuffer" || value.view === "DataView")
-        read = `bj_borrow_buffer(${params}, ${value.view === "DataView"})`
+        check = `bj_borrow_buffer(${params}, ${value.view === "DataView"})`
       else if (value.view === "Uint8ClampedArray")
-        read = `bj_${reader}_array(${params}, napi_uint8_clamped_array, 1, "a Uint8ClampedArray")`
-      else read = `bj_${reader}_array(${params}, ${kind}, sizeof(${c}), "a ${js}")`
+        check = `bj_${reader}_array(${params}, napi_uint8_clamped_array, 1, "a Uint8ClampedArray")`
+      else check = `bj_${reader}_array(${params}, ${kind}, sizeof(${c}), "a ${js}")`
       if (privateSlice) {
         const input = field("bj_slice")
-        read = `(${read} && bj_capture_slice(env, &${ref}, sizeof(${c}), &${input}, &${sliceResult}))`
+        check = `(${check} && bj_capture_slice(env, &${ref}, sizeof(${c}), &${input}, &${sliceResult}))`
         cleanup.push(`bj_release_vector(&${input}.storage, bj_finalize_slice);`)
       }
     }
@@ -336,22 +377,16 @@ function renderFunction(
       captureView = true
       snapshots.add(snapshot)
       handle = field("uint64_t")
-      read = `(${read} && bj_capture_${snapshot}(env, view, &${ref}, &${handle}))`
+      check = `(${check} && bj_capture_${snapshot}(env, view, &${ref}, &${handle}))`
       cleanup.push(`if (${handle}) bj_vector_drop_${snapshot}(${handle});`)
     }
-    if (value.encoding)
-      read =
-        value.encoding === "path"
-          ? `bj_read_path(${params})`
-          : `bj_read_units(${params}, ${value.encoding === "utf16"})`
-    if (enumeration) read = `bj_read_enum(${params}, ${choices(enumeration)})`
     if (value.optional) {
       const present = field("bool")
       checks.push(`bj_present(env, ${source}, &${present})`)
-      read = `(!${present} || ${read})`
+      check = `(!${present} || ${check})`
       args.push(present)
     }
-    checks.push(read)
+    checks.push(check)
     if (borrow) {
       const range = `${ref}, sizeof(${numeric[element][0]})`
       for (const other of slices)
@@ -406,7 +441,7 @@ function renderFunction(
       const keys = strings(value.fields.map((f) => f.name))
       return `bj_group_result(env, ${value.kind === "tuple"}, ${values.length}, ${keys}, (napi_value[]){${values.join(", ")}})`
     }
-    const { type, element, enumeration } = value
+    const { type, element } = value
     if (type === "()") return "bj_make_void(env)"
     if (root && fn.externalElement) {
       const [c, , kind] = numeric[fn.externalElement]
@@ -441,11 +476,7 @@ function renderFunction(
     const ref = simple ? field(scalarCType(value.type)) : slot(bytes)
     if (simple) directResult = ref
     const item = simple ? ref : ref + "." + (bytes ? "bytes" : type === "bool" ? "flag" : type)
-    let result = value.opaque
-      ? `bj_make_opaque(env, ${table()}, ${item}, BJ_${value.opaque})`
-      : `bj_make_${type}(env, ${item})`
-    if (value.date) result = `bj_make_date(env, ${item})`
-    if (value.reference) result = `bj_reference_value(env, ${item})`
+    let result = makeValue(value, item, table, list)
     if (value.instance) {
       const { name, optional } = value.instance
       const args = `&${item}, &bj_type_${name}`
@@ -454,20 +485,6 @@ function renderFunction(
       // Drop state that no instance took.
       cleanup.push(`if (${item}) bj_drop_${name}(${item});`)
     }
-    if (value.json) result = `bj_make_json(env, ${item})`
-    if (value.list) result = `bj_make_list(env, ${item}, ${list(value)}, ${table()})`
-    if (element) {
-      const [c, , kind] = numeric[element]
-      result = `bj_make_array(env, ${item}, ${kind}, sizeof(${c}))`
-    }
-    if (value.view)
-      result =
-        value.view === "Uint8ClampedArray"
-          ? `bj_make_array(env, ${item}, napi_uint8_clamped_array, 1)`
-          : `bj_make_buffer(env, ${item}, ${value.view === "DataView"})`
-    if (value.encoding && value.encoding !== "path")
-      result = `bj_make_units(env, ${item}, ${value.encoding === "utf16"})`
-    if (enumeration) result = `bj_make_enum(env, ${item}, ${choices(enumeration)})`
     return value.optional ? `${ref}.missing ? bj_make_null(env) : ${result}` : result
   }
   let convert = output(fn.result, true)
@@ -586,9 +603,15 @@ export function renderAddon(
     ...(mod.functions.some((fn) => fn.eager) ? ["#define BJ_EAGER_SLICES"] : []),
     ...(slices.length ? ['#include "snapshot.h"', ...slices] : []),
   ].join("\n")
+  const encodings = [
+    ...(mod.references ? ['#include "reference.h"'] : []),
+    ...(lists.size ? ['#include "lists.h"'] : []),
+    ...Array.from(lists, ([spec, name]) => `static const bj_list_spec ${name} = ${spec};`),
+  ].join("\n")
   if (mode === "imports")
     return `#include "runtime.h"
 #include "opaque.h"
+${encodings}
 #include "callback.h"
 ${external ? "#define BJ_IMPORTS_ONLY\n" + external : ""}
 ${imports}
@@ -658,9 +681,7 @@ ${imports}
 #include "opaque.h"
 #include "text.h"
 ${external}
-${mod.references ? '#include "reference.h"' : ""}
-${lists.size ? '#include "lists.h"' : ""}
-${Array.from(lists, ([spec, name]) => `static const bj_list_spec ${name} = ${spec};`).join("\n")}
+${encodings}
 ${owners.length ? '#include "class.h"' : ""}
 ${classTypes.join("\n")}
 ${asyncNames.size ? '#include "async.h"' : ""}

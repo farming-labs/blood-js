@@ -863,7 +863,8 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
           fields.push({ name: String(fields.length), type: type(position, depth) })
         } while (take(",") && peek() !== ")")
         expect(")")
-        if (fields.length < 2) fail(start, "A tuple needs at least two fields.")
+        if (fields.length < 2 && !(position === "parameter" && peek() === "->"))
+          fail(start, "A tuple needs at least two fields.")
         return { kind: "tuple", fields }
       }
       default:
@@ -1070,6 +1071,8 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       if (params.some((p) => p.name === param))
         fail(paramStart, `Duplicate parameter '${param}'. Rename it.`)
       expect(":")
+      // Parentheses list the arguments of a callback. A tuple is one argument.
+      const listed = peek() === "("
       let input = type("parameter", 0, params)
       if (take("->")) {
         if (tasks)
@@ -1077,32 +1080,19 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         const args =
           input === "()"
             ? []
-            : typeof input === "object" && input.kind === "tuple"
+            : listed && typeof input === "object" && input.kind === "tuple"
               ? input.fields.map((f) => f.type)
               : [input]
-        const output = type("return")
-        if (
-          !args.every(
-            (t) => t === "str" || t === "[u8]" || t === "JSDate" || isOpaque(t) || isScalar(t),
-          )
-        )
-          return fail(
-            paramStart,
-            "Use scalars, str, [u8], JSDate, JSValue or a typed JavaScript slot for callback arguments.",
-          )
-        if (
-          output !== "()" &&
-          output !== "str" &&
-          output !== "Vec<u8>" &&
-          output !== "JSDate" &&
-          !isOpaque(output) &&
-          !isScalar(output)
-        )
-          return fail(
-            paramStart,
-            "Return a scalar, str, Vec<u8>, JSDate, JSValue, a typed JavaScript slot or () from a JavaScript callback.",
-          )
-        input = { kind: "callback", params: args, result: output, ...(awaited && { awaited }) }
+        const result = type("return")
+        for (const t of [...args, result]) {
+          if (typeof t === "object" && t.kind === "class")
+            fail(
+              paramStart,
+              `Use a record instead of '${nameOf(t, true)}' in this callback. An instance cannot cross it.`,
+            )
+          if (t === "FilePath") fail(paramStart, "Use str for a path in a callback.")
+        }
+        input = { kind: "callback", params: args, result, ...(awaited && { awaited }) }
       }
       const instance =
         typeof input === "object" && input.kind === "class" && !input.optional ? input : undefined

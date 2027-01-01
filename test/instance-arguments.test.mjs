@@ -458,7 +458,10 @@ pub fn Moved.new() -> Moved { Moved { n: 1 } }
   assert.throws(() => parse("pub struct Row { pub plain: Plain }\npub fn read(row: Row) { }"), {
     message: /'Plain' is a class\./,
   })
-  assert.throws(() => parse("pub fn read(run: Plain -> i32) { }"), /callback arguments/)
+  assert.throws(
+    () => parse("pub fn read(run: Plain -> i32) { }"),
+    /Use a record instead of 'Plain' in this callback\./,
+  )
   assert.throws(() => parse("pub fn read(run: i32 -> Plain) { }"), /'Plain' is a class\./)
   assert.throws(() => parse("pub fn read(mut plain: Option<Plain>) { }"), /Use mut only on/)
   assert.throws(() => parse("pub fn read(move plain: Plain) { }"), /Use `move` on/)

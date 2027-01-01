@@ -65,17 +65,11 @@ export type BloodType =
   | { kind: "option"; inner: RecordType | TupleType | EnumType | TaggedType }
   | CallbackType
 
-type CallbackScalar = ScalarType | OpaqueType | "JSDate"
-
-export function callbackScalar(type: CallbackScalar): ScalarType {
-  return isOpaque(type) ? "u64" : type === "JSDate" ? "i64" : type
-}
-
 export interface CallbackType {
   awaited?: boolean
   kind: "callback"
-  params: (CallbackScalar | "str" | "[u8]")[]
-  result: CallbackScalar | "()" | "str" | "Vec<u8>"
+  params: BloodType[]
+  result: BloodType
 }
 
 // A type, a field or a variant can have another name in JavaScript.
@@ -220,7 +214,9 @@ export type Leaf = {
   collection?: Collection
   instance?: ClassType
   enumeration?: EnumType
-  callback?: CallbackType & { symbol: string }
+  callback?: { awaited?: boolean; symbol: string; params: Leaf[]; result: Leaf }
+  // A value in the encoding of a list element, which fits in one argument.
+  encoded?: Shape
 }
 export type Shape =
   | Leaf
@@ -262,6 +258,37 @@ export function nameOf({ name, bloodName }: Named, blood: boolean) {
   return (blood && bloodName) || name
 }
 
+// A name for the linker. The length in front of a public type tells it from the words around it.
+function symbolOf(type: BloodType): string {
+  if (type === "()") return "void"
+  if (type === "[u8]" || type === "Vec<u8>") return "bytes"
+  if (typeof type === "string") return type.replace("[", "slice_").match(/\w+/g)!.join("_")
+  switch (type.kind) {
+    case "option":
+      return "Option_" + symbolOf(type.inner)
+    case "list":
+      return `${type.optional ? "Option_" : ""}${type.collection ?? "Vec"}_${symbolOf(type.element)}`
+    case "tuple":
+      return [`tuple${type.fields.length}`, ...type.fields.map((f) => symbolOf(f.type))].join("_")
+    case "callback":
+      return ["invoke", ...type.params.map(symbolOf), "to", symbolOf(type.result)].join("_")
+    default: {
+      const name = nameOf(type, true)
+      return name.length + name
+    }
+  }
+}
+
+// Scalars, text and numeric slices cross a callback as they are. Encode a value with more parts.
+function callbackValue(type: BloodType, reply: boolean, blood: boolean): Leaf {
+  const value = shape(type, reply, blood)
+  const plain =
+    value.kind === "leaf" &&
+    !(value.optional || value.list || value.json || value.encoding || value.view) &&
+    !(reply && value.element && value.element !== "u8")
+  return plain ? value : { kind: "leaf", type: "str", optional: false, encoded: value }
+}
+
 // An argument can leave out fields with a default. Blood always returns every field.
 export function shape(type: BloodType, argument = false, blood = false): Shape {
   if (typeof type === "object") {
@@ -293,13 +320,10 @@ export function shape(type: BloodType, argument = false, blood = false): Shape {
         type: "u64",
         optional: false,
         callback: {
-          ...type,
-          symbol: [
-            "invoke",
-            ...type.params.map((p) => (p === "[u8]" ? "bytes" : p)),
-            "to",
-            type.result === "()" ? "void" : type.result === "Vec<u8>" ? "bytes" : type.result,
-          ].join("_"),
+          ...(type.awaited && { awaited: true }),
+          symbol: symbolOf(type),
+          params: type.params.map((p) => callbackValue(p, false, blood)),
+          result: callbackValue(type.result, true, blood),
         },
       }
     if (type.kind === "tagged") {

@@ -1,10 +1,8 @@
 import {
   binding,
   nameOf,
-  callbackScalar,
   canBorrowInputs,
   direct,
-  isOpaque,
   classes,
   externalElements,
   snapshotElement,
@@ -12,6 +10,7 @@ import {
   type Binding,
   type BloodModule,
   type ClassType,
+  type Leaf,
   type Shape,
   type ScalarType,
 } from "./types.js"
@@ -21,6 +20,10 @@ type Imports = Map<string, string>
 
 function zero(type: ScalarType) {
   return type === "bool" ? "false" : "0" + type
+}
+
+function wireType({ type, element }: Leaf) {
+  return type === "str" ? "[u8]" : type === "array" ? `[${element}]` : type
 }
 
 function wrapper(
@@ -42,15 +45,19 @@ function wrapper(
     return prefix + label + serial++
   }
 
-  function list(value: Extract<Shape, { kind: "leaf" }>, decode: boolean) {
-    const key = (decode ? "read" : "write") + listType({ ...value, optional: false }, namespace)
+  function codec(value: Shape, decode: boolean) {
+    const key = (decode ? "read" : "write") + listType(value, namespace)
     let helper = lists.get(key)
     if (!helper) {
       const name = "blood_js_list_" + lists.size
-      helper = { name, source: listHelper(name, { ...value, optional: false }, namespace, decode) }
+      helper = { name, source: listHelper(name, value, namespace, decode) }
       lists.set(key, helper)
     }
     return helper.name
+  }
+  // The caller handles a missing list, so the encoding always has one.
+  function list(value: Leaf, decode: boolean) {
+    return codec({ ...value, optional: false }, decode)
   }
 
   // Statements for a value that JavaScript can leave out.
@@ -105,48 +112,35 @@ function wrapper(
       const { symbol, params: domain, result } = value.callback
       const ctx = context()
       const vars = domain.map(() => local("param"))
-      const args = [
-        "context: u64",
-        ...domain.map(
-          (t, i) => "arg" + i + ": " + (t === "str" || t === "[u8]" ? "[u8]" : callbackScalar(t)),
-        ),
-      ]
-      const bytes = result === "str" || result === "Vec<u8>"
-      callbacks.set(
-        symbol,
-        `(${args.join(", ")})${result === "()" ? "" : " -> " + (bytes ? "u64" : callbackScalar(result))}`,
-      )
+      const args = ["context: u64", ...domain.map((p, i) => `arg${i}: ${wireType(p)}`)]
+      const unit = result.type === "()"
+      const bytes = result.type === "str" || result.type === "array"
+      const returns = unit ? "" : " -> " + (bytes ? "u64" : result.type)
+      callbacks.set(symbol, `(${args.join(", ")})${returns}`)
       const block = vars.join(", ")
-      const wire = vars.map((v, i) =>
-        isOpaque(domain[i]) ? v + ".slot" : domain[i] === "JSDate" ? v + ".milliseconds" : v,
-      )
+      const wire = vars.map((v, i) => wireValue(domain[i]!, v))
       const invoke = `BloodJsInput.${symbol}(${[ctx, ...wire].join(", ")})`
       const verify = `assert BloodJsInput.ok(${ctx})`
-      if (bytes) {
-        callbacks.set("copy_reply", "(context: u64, mut data: [u8]) -> bool")
-        const value =
-          result === "str" ? 'std.bytes.to_str(reply) catch { _ => { assert false; "" } }' : "reply"
-        return `{ ${block} => let size = ${invoke}; ${verify}; let reply = std.Vec.zeroed_u8(size); assert BloodJsInput.copy_reply(${ctx}, mut reply); ${value} }`
-      }
-      if (result === "JSDate")
-        return `{ ${block} => let v = ${invoke}; ${verify}; ${namespace}.JSDate { milliseconds: v } }`
-      if (isOpaque(result))
-        return `{ ${block} => let v = ${invoke}; ${verify}; ${namespace}.${result} { slot: v } }`
-      return result === "()"
-        ? `{ ${block} => ${invoke}; ${verify} }`
-        : `{ ${block} => let v = ${invoke}; ${verify}; v }`
+      if (unit) return `{ ${block} => ${invoke}; ${verify} }`
+      const raw = local("raw")
+      if (!bytes) return `{ ${block} => let ${raw} = ${invoke}; ${verify}; ${typed(result, raw)} }`
+      callbacks.set("copy_reply", "(context: u64, mut data: [u8]) -> bool")
+      const reply = local("reply")
+      const decoded = result.encoded
+        ? `${codec(result.encoded, true)}(${reply})`
+        : result.type === "str"
+          ? `std.bytes.to_str(${reply}) catch { _ => { assert false; "" } }`
+          : reply
+      return `{ ${block} => let ${raw} = ${invoke}; ${verify}; let ${reply} = std.Vec.zeroed_u8(${raw}); assert BloodJsInput.copy_reply(${ctx}, mut ${reply}); ${decoded} }`
     }
     if (value.instance) return borrow(value.instance)
     const present = local("present")
     if (value.optional) params.push(present + ": bool")
     const arg = local("arg")
-    const { type, element, enumeration } = value
-    const wireType = type === "str" ? "[u8]" : type === "array" ? `[${element}]` : type
-    params.push(`${mutable ? "mut " : ""}${arg}: ${wireType}`)
+    const { type } = value
+    params.push(`${mutable ? "mut " : ""}${arg}: ${wireType(value)}`)
     if (mutable) return `mut ${arg}`
-    if (value.reference) return `${namespace}.JSReference { slot: ${arg} }`
-    if (value.opaque) return `${namespace}.${value.opaque} { slot: ${arg} }`
-    let expression = arg
+    let expression = typed(value, arg)
     if (value.list) {
       expression = `${list(value, true)}(${arg})`
     } else if (value.json) {
@@ -165,12 +159,7 @@ function wrapper(
         params.push(`mut ${handle}: u64`)
         expression = `blood_js_take_${snapshot}(${arg}, mut ${handle})`
       } else expression = `${arg}.to_vec()`
-    } else if (enumeration) {
-      const name = namespace + "." + enumeration.name
-      const variants = enumeration.variants.map((variant, i) => `${i} => ${name}.${variant}`)
-      expression = `match ${arg} { ${variants.join(", ")}, _ => { assert false; ${name}.${enumeration.variants[0]} } }`
     }
-    if (value.date) expression = `${namespace}.JSDate { milliseconds: ${arg} }`
     if (value.view) return `${namespace}.${value.view} { bytes: ${expression} }`
     if (value.encoding === "path") return `${namespace}.FilePath { text: ${expression} }`
     if (value.encoding === "utf16") return `${namespace}.UTF16String { units: ${expression} }`
@@ -184,6 +173,17 @@ function wrapper(
       expression = option
     }
     return expression
+  }
+
+  // The value that a single number stands for.
+  function typed({ reference, opaque, date, enumeration }: Leaf, raw: string) {
+    if (reference) return `${namespace}.JSReference { slot: ${raw} }`
+    if (opaque) return `${namespace}.${opaque} { slot: ${raw} }`
+    if (date) return `${namespace}.JSDate { milliseconds: ${raw} }`
+    if (!enumeration) return raw
+    const name = namespace + "." + enumeration.name
+    const variants = enumeration.variants.map((variant, i) => `${i} => ${name}.${variant}`)
+    return `match ${raw} { ${variants.join(", ")}, _ => { assert false; ${name}.${enumeration.variants[0]} } }`
   }
 
   interface Loan {
@@ -300,6 +300,7 @@ function wrapper(
   }
 
   function wireValue(value: Shape, expr: string) {
+    if (value.kind === "leaf" && value.encoded) return `${codec(value.encoded, false)}(${expr})`
     if (value.kind === "leaf" && value.date) return expr + ".milliseconds"
     if (value.kind === "leaf" && (value.opaque || value.reference)) return expr + ".slot"
     if (value.kind !== "leaf" || !value.enumeration) return expr

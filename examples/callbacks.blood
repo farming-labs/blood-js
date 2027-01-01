@@ -22,3 +22,26 @@ pub fn decorate(text: str, label: (str, i32) -> str) -> str {
 pub fn transform_bytes(bytes: [u8], transform: [u8] -> Vec<u8>) -> Vec<u8> {
     transform(bytes)
 }
+
+pub struct Candidate {
+    pub path: str
+    pub index: u32
+    pub total: u32
+}
+
+pub enum Choice { Keep, Rename { to: str }, Skip }
+
+/// Ask JavaScript about each file and return the names to use.
+pub fn plan(paths: Vec<str>, choose: Candidate -> Choice) -> Vec<str> {
+    let names = std.Vec.new<str>()
+    let total = paths.len().to_u32()
+    for path in paths {
+        let index = names.len().to_u32()
+        match choose(Candidate { path: path.clone(), index, total }) {
+            .Keep => { names.push(path.clone()) },
+            .Rename { to } => { names.push(to) },
+            .Skip => {},
+        }
+    }
+    names
+}

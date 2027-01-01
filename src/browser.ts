@@ -172,9 +172,6 @@ const slotTypes: Record<OpaqueType, [string, (value: unknown) => boolean]> = {
   JSNull: ["null", (value) => value === null],
   JSUndefined: ["undefined", (value) => value === undefined],
 }
-function isOpaque(type: string): type is OpaqueType {
-  return Object.hasOwn(slotTypes, type)
-}
 function checkOpaque(value: unknown, kind: OpaqueType, path?: string) {
   if (kind === "JSValue") return
   const [expected, accepts] = slotTypes[kind]
@@ -356,8 +353,8 @@ function input(value: unknown, spec: Shape, name: string, args: Input[], refs: H
     args.push({ data: new Uint8Array(units.buffer), length: units.length })
     return
   }
-  if (spec.list) {
-    args.push(encodeList(value, spec, name, refs))
+  if (spec.encoded || spec.list) {
+    args.push(encodeList(value, spec.encoded ?? { ...spec, optional: false }, name, refs))
     return
   }
   if (spec.json) value = encodeJson(value, spec.json, name)
@@ -367,7 +364,6 @@ function input(value: unknown, spec: Shape, name: string, args: Input[], refs: H
 }
 
 const dateTime = Date.prototype.getTime
-const dateSpec: Leaf = { kind: "leaf", type: "i64", date: true, optional: false }
 const textSpec: Leaf = { kind: "leaf", type: "str", optional: false }
 
 function scalar(value: unknown, spec: Leaf, name: string): Scalar {
@@ -425,7 +421,7 @@ function setItems(value: unknown, name: string): unknown[] {
   return Array.from(items)
 }
 
-function encodeList(value: unknown, list: Leaf, name: string, refs: Handles): Bytes {
+function encodeList(value: unknown, list: Shape, name: string, refs: Handles): Bytes {
   let buffer = new Uint8Array(128)
   let used = 0
   function append(bytes: Uint8Array) {
@@ -511,11 +507,11 @@ function encodeList(value: unknown, list: Leaf, name: string, refs: Handles): By
       number(spec.type === "bool" ? "u8" : spec.type, scalar(value, spec, path))
     }
   }
-  rows(value, list, name)
+  write(value, list, name)
   return { data: buffer.subarray(0, used), length: used }
 }
 
-function decodeList(data: Uint8Array, list: Leaf, refs: Handles): unknown {
+function decodeList(data: Uint8Array, list: Shape, refs: Handles): unknown {
   let offset = 0
   function take(size: number) {
     if (size > data.length - offset) throw new RangeError("Blood returned a truncated vector.")
@@ -561,16 +557,21 @@ function decodeList(data: Uint8Array, list: Leaf, refs: Handles): unknown {
     const ctor = views[spec.element ?? (spec.type === "bool" ? "u8" : (spec.type as Numeric))]
     const bytes = take((spec.element ? count() : 1) * ctor.BYTES_PER_ELEMENT)
     const values = new ctor(bytes.slice().buffer)
-    if (spec.reference) return refs.references!.resolve(values[0] as bigint)
-    if (spec.opaque) return lookup(refs, values[0] as bigint, spec.opaque)
-    return result(spec.element ? values : values[0], spec)
+    return output(spec.element ? values : values[0], spec, refs)
   }
-  const out = rows(list)
+  const out = read(list)
   if (offset !== data.length) throw new RangeError("Blood returned extra vector bytes.")
   return out
 }
 
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
+
+function output(value: unknown, spec: Leaf, refs: Handles) {
+  if (spec.encoded) return decodeList(value as Uint8Array, spec.encoded, refs)
+  if (spec.reference) return refs.references!.resolve(value as bigint)
+  if (spec.opaque) return lookup(refs, value as bigint, spec.opaque)
+  return result(value, spec)
+}
 
 function result(value: unknown, spec: Leaf) {
   if (value === null || spec.type === "()") return value
@@ -698,43 +699,31 @@ export async function instantiateModule(
     for (const p of fn.params) {
       const cb = p.value.kind === "leaf" ? p.value.callback : undefined
       if (!cb) continue
+      const unit = cb.result.type === "()"
+      // WebAssembly expects a bigint for 64-bit numbers and for the size of a reply.
+      const wide = /^(?:[iu]64|str|array)$/.test(cb.result.type)
       env["bj_" + cb.symbol] = (ctx: bigint, ...args: Scalar[]) => {
         try {
           let index = 0
-          const values = cb.params.map((t) => {
+          const values = cb.params.map((spec) => {
             const n = args[index++]!
-            if (t === "JSDate") return result(n, dateSpec)
-            if (isOpaque(t)) return lookup(handles!, n as bigint, t)
-            if (t === "str" || t === "[u8]") {
-              const len = args[index++] as number
-              const data = new Uint8Array(runtime!.memory.buffer, (n as number) >>> 0, len >>> 0)
-              return t === "str" ? decoder.decode(data) : data.slice()
-            }
-            return result(n, { kind: "leaf", type: t, optional: false })
+            if (spec.type !== "str" && spec.type !== "array") return output(n, spec, handles!)
+            const len = args[index++] as number
+            const ctor = views[spec.element ?? "u8"]
+            const data = new ctor(runtime!.memory.buffer, (n as number) >>> 0, len >>> 0)
+            return output(spec.element ? data.slice() : data, spec, handles!)
           })
           const value = callbacks![Number(ctx)]!(...values)
-          if (cb.result === "()") return
-          if (cb.result === "JSDate") return scalar(value, dateSpec, "callback result")
-          if (isOpaque(cb.result)) return retain(handles!, value, cb.result)
-          if (cb.result === "str" || cb.result === "Vec<u8>") {
-            reply = copyInput(value, "callback result", cb.result === "str" ? "str" : "u8").data
-            return BigInt(reply.byteLength)
-          }
-          return scalar(
-            value,
-            { kind: "leaf", type: cb.result, optional: false },
-            "callback result",
-          )
+          if (unit) return
+          const replies: Input[] = []
+          input(value, cb.result, "callback result", replies, handles!)
+          const answer = replies[0]!
+          if (typeof answer !== "object") return answer
+          reply = answer.data
+          return BigInt(reply.byteLength)
         } catch (cause) {
           thrown = { cause }
-          return cb.result === "i64" ||
-            cb.result === "u64" ||
-            cb.result === "JSDate" ||
-            isOpaque(cb.result) ||
-            cb.result === "str" ||
-            cb.result === "Vec<u8>"
-            ? 0n
-            : 0
+          return wide ? 0n : 0
         }
       }
     }
@@ -782,9 +771,11 @@ export async function instantiateModule(
       }
       const i = contexts.length
       if (!returned) contexts.push(BigInt(i))
-      if (spec.list)
+      if (spec.list) {
+        const list = { ...spec, optional: false }
         return () =>
-          outputs[i] === null ? null : decodeList(outputs[i] as Uint8Array, spec, handles!)
+          outputs[i] === null ? null : decodeList(outputs[i] as Uint8Array, list, handles!)
+      }
       if (spec.reference) return () => references!.resolve(outputs[i] as bigint)
       // A constructor attaches the handle to the object that JavaScript already created.
       if (spec.instance && member?.kind !== "new") {

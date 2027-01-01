@@ -152,6 +152,11 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
       twice: api.twice(40, (x) => x + 1),
       ratio: api.divide(84, 2),
       label: api.decorate("海\0", (s, n) => s + n),
+      plan: api.plan(["a.txt", "b.tmp", "c.md"], ({ path, index, total }) => {
+        if (path.endsWith(".tmp")) return { tag: "Skip" }
+        if (index) return { tag: "Rename", value: { to: `${total}.md` } }
+        return { tag: "Keep" }
+      }),
       bytes: [...api.transformBytes(Uint8Array.of(1, 42, 3), (view) => view.subarray(1, 2))],
       event: api.summarize({ tag: "Update", value: record }),
       record: { ...record, values: Array.from(record.values) },
@@ -191,6 +196,7 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
     twice: 42,
     ratio: 42,
     label: "海\0" + "12",
+    plan: ["a.txt", "3.md"],
     bytes: [42],
     event: { tag: "Message", value: "ሰላም" },
     record: { station: "ሰላም", unit: "Celsius", note: null, values: [1.25, -7.5] },

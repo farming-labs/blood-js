@@ -227,6 +227,7 @@ Use one namespace per standalone file. The binding generator exposes explicit to
 | Enum with data                         | Union                | Tagged by default. Use `@js union` for distinct JavaScript types         |
 | Tuple                                  | Tuple                | Array with matching length, order and types                              |
 | [Class](#keep-state-in-blood)          | Instance             | A whole parameter or result. `Option<T>` adds `null`                     |
+| `T -> R`, `(A, B) -> R`                | Function             | A parameter that [Blood calls](#call-javascript-from-blood)              |
 | `Result<T, E>`, `fails { E }`          | `T`                  | A failure throws or rejects. [Give it a code](#give-each-failure-a-code) |
 | `()`                                   | `undefined`          | Return only                                                              |
 
@@ -486,7 +487,22 @@ console.log(decorate("item", (text, i) => text + i)) // "item12"
 const bytes = transform_bytes(Uint8Array.of(1, 2, 3), (chunk) => chunk.subarray(1))
 ```
 
-Callback arguments can be scalars, `str`, `[u8]`, `JSValue` or [typed slots](typed-values.md). Return a scalar, `str`, `Vec<u8>`, `JSValue`, a typed slot or `()`. Text and bytes are copied in both directions. The addon validates the return value and propagates the original JavaScript exception if the callback throws. The native module stays usable. A thrown callback closes its WebAssembly instance. Use a separate instance for nested WebAssembly calls. Return the answer synchronously unless the function uses `@js await`.
+A callback takes and returns the same values as an exported function, including records, unions, tuples, options, maps and arrays. Here `plan(paths: Vec<str>, choose: Candidate -> Choice)` describes each file in a record, and the reply is a variant of `Choice`.
+
+```js
+import { plan } from "./examples/callbacks.blood"
+
+const names = plan(["a.txt", "b.tmp", "c.md"], ({ path, total }) => {
+  if (path.endsWith(".tmp")) return { tag: "Skip" }
+  if (path.endsWith(".md")) return { tag: "Rename", value: { to: `${total}.md` } }
+  return { tag: "Keep" }
+})
+console.log(names) // ["a.txt", "3.md"]
+```
+
+Each value is copied. The addon checks the reply and names the wrong part, such as `callback result.value.to`. A reply can leave out [fields that have a default](#leave-out-a-value-that-has-a-default). Class instances, other functions and `FilePath` cannot cross a callback.
+
+If the callback throws, the caller gets the original exception. The native module stays usable, but Blood stops inside the function and never frees its local values. Return a value for a failure that you expect to happen often. A thrown callback closes its WebAssembly instance. Use a separate instance for nested WebAssembly calls. Return the answer synchronously unless the function uses `@js await`.
 
 You can select a callback-taking function with `--async`. The Blood call runs in Node's pool. Each callback runs on the JS thread that started the call, in order. The worker waits for each reply. Choose coarse-grained callbacks to avoid a round trip for every element.
 
