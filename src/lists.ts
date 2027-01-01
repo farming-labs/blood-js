@@ -50,6 +50,7 @@ export function listType(value: Shape, namespace: string): string {
   if (value.element) return value.owned === false ? `[${value.element}]` : `Vec<${value.element}>`
   if (value.opaque) return namespace + "." + value.opaque
   if (value.enumeration) return namespace + "." + value.enumeration.name
+  if (value.refined) return namespace + "." + value.refined.name
   if (value.instance) {
     const name = namespace + "." + value.instance.name
     return value.instance.optional ? `Option<${name}>` : name
@@ -207,9 +208,9 @@ export function listHelper(
       )
     }
     if (v.opaque) return bind(`${namespace}.${v.opaque} { slot: ${number("u64")} }`)
-    if (v.type === "bool") return bind(number("u8") + " != 0u8")
     if (v.type === "array" || v.type === "()") throw new TypeError("Expected a numeric field.")
-    return number(v.type)
+    const raw = v.type === "bool" ? bind(number("u8") + " != 0u8") : number(v.type)
+    return v.refined ? bind(`${namespace}.${v.refined.name}(${raw})`) : raw
   }
   function put(kind: Numeric, expr: string) {
     const tag = "u" + kind.slice(1)

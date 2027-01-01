@@ -30,6 +30,16 @@ static inline bool bj_ok(napi_env env, napi_status status) {
     return false;
 }
 
+// Blood keeps the trap of the last call on each thread. Its header can arrive after this one.
+int32_t blood_last_trap_code(void);
+const char *blood_last_trap_msg(void);
+
+static inline bool bj_trapped(napi_env env) {
+    if (blood_last_trap_code() == 0) return false;
+    napi_throw_error(env, "ERR_BLOOD_TRAP", blood_last_trap_msg());
+    return true;
+}
+
 static inline bool bj_builtin(napi_env env, const char *name, napi_value *ctor) {
     napi_value global;
     return bj_ok(env, napi_get_global(env, &global)) &&
@@ -212,6 +222,18 @@ static inline bool bj_read_u64(napi_env env, napi_value value, const char *name,
     return lossless || bj_invalid(env, name, "an unsigned 64-bit bigint", true);
 }
 
+// Read a value and ask Blood whether it satisfies the rule of its type.
+#define BJ_RULE(tag, type, base, expected)                                              \
+    static BJ_OUTLINE bool bj_checked_##tag(napi_env env, napi_value value,              \
+                                            const char *name, void *out) {              \
+        type n;                                                                         \
+        if (!bj_read_##base(env, value, name, &n)) return false;                         \
+        bool valid = bj_rule_##tag(n);                                                  \
+        if (bj_trapped(env)) return false;                                              \
+        memcpy(out, &n, sizeof(n));                                                     \
+        return valid || bj_invalid(env, name, expected, true);                          \
+    }
+
 static inline bool bj_oom(napi_env env) {
     napi_throw_error(env, "ERR_BLOOD_MEMORY", "The native call ran out of memory.");
     return false;
@@ -301,10 +323,7 @@ static inline bool bj_copy_array(napi_env env, bj_bytes view, size_t width, bj_b
                                  uint64_t *owner) {                                           \
         if (!view.len) return true;                                                          \
         *owner = bj_snapshot_##tag(view.data, view.len);                                      \
-        if (blood_last_trap_code() != 0) {                                                   \
-            napi_throw_error(env, "ERR_BLOOD_TRAP", blood_last_trap_msg());                   \
-            return false;                                                                    \
-        }                                                                                    \
+        if (bj_trapped(env)) return false;                                                    \
         return *owner || bj_copy_array(env, view, sizeof(type), fallback);                    \
     }
 

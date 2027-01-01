@@ -8,6 +8,7 @@ interface Runtime {
   blood_alloc(length: number, alignment: number): number
   blood_free(pointer: number, length: number): void
   __wasm_call_ctors?(): void
+  [key: `bj_rule_${string}`]: (value: Scalar) => number
   [key: `bj_fn_${number}`]: (...args: Scalar[]) => Scalar | void
 }
 
@@ -164,6 +165,8 @@ interface Handles {
   values?: Map<bigint, unknown>
   references?: ReturnType<typeof createReferences>
   layouts: Layouts
+  // Ask Blood whether a value satisfies the rule of its type.
+  allows(type: string, value: Scalar): boolean
 }
 type Layouts = Record<string, Shape>
 // How many objects and arrays can be around a value whose type contains itself.
@@ -381,7 +384,7 @@ function input(value: unknown, spec: Shape, name: string, args: Input[], refs: H
   if (spec.json) value = encodeJson(value, spec.json, name)
   if (spec.type === "str" || spec.type === "array")
     args.push(copyInput(value, name, spec.type === "str" ? "str" : spec.element!))
-  else args.push(scalar(value, spec, name))
+  else args.push(refinedScalar(value, spec, name, refs))
 }
 
 const dateTime = Date.prototype.getTime
@@ -422,6 +425,13 @@ function scalar(value: unknown, spec: Leaf, name: string): Scalar {
       invalid(name, expected, true)
   }
   return value
+}
+
+// Blood has the rules of the types, so it also decides whether a value satisfies one.
+function refinedScalar(value: unknown, spec: Leaf, name: string, refs: Handles): Scalar {
+  const raw = scalar(value, spec, name)
+  const expected = spec.refined?.expected
+  return !expected || refs.allows(spec.refined!.name, raw) ? raw : invalid(name, expected, true)
 }
 
 // A Map, Set or Date has no enumerable keys, so reading one as an object would lose its contents.
@@ -528,7 +538,7 @@ function encodeList(value: unknown, list: Shape, name: string, refs: Handles): B
       number("u64", BigInt(length))
       append(data)
     } else if (spec.type !== "array" && spec.type !== "()") {
-      number(spec.type === "bool" ? "u8" : spec.type, scalar(value, spec, path))
+      number(spec.type === "bool" ? "u8" : spec.type, refinedScalar(value, spec, path, refs))
     }
   }
   write(value, list, name, 0)
@@ -708,6 +718,18 @@ export async function instantiateModule(
     busy.add(instance)
     held.push({ instance, exclusive })
   }
+  function allows(type: string, value: Scalar) {
+    if (!runtime) throw error("ERR_BLOOD_CLOSED")
+    const rule = runtime[`bj_rule_${type}`]
+    if (!rule)
+      throw new TypeError(`Missing WebAssembly rule for ${type}. Load the matching .wasm file.`)
+    try {
+      return Boolean(rule(value))
+    } catch (cause) {
+      runtime = undefined
+      throw error("ERR_BLOOD_TRAP", cause)
+    }
+  }
   const env: WebAssembly.ModuleImports = {
     bj_copy_reply(_ctx: bigint, ptr: number, len: number) {
       if (!reply || reply.byteLength !== len >>> 0) return 0
@@ -876,7 +898,7 @@ export async function instantiateModule(
       const checked: Input[] = []
       if (callbacks) throw new Error("Call a separate WebAssembly instance from a Blood callback.")
       const borrowed: Function[] = []
-      const refs: Handles = { layouts, ...(references && { references }) }
+      const refs: Handles = { layouts, allows, ...(references && { references }) }
       params.forEach((p, i) => {
         const value = values[i]
         if (p.fallback) {

@@ -1,0 +1,30 @@
+namespace mixer
+
+/// How loud a channel plays, from silence to full volume.
+pub type Volume = f64 where self >= 0.0 && self <= 1.0
+
+/// One line of a mixing desk.
+pub struct Channel {
+    pub name: str,
+    pub volume: Volume = 1.0,
+}
+
+/// Turn every channel down by the same factor.
+pub fn fade(channels: Vec<Channel>, factor: Volume) -> Vec<Channel> {
+    let out = channels.clone()
+    for i in 0u64..out.len() { out[i].volume = Volume(out[i].volume * factor) }
+    out
+}
+
+/// Name the loudest channel that reaches a volume.
+pub fn loudest(channels: Vec<Channel>, least: Volume = 0.0) -> Option<str> {
+    let found: Option<str> = .None
+    let top = least
+    for channel in channels {
+        if channel.volume >= top {
+            top = channel.volume
+            found = .Some(channel.name.clone())
+        }
+    }
+    found
+}

@@ -15,6 +15,7 @@ import {
   type Shape,
   type ScalarType,
   layouts,
+  rules,
 } from "./types.js"
 import { listHelper, listType, variant, type ListContext } from "./lists.js"
 import { addState, keyOf, storeHelpers } from "./stores.js"
@@ -172,10 +173,11 @@ function wrapper(
   }
 
   // The value that a single number stands for.
-  function typed({ reference, opaque, date, enumeration }: Leaf, raw: string) {
+  function typed({ reference, opaque, date, enumeration, refined }: Leaf, raw: string) {
     if (reference) return `${namespace}.JSReference { slot: ${raw} }`
     if (opaque) return `${namespace}.${opaque} { slot: ${raw} }`
     if (date) return `${namespace}.JSDate { milliseconds: ${raw} }`
+    if (refined) return `${namespace}.${refined.name}(${raw})`
     if (!enumeration) return raw
     const name = namespace + "." + enumeration.name
     const variants = enumeration.variants.map((variant, i) => `${i} => ${name}.${variant}`)
@@ -497,6 +499,13 @@ pub fn store_${type.name}() -> u64 {
 @export("bj_drop_${type.name}")
 pub fn drop_${type.name}(store: u64, id: u64) -> bool {
     ${shared ? `provide { BloodJsThread } { ${drop} }` : drop}
+}`)
+  }
+  for (const type of rules(mod)) {
+    symbols.push("bj_rule_" + type.name)
+    wrappers.push(`@export("bj_rule_${type.name}")
+pub fn rule_${type.name}(value: ${type.base}) -> bool {
+    ${mod.namespace}.${nameOf(type, true)}.check(value) is .Some(_)
 }`)
   }
   for (const element of snapshots) {

@@ -63,11 +63,15 @@ export type BloodType =
   | RecordType
   | ListType
   | EnumType
+  | RefinedType
   | TaggedType
   | TupleType
   | ClassType
   | RecursiveType
-  | { kind: "option"; inner: RecordType | TupleType | EnumType | TaggedType | RecursiveType }
+  | {
+      kind: "option"
+      inner: RecordType | TupleType | EnumType | RefinedType | TaggedType | RecursiveType
+    }
   | CallbackType
 
 export interface CallbackType {
@@ -103,6 +107,12 @@ export interface EnumType extends Named {
   keys?: string[]
   // The values in JavaScript, if the enum uses numbers instead of names.
   numbers?: number[]
+}
+// A number or boolean with a rule, such as `u16 where self >= 1024`.
+export interface RefinedType extends Named {
+  kind: "refined"
+  base: ScalarType
+  rule: string
 }
 export type UnionKind =
   | "null"
@@ -190,7 +200,8 @@ export function requiresOwnerThread({
 
 // The types directly inside a value.
 export function partsOf(type: BloodType): BloodType[] {
-  if (typeof type === "string" || type.kind === "enum" || type.kind === "class") return []
+  if (typeof type === "string") return []
+  if (type.kind === "enum" || type.kind === "refined" || type.kind === "class") return []
   if (type.kind === "callback") return [...type.params, type.result]
   if (type.kind === "option") return [type.inner]
   if (type.kind === "list") return [type.element]
@@ -267,6 +278,8 @@ export type Leaf = {
   owning?: string[]
   instance?: ClassType
   enumeration?: EnumType
+  // A type with a rule. If JavaScript supplies the value, this also says what an error expects.
+  refined?: { name: string; expected?: string }
   callback?: { awaited?: boolean; symbol: string; params: Leaf[]; result: Leaf }
   // A value in the encoding of a list element, which fits in one argument.
   encoded?: Shape
@@ -355,11 +368,18 @@ function callbackValue(type: BloodType, reply: boolean, blood: boolean): Leaf {
   return plain ? value : { kind: "leaf", type: "str", optional: false, encoded: value }
 }
 
+// A short rule tells the caller what to pass.
+function expected({ name, rule }: RefinedType) {
+  return `a valid ${name}` + (rule.length <= 120 ? ` (\`${rule}\`)` : "")
+}
+
 // An argument can leave out fields with a default. Blood always returns every field.
 export function shape(type: BloodType, argument = false, blood = false): Shape {
   if (typeof type === "object") {
     if (type.kind === "option") {
       const inner = type.inner
+      if (inner.kind === "refined")
+        return { ...(shape(inner, argument, blood) as Leaf), optional: true }
       const kind = inner.kind === "enum" ? (inner.numbers ? "number" : "string") : "object"
       return {
         kind: "tagged",
@@ -427,6 +447,10 @@ export function shape(type: BloodType, argument = false, blood = false): Shape {
       const enumeration = { ...type, name: nameOf(type, blood), variants }
       return { kind: "leaf", type: "u32", optional: false, enumeration }
     }
+    if (type.kind === "refined") {
+      const refined = { name: nameOf(type, blood), ...(argument && { expected: expected(type) }) }
+      return { kind: "leaf", type: type.base, optional: false, refined }
+    }
     // Zero is never a valid handle, so it also stands for a missing instance.
     if (type.kind === "class") {
       const instance = { ...type, name: nameOf(type, blood) }
@@ -473,26 +497,45 @@ function layoutOf(type: RecursiveType, argument: boolean, blood: boolean) {
   return (argument ? "in_" : "out_") + nameOf(type, blood)
 }
 
+// Visit the type of every value. JavaScript supplies the arguments and the results of callbacks.
+function visitTypes(mod: BloodModule, visit: (type: BloodType, argument: boolean) => void) {
+  const seen = { in: new Set<BloodType>(), out: new Set<BloodType>() }
+  function walk(type: BloodType, argument: boolean) {
+    if (typeof type === "object" && type.kind === "callback") {
+      for (const param of type.params) walk(param, false)
+      return walk(type.result, true)
+    }
+    if (typeof type === "object" && type.kind === "recursive") {
+      const known = argument ? seen.in : seen.out
+      if (known.has(type)) return
+      known.add(type)
+    }
+    visit(type, argument)
+    for (const part of partsOf(type)) walk(part, argument)
+  }
+  for (const { params, result, fault } of mod.functions) {
+    for (const { type } of params) walk(type, true)
+    for (const type of [result, ...(fault ? [fault] : [])]) walk(type, false)
+  }
+}
+
 // The layouts of the types that contain themselves. Shapes only refer to them, so they stay finite.
 export function layouts(mod: BloodModule, blood = false): Record<string, Shape> {
   const found: Record<string, Shape> = {}
-  function visit(type: BloodType, argument: boolean) {
-    if (typeof type === "object" && type.kind === "callback") {
-      for (const param of type.params) visit(param, false)
-      return visit(type.result, true)
-    }
-    if (typeof type === "object" && type.kind === "recursive") {
-      const layout = layoutOf(type, argument, blood)
-      if (found[layout]) return
-      found[layout] = shape(type.definition, argument, blood)
-    }
-    for (const part of partsOf(type)) visit(part, argument)
-  }
-  for (const { params, result, fault } of mod.functions) {
-    for (const { type } of params) visit(type, true)
-    for (const type of [result, ...(fault ? [fault] : [])]) visit(type, false)
-  }
+  visitTypes(mod, (type, argument) => {
+    if (typeof type === "object" && type.kind === "recursive")
+      found[layoutOf(type, argument, blood)] = shape(type.definition, argument, blood)
+  })
   return found
+}
+
+// The types whose rules the host has to check before a call.
+export function rules(mod: BloodModule): RefinedType[] {
+  const found = new Map<string, RefinedType>()
+  visitTypes(mod, (type, argument) => {
+    if (argument && typeof type === "object" && type.kind === "refined") found.set(type.name, type)
+  })
+  return [...found.values()]
 }
 
 function storesOf(fn: BloodFunction, blood: boolean) {

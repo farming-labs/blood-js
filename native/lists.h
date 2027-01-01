@@ -12,12 +12,13 @@ typedef struct bj_list_spec {
 #ifdef BLOOD_JS_REFERENCE_H
         BJ_L_reference,
 #endif
-        BJ_L_recursive, BJ_L_instance, BJ_L_date, BJ_L_bool, BJ_L_i8, BJ_L_u8, BJ_L_i16, BJ_L_u16, BJ_L_i32, BJ_L_u32,
+        BJ_L_recursive, BJ_L_instance, BJ_L_checked, BJ_L_date, BJ_L_bool, BJ_L_i8, BJ_L_u8, BJ_L_i16, BJ_L_u16, BJ_L_i32, BJ_L_u32,
         BJ_L_i64, BJ_L_u64, BJ_L_f32, BJ_L_f64
     } kind;
     bool optional;
     bool fallback;
     uint32_t count;
+    napi_typedarray_type view;
     const char *const *names;
     const double *numbers;
     const napi_valuetype *kinds;
@@ -25,9 +26,10 @@ typedef struct bj_list_spec {
     // The property that names a variant. One with a name has its fields beside this property.
     const char *tag;
     const char *variant;
-    napi_typedarray_type view;
     size_t width;
     const char *description;
+    // Reads a number whose type has a rule.
+    bool (*read)(napi_env env, napi_value value, const char *name, void *out);
     bj_json_kind json;
     bj_opaque_kind opaque;
 } bj_list_spec;
@@ -248,6 +250,10 @@ static BJ_OUTLINE bool bj_list_write_part(napi_env env, napi_value value, bj_lis
         ok = ok && bj_list_text(env, writer, text);
         free(text.data);
         return ok;
+    }
+    case BJ_L_checked: {
+        uint64_t n;
+        return spec->read(env, value, path, &n) && bj_list_append(env, writer, &n, spec->width);
     }
 #define BJ_LIST_WRITE(tag, type)                                                   \
     case BJ_L_##tag: {                                                             \

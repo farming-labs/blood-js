@@ -57,6 +57,7 @@ See the [Vite](test/vite.test.mjs), [optional value](test/option.test.mjs), [Web
 - [x] Export [constants](examples/constants.blood) as read-only values. [Check](test/constants.test.mjs) each supported type, name conflicts and mismatched packages.
 - [x] Support [optional records, tuples and enums](examples/nullable.blood) with [explicit nulls in arrays and nested fields](test/nullable.test.mjs).
 - [x] Leave out [arguments and properties](examples/defaults.blood) that have a default in Blood. [Check](test/defaults.test.mjs) `undefined`, `null` and inherited values, nested records, workers and TypeScript.
+- [x] Check a number against the [rule of its Blood type](examples/mixer.blood), such as `self <= 1.0`. [Check](test/refined.test.mjs) every base type and container, callbacks, workers, traps, refusals and TypeScript.
 - [x] Convert [maps and sets](examples/collections.blood) to plain objects and `Set` values. [Check](test/collections.test.mjs) special keys, nesting limits and containers that would read as empty.
 - [x] Accept [plain JavaScript unions](examples/unions.blood) and [reject ambiguous variants](test/unions.test.mjs) before compilation.
 - [x] Expose enums with positional or named data as tagged unions in Node, WebAssembly and TypeScript.

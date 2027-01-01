@@ -221,7 +221,7 @@ function completeResults(mod: BloodModule): BloodModule {
     if (type.kind === "callback") return defaults(type.result)
     if (type.kind === "option") return defaults(type.inner)
     if (type.kind === "list") return defaults(type.element)
-    if (type.kind === "enum" || type.kind === "class") return false
+    if (type.kind === "enum" || type.kind === "refined" || type.kind === "class") return false
     if (type.kind === "recursive") {
       if (!visited.has(type)) {
         visited.add(type)
@@ -243,7 +243,7 @@ function completeResults(mod: BloodModule): BloodModule {
     if (type.kind === "callback") return { ...type, params: type.params.map(complete) }
     if (type.kind === "option") return { ...type, inner: complete(type.inner) }
     if (type.kind === "list") return { ...type, element: complete(type.element) }
-    if (type.kind === "enum" || type.kind === "class") return type
+    if (type.kind === "enum" || type.kind === "refined" || type.kind === "class") return type
     if (type.kind === "recursive") {
       let known = completed.get(type)
       if (!known) {
@@ -479,6 +479,11 @@ function declarations(mod: BloodModule, wasm = false, asyncNames?: ReadonlySet<s
         type.name,
         `${typeComment(mod, type, values)}export type ${type.name} = ${values.map((v) => v.text).join(" | ")}\n`,
       )
+      return
+    }
+    if (type.kind === "refined") {
+      const docs = insertBeforeTags(docsOf(mod, type), [`Must satisfy \`${type.rule}\`.`])
+      types.set(type.name, `${comment(docs)}export type ${type.name} = ${declaration(type.base)}\n`)
       return
     }
     for (const field of type.fields) collect(field.type)

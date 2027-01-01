@@ -9,9 +9,12 @@ import {
   enumKeys,
   instancesOf,
   layouts,
+  rules,
+  shape,
   direct,
   numeric,
   scalarCType,
+  type ScalarType,
   type Shape,
   type EnumType,
   type UnionKind,
@@ -86,6 +89,10 @@ function listSpec(value: Shape, settings = ""): string {
   }
   if (value.json)
     return start + `json, .json = ${jsonKind(value.json.element)}, .count = ${value.json.depth} }`
+  if (value.refined?.expected) {
+    const width = `sizeof(${scalarCType(value.type as ScalarType)})`
+    return start + `checked, .read = bj_checked_${value.refined.name}, .width = ${width} }`
+  }
   return start + value.type + " }"
 }
 
@@ -145,6 +152,7 @@ function readValue(
     return `bj_read_array(${params}, ${kind}, sizeof(${c}), "a ${js}")`
   }
   if (enumeration) return `bj_read_enum(${params}, ${choices(enumeration)})`
+  if (value.refined?.expected) return `bj_checked_${value.refined.name}(${params})`
   return `bj_read_${type}(${params})`
 }
 
@@ -652,7 +660,13 @@ export function renderAddon(
     ...(slices.length ? ['#include "snapshot.h"', ...slices] : []),
   ].join("\n")
   const recursive = Object.entries(layouts(mod))
+  const refined = rules(mod)
+  const checks = refined.map((type) => {
+    const { expected } = (shape(type, true) as Leaf).refined!
+    return `BJ_RULE(${type.name}, ${scalarCType(type.base)}, ${type.base}, ${JSON.stringify(expected)})`
+  })
   const encodings = [
+    ...checks,
     ...(mod.references ? ['#include "reference.h"'] : []),
     ...(lists.size ? ['#include "lists.h"'] : []),
     // These can refer to each other, so declare all of them first.
@@ -665,6 +679,7 @@ export function renderAddon(
   if (mode === "imports")
     return `#include "runtime.h"
 #include "opaque.h"
+${refined.map(({ name, base }) => `bool bj_rule_${name}(${scalarCType(base)} value);`).join("\n")}
 ${encodings}
 #include "callback.h"
 ${external ? "#define BJ_IMPORTS_ONLY\n" + external : ""}

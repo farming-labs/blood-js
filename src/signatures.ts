@@ -13,6 +13,7 @@ import {
   jsonVector,
   type RecordType,
   type EnumType,
+  type RefinedType,
   type TaggedType,
   type UnionKind,
   type BloodFunction,
@@ -28,7 +29,8 @@ import {
 function unionKind({ named, fields }: TaggedType["variants"][number]): UnionKind | undefined {
   if (!fields.length) return "null"
   if (named || fields.length > 1) return "object"
-  const type = fields[0]!.type
+  const payload = fields[0]!.type
+  const type = typeof payload === "object" && payload.kind === "refined" ? payload.base : payload
   if (typeof type === "object") {
     if (type.kind === "enum") return type.numbers ? "number" : "string"
     if (
@@ -394,7 +396,11 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
   const cases = new Map<string, { spell: (words: string[]) => string; start: number }>()
   const errors = new Map<string, number>()
   const enumExports = new Map<string, { start: number; numeric: boolean }>()
-  const definitions = new Map<string, { kind: "record" | "enum"; body: Token }>()
+  type Definition = { body: Token } & (
+    | { kind: "record" | "enum" }
+    | { kind: "type"; base: string; rule: string }
+  )
+  const definitions = new Map<string, Definition>()
   const aliases = new Map<string, { name: string; start: number }>()
   let camelCase = false
   const unused = new Set(comments.filter(directive).map((line) => line.start))
@@ -428,6 +434,33 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     return tokens.slice(first, index + 1).flatMap((token) => token.docs ?? [])
   }
 
+  // The base and the rule of `type Port = u16 where self >= 1024`. The declaration ends with its
+  // line, unless an operator or an open bracket continues it.
+  function refinement(index: number) {
+    let text = ""
+    for (let at = index, end = 0, depth = 0; at < tokens.length; at++) {
+      const token = tokens[at]!
+      const gap = source.slice(end, token.start)
+      const fresh = /^(?!(?:where|else)$)[\w@]/.test(token.text) && gap.includes("\n")
+      const continued = /^(?:where|[-+*/%&|^=<>!.])$/.test(tokens[at - 1]!.text)
+      if (!depth && (token.text === ";" || (fresh && !continued))) break
+      if (token.text === "(" || token.text === "[") depth++
+      else if (token.text === ")" || token.text === "]") depth--
+      const stop = token.end! + (token.text === "{" ? 1 : 0)
+      // A comment inside the rule becomes a space.
+      text += (text && gap && " ") + source.slice(token.start, stop)
+      end = stop
+    }
+    const [, base = text, rule = ""] = /^(.+?) where\b(.+)$/s.exec(text) ?? []
+    return {
+      base,
+      rule: rule
+        .trim()
+        .replace(/\s+/g, " ")
+        .replace(/(?<=[([]) | (?=[)\]])/g, ""),
+    }
+  }
+
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i]!
     if (token.text === "namespace") {
@@ -441,7 +474,10 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     const kind = tokens[i + 1]?.text
     const id = tokens[i + 2]?.text
     const body = tokens[i + 3]
-    const type = (kind === "struct" || kind === "enum") && id && body?.text === "{"
+    const type =
+      id &&
+      (((kind === "struct" || kind === "enum") && body?.text === "{") ||
+        (kind === "type" && body?.text === "="))
     if (!type && kind !== "fn" && kind !== "const") continue
     token.docs = docsAbove(i)
     for (const line of token.docs) unused.delete(line.start)
@@ -522,6 +558,11 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         marked.add(id)
       } else if (marker || (lines.length && !words.some((word) => word.includes("=")))) {
         const wrong = `\`${`@js ${marker}`.trim()}\``
+        if (kind === "type")
+          fail(
+            lines[0]!.start,
+            `Remove ${wrong}. Only \`name=\` can stand above a type with a rule.`,
+          )
         fail(
           lines[0]!.start,
           kind === "enum"
@@ -533,7 +574,8 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       if (id !== plainName(id))
         fail(body.start, `Rename '${id}'. A public type needs a name that is no keyword in Blood.`)
       describe(id, token.docs)
-      definitions.set(id, { kind: kind === "enum" ? "enum" : "record", body })
+      if (kind === "type") definitions.set(id, { kind, body, ...refinement(i + 4) })
+      else definitions.set(id, { kind: kind === "enum" ? "enum" : "record", body })
     }
   }
   const publicTypes = new Map<string, string>()
@@ -548,7 +590,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     if (!bodies.some((body) => body.start < start && start < body.end!))
       fail(
         start,
-        "Nothing uses this `@js` line. Put it directly above a public function, constant, or concrete struct or enum.",
+        "Nothing uses this `@js` line. Put it directly above a public function, constant, type, or concrete struct or enum.",
       )
 
   function inside<T>(body: Token, parse: () => T): T {
@@ -673,7 +715,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
 
   // The types being read. One that needs itself gets an object for all its uses.
   const visiting = new Map<string, RecursiveType | undefined>()
-  type NamedType = RecordType | EnumType | TaggedType | RecursiveType
+  type NamedType = RecordType | EnumType | RefinedType | TaggedType | RecursiveType
   const cache = new Map<string, NamedType>()
   for (let i = 0; i < tokens.length; i++) {
     if (
@@ -715,8 +757,24 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       return type
     }
     const def = definitions.get(id)!
+    if (def.kind === "type") {
+      const { body, base, rule } = def
+      if (!rule)
+        return fail(
+          body.start,
+          `Add a rule to '${id}', as in \`type ${id} = u32 where self > 0\`. Use the plain type for a value without one.`,
+        )
+      if (!isScalar(base))
+        return fail(
+          body.start,
+          `Use a number or bool as the base of '${id}'. Blood cannot tell whether a value of '${base}' satisfies a rule.`,
+        )
+      const refined: RefinedType = { kind: "refined", ...own, base, rule }
+      cache.set(id, refined)
+      return refined
+    }
     visiting.set(id, undefined)
-    const parsed = inside<Exclude<NamedType, RecursiveType>>(def.body, () => {
+    const parsed = inside<Exclude<NamedType, RecursiveType | RefinedType>>(def.body, () => {
       const variants: TaggedType["variants"] = []
       const fields: Parameter[] = []
       const names = new Set<string>()
@@ -889,7 +947,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       !map &&
       element !== "str" &&
       !isScalar(element) &&
-      !(typeof element === "object" && element.kind === "enum")
+      !(typeof element === "object" && (element.kind === "enum" || element.kind === "refined"))
     )
       fail(start, "Use a scalar, string or fieldless enum in a set.")
     expect(">")
@@ -958,6 +1016,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
             inner.kind === "tuple" ||
             inner.kind === "tagged" ||
             inner.kind === "recursive" ||
+            inner.kind === "refined" ||
             inner.kind === "enum")
         ) {
           if ((inner.kind === "tagged" || inner.kind === "recursive") && inner.union)
@@ -1157,8 +1216,13 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     const start = tokens[cursor]?.start ?? limit
     const word = peek() ?? ""
     cursor++
-    const value = definitions.get(word)?.kind === "enum" ? named(word, start) : word
-    if (value !== "str" && !isScalar(value) && (typeof value === "string" || value.kind !== "enum"))
+    const kind = definitions.get(word)?.kind
+    const value = kind === "enum" || kind === "type" ? named(word, start) : word
+    if (
+      value !== "str" &&
+      !isScalar(value) &&
+      (typeof value === "string" || (value.kind !== "enum" && value.kind !== "refined"))
+    )
       return fail(start, "Use a scalar, string or fieldless enum for an exported constant.")
     expect("=")
     return value
@@ -1320,8 +1384,10 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       if (member || async || awaited || tasks)
         fail(start, "Use mutable slices only on synchronous free functions.")
       if (
-        !params.every(
-          ({ type }) => isScalar(type) || (typeof type === "string" && type.startsWith("[")),
+        !params.every(({ type }) =>
+          typeof type === "string"
+            ? isScalar(type) || type.startsWith("[")
+            : type.kind === "refined",
         )
       )
         fail(start, "Use only scalar and slice arguments alongside a mutable slice.")

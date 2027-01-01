@@ -290,6 +290,7 @@ Use one namespace per standalone file. The binding generator exposes explicit to
 | `JSDate`                               | `Date`               | Signed milliseconds since the Unix epoch                                 |
 | `JSBigInt`                             | `bigint`             | Pass any size through Blood. JavaScript handles arithmetic               |
 | `bool`                                 | `boolean`            | No coercion                                                              |
+| Type with a `where` rule               | Its base type        | Blood [checks the rule](#check-a-number-with-a-rule) before the call     |
 | `Option<T>`                            | `T \| null`          | Scalars, strings, dates, vectors, maps, sets, records, tuples and enums  |
 | `str`                                  | `string`             | UTF-8, including embedded NULs                                           |
 | `[T]`                                  | Matching typed array | Numeric input or input-backed result. JS owns a copy of the result       |
@@ -341,6 +342,34 @@ Blood evaluates the defaults, including those that use a private constant. There
 
 A record that Blood returns always has all of its fields. If the same struct is also a parameter, the declarations contain a second type for the result, such as `$Layout` beside `Layout`.
 
+### Check a number with a rule
+
+A Blood type can add a rule to a number or a `bool`. Blood then checks each value from JavaScript before the call starts. The [example](../examples/mixer.blood) limits the volume of a channel.
+
+```blood
+/// How loud a channel plays, from silence to full volume.
+pub type Volume = f64 where self >= 0.0 && self <= 1.0
+
+/// One line of a mixing desk.
+pub struct Channel {
+    pub name: str,
+    pub volume: Volume = 1.0,
+}
+```
+
+```js
+import { fade } from "./examples/mixer.blood"
+
+console.log(fade([{ name: "lead" }], 0.5)) // [{ name: "lead", volume: 0.5 }]
+
+fade([{ name: "lead", volume: 3 }], 0.5)
+// RangeError: Pass a valid Volume (`self >= 0.0 && self <= 1.0`) for argument `channels.0.volume`.
+```
+
+Use such a type in parameters, structs, enums, arrays, maps, options, defaults and constants. Blood also checks what a callback returns. JavaScript sees an ordinary number, and the declarations contain `export type Volume = number` with the rule in its comment. TypeScript itself does not check the rule. A `Vec<Volume>` is an array instead of a typed array, because Blood has to look at each number.
+
+A rule can call your own functions, as in `where is_prime(self)`. If one of them traps, the call throws `ERR_BLOOD_TRAP`. The build refuses a rule on a `str`, a vector or another type with a rule, because Blood can only check those by trapping.
+
 ### Pass a Date
 
 The [date example](../examples/dates.blood) declares `/// @js date` above `pub struct JSDate { pub milliseconds: i64 }`. Use the wrapper in parameters, results, optional fields, arrays and JavaScript callbacks.
@@ -371,7 +400,7 @@ A map takes `str` keys and any value that an [array](arrays.md) can hold, includ
 
 Pass a plain object. A JavaScript `Map`, a class instance or an array throws `ERR_INVALID_ARG_TYPE` because reading it by key would lose its contents. Use `Object.fromEntries(map)` to convert a `Map`.
 
-A set holds scalars, strings or a fieldless enum. Put `@derive(std.Eq, std.Hash)` on that enum, or `@derive(std.Ord)` for a tree.
+A set holds scalars, strings or a fieldless enum. Put `@derive(std.Eq, std.Hash)` on that enum, or `@derive(std.Ord)` for a tree. Blood cannot derive them for a [type with a rule](#check-a-number-with-a-rule), so implement them there.
 
 A `Map` or `Set` keeps insertion order until you call `remove` in Blood. JavaScript objects still list integer-like keys first. `std.BTreeMap` and `std.BTreeSet` return their entries sorted. Blood hashes `Map` and `Set` keys without a seed, so crafted input can make lookups slow. Use a tree for untrusted keys.
 
@@ -473,7 +502,7 @@ console.log(pageCount(41n, DEFAULT_SIZE)) // 3n
 console.log(MAX_TOTAL) // 1099511627776n
 ```
 
-Use a scalar, `str` or a fieldless enum. Blood computes the value, so it can depend on private constants. The addon reads it once when it loads and exports a read-only property. WebAssembly does the same in `instantiate()`. The other documentation lines appear in the generated types.
+Use a scalar, a [type with a rule](#check-a-number-with-a-rule), `str` or a fieldless enum. Blood computes the value, so it can depend on private constants. The addon reads it once when it loads and exports a read-only property. WebAssembly does the same in `instantiate()`. The other documentation lines appear in the generated types.
 
 A public constant without the marker stays out of the JavaScript API. Return an array or a record from a function instead. Every importer would share one exported object, and any of them could change it.
 
