@@ -124,7 +124,7 @@ test("rejects unsupported or ambiguous entry points", () => {
     ['pub fn broken() { "unclosed }', /unterminated/i],
     ["pub fn ok() {}\npub fn ok() {}", /duplicate.*ok/i],
     ["pub fn dup(a: str, a: i32) {}", /duplicate.*a/i],
-    ["pub fn Type.method() {}", /method/i],
+    ["pub fn Type.method() {}", /Declare 'Type' as a public type/],
     ["pub fn f<T>(value: T) -> T { value }", /generic/i],
     ["pub fn f(n: Vec<Vec<[u8]>>) {}", /Use Vec<u8> for owned data/],
     ["pub fn f(n: " + "Vec<".repeat(32) + "u8" + ">".repeat(32) + ") {}", /31 vector/],

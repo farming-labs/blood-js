@@ -511,6 +511,29 @@ Use a scalar, a [type with a rule](#check-a-number-with-a-rule), `str` or a fiel
 
 A public constant without the marker stays out of the JavaScript API. Return an array or a record from a function instead. Every importer would share one exported object, and any of them could change it.
 
+### Keep functions beside their type
+
+Declare a function under the name of a public struct, an enum or a [type with a rule](#check-a-number-with-a-rule). JavaScript finds it on an object with the same name. The [example](../examples/colors.blood) reads, mixes and writes colors.
+
+```blood
+pub struct Color { pub red: u8, pub green: u8, pub blue: u8 }
+
+/// Read a color such as `#b91c1c`.
+pub fn Color.parse(text: str) -> Option<Color> {
+```
+
+```js
+import { Color } from "./examples/colors.blood"
+
+const red = Color.parse("#b91c1c") // { red: 185, green: 28, blue: 28 }
+const white = { red: 255, green: 255, blue: 255 }
+console.log(Color.toHex(Color.mix(red, white))) // #dc8e8e
+```
+
+A color is an ordinary object, so pass it as an argument, as in `Color.toHex(red)`. Everything else works as in a free function, such as defaults, callbacks and `/// @js async name=publicName`. TypeScript declares both a type and a constant called `Color`. An enum with [`@js enum`](#use-an-enum-at-runtime) keeps its variants and its functions on one object, and `Object.keys` lists only the variants.
+
+To group functions that have no type in common, declare an empty struct such as `pub struct Units {}`. A struct with a `Color.new` constructor or with `/// @js class` is a [class](#keep-state-in-blood) instead.
+
 ### Pass a union without tags
 
 Use `/// @js union` on a data enum when each variant accepts a distinct JavaScript type. The [example](../examples/unions.blood) maps `Text(str)`, `Count(u32)`, `Enabled(bool)` and `Empty` to `string | number | boolean | null`.

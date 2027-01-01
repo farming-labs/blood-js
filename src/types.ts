@@ -703,8 +703,19 @@ export const iteratorNames =
 
 export const referenceNames = ["createReference", "getReference", "disposeReference"]
 
+// The public functions of the types that are no class. JavaScript finds them on an object with the
+// name of their type.
+export function groups(mod: BloodModule) {
+  const found = new Map<string, { key: string; index: number }[]>()
+  mod.functions.forEach(({ name, member }, index) => {
+    const [owner, key] = name.split(".") as [string, string?]
+    if (!member && key) found.set(owner, [...(found.get(owner) ?? []), { key, index }])
+  })
+  return found
+}
+
 export function exportedNames(mod: BloodModule) {
-  const names = new Set(mod.functions.map((fn) => fn.member?.owner ?? fn.name))
+  const names = new Set(mod.functions.map((fn) => fn.name.split(".")[0]!))
   for (const type of classes(mod)) names.add(type.name)
   if (mod.references) for (const name of referenceNames) names.add(name)
   for (const type of mod.enums ?? []) names.add(type.name)

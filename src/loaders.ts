@@ -4,6 +4,7 @@ import { isBuiltin } from "node:module"
 import {
   binding,
   enumKeys,
+  groups,
   nameOf,
   numeric,
   isOpaque,
@@ -59,12 +60,17 @@ export function renderLoaders(
 ): Record<string, string> {
   const names = exportedNames(mod)
   const constants = constantNames(mod)
+  const held = Array.from(groups(mod), ([name, functions]) => [
+    name,
+    functions.map(({ key }) => key),
+  ])
   const declarations = renderDeclarations(mod, asyncNames, "export declare function ")
   return renderNativePackage(mod.namespace, names, declarations, {
     binary: binaryName,
     ...(hashes && { ...hashes, exports: names }),
     ...(mod.enums && { enums: enumTables(mod) }),
     ...(constants.length && { constants }),
+    ...(held.length && { groups: Object.fromEntries(held) }),
   })
 }
 
@@ -72,7 +78,12 @@ export function renderNativePackage(
   namespace: string,
   names: readonly string[],
   declarations: string,
-  info: { enums?: EnumTables; constants?: readonly string[] } & (
+  info: {
+    enums?: EnumTables
+    constants?: readonly string[]
+    // The functions of the types that are no class.
+    groups?: Record<string, readonly string[]>
+  } & (
     | { binary: string; sourceHash?: string; sha256?: string; exports?: readonly string[] }
     | { binaries: Record<string, string> }
   ),
@@ -92,9 +103,12 @@ if (!file) {
   error.code = "ERR_BLOOD_BINARY"
   throw error
 }`
-  const functions = names.filter(
-    (name) => !info.constants?.includes(name) && !(info.enums && Object.hasOwn(info.enums, name)),
-  )
+  const others = new Set([
+    ...(info.constants ?? []),
+    ...Object.keys(info.enums ?? {}),
+    ...Object.keys(info.groups ?? {}),
+  ])
+  const functions = names.filter((name) => !others.has(name))
   const constants = info.constants
     ? `
   for (const name of ${JSON.stringify(info.constants)}) {
@@ -117,6 +131,17 @@ if (!file) {
     Object.defineProperty(exports, name, { value, enumerable: true })
   }`
     : ""
+  const objects = info.groups
+    ? `
+  for (const [name, keys] of ${JSON.stringify(Object.entries(info.groups))}) {
+    const value = addon[name]
+    if (!Object.hasOwn(addon, name) || !value || typeof value !== "object" ||
+        !keys.every((key) => Object.hasOwn(value, key) && typeof value[key] === "function")) {
+      throw new Error("Missing native functions of " + name + ".")
+    }
+    if (!Object.hasOwn(exports, name)) exports[name] = value
+  }`
+    : ""
   const cjs = `"use strict"
 const host = process.platform + "-" + process.arch
 ${select}
@@ -129,7 +154,7 @@ try {
       throw new Error("Missing native function " + name + ".")
     }
     exports[name] = addon[name]
-  }${constants}${checks}
+  }${constants}${checks}${objects}
 } catch (cause) {
   const error = new Error("Cannot load " + file + " on " + host + ". Rebuild the addon for this host with blood-js build.", { cause })
   error.code = "ERR_BLOOD_BINARY"
@@ -311,9 +336,12 @@ function comment(lines: string[], indent = "") {
 }
 
 // Editors only show a comment that starts on its own line.
-function objectType(members: { docs: string[]; text: string }[], indent = "") {
-  if (!members.some((member) => member.docs.length))
-    return `{ ${members.map((member) => member.text).join("; ")} }`
+function objectType(
+  members: { docs: string[]; text: string }[],
+  indent = "",
+  open = members.some((member) => member.docs.length),
+) {
+  if (!open) return `{ ${members.map((member) => member.text).join("; ")} }`
   const pad = indent + "  "
   const lines = members.map(({ docs, text }) => `${comment(docs, pad)}${pad}${text}\n`)
   return `{\n${lines.join("")}${indent}}`
@@ -345,7 +373,7 @@ function typeComment(
   return comment(insertBeforeTags(docs, items), indent)
 }
 
-function documentation(fn: BloodFunction, indent = "") {
+function functionDocs(fn: BloodFunction) {
   const notes: string[] = []
   if (fn.externalElement)
     notes.push("In Node, copy a nonempty result before transferring its backing store.")
@@ -355,7 +383,11 @@ function documentation(fn: BloodFunction, indent = "") {
   const docs = insertBeforeTags(fn.docs ?? [], notes)
   if (!docs.some((line) => /^@throws\b/.test(line)))
     for (const { fault } of fn.errors ?? []) if (fault) docs.push(`@throws {${fault.name}}`)
-  return comment(docs, indent)
+  return docs
+}
+
+function documentation(fn: BloodFunction, indent = "") {
+  return comment(functionDocs(fn), indent)
 }
 
 function signature(fn: BloodFunction, async = false) {
@@ -590,6 +622,15 @@ export function renderDeclarations(
   const declared = prefix.startsWith("export") ? declarations(mod, false, asyncNames) : undefined
   const promise = declared?.types.has("Promise") ? "globalThis.Promise" : "Promise"
   const constant = declared ? "export declare const " : "  readonly "
+  const indent = declared ? "" : "  "
+  const held = groups(mod)
+  const functionsOf = (owner: string) =>
+    (held.get(owner) ?? []).map(({ key, index }) => {
+      const fn = mod.functions[index]!
+      // `new` on its own would declare a constructor.
+      const text = (key === "new" ? '"new"' : key) + memberSignature(fn, asyncNames)
+      return { docs: functionDocs(fn), text }
+    })
   return (
     (declared?.text ?? constructors.join("")) +
     (mod.enums ?? [])
@@ -599,17 +640,25 @@ export function renderDeclarations(
           text: `readonly ${key}: ${JSON.stringify(value)}`,
         }))
         const docs = declared ? "" : typeComment(mod, type, [], "  ")
-        return `${docs}${constant}${type.name}: ${objectType(fields, declared ? "" : "  ")}\n`
+        const all = [...fields, ...functionsOf(type.name)]
+        return `${docs}${constant}${type.name}: ${objectType(all, indent, held.has(type.name) || undefined)}\n`
       })
       .join("") +
+    Array.from(held, ([name, [first]]) => {
+      if (mod.enums?.some((type) => type.name === name)) return ""
+      const [bloodName] = nameOf(mod.functions[first!.index]!, true).split(".") as [string]
+      // The type has the documentation already, unless it only holds functions.
+      const docs = declared?.types.has(name) ? [] : docsOf(mod, { name, bloodName })
+      return `${comment(docs, indent)}${constant}${name}: ${objectType(functionsOf(name), indent, true)}\n`
+    }).join("") +
     (mod.references
       ? `${prefix}createReference<T>(value: T): JSReference<T>\n${prefix}getReference<T>(handle: JSReference<T>): T\n${prefix}disposeReference(handle: JSReference): void\n`
       : "") +
     mod.functions
-      .filter((fn) => !fn.member)
+      .filter((fn) => !fn.member && !fn.name.includes("."))
       .map((fn) => {
         const ret = resultType(fn)
-        const docs = documentation(fn, declared ? "" : "  ")
+        const docs = documentation(fn, indent)
         if (fn.constant) return `${docs}${constant}${fn.name}: ${ret}\n`
         const out = asyncNames.has(fn.name) ? `${promise}<${ret}>` : ret
         return `${docs}${prefix}${fn.name}${signature(fn, asyncNames.has(fn.name))}: ${out}\n`

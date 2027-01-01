@@ -228,7 +228,7 @@ test("a class that nothing returns fails at the source line", () => {
   const plain = "pub struct Plain { priv n: u32 }\n"
   assert.throws(
     () => parse(plain + "pub fn Plain.n(plain: Plain) -> u32 { plain.n }"),
-    /bad\.blood:3:\d+: .*Plain\.new.*@js class/,
+    /bad\.blood:2:\d+: Expose every field of 'Plain'.*@js class/,
   )
   assert.throws(
     () => parse(plain + "pub fn make() -> Plain { Plain { n: 1 } }"),

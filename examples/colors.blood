@@ -1,0 +1,30 @@
+/// @js camelCase
+namespace colors
+
+/// A color with 8 bits for each channel.
+pub struct Color { pub red: u8, pub green: u8, pub blue: u8 }
+
+/// Read a color such as `#b91c1c`.
+pub fn Color.parse(text: str) -> Option<Color> {
+    if text.len != 7u64 || !text.starts_with("#") { return .None }
+    let bytes = std.enc.hex_decode_vec(text[1u64..]) catch { _ => return .None }
+    .Some(Color { red: bytes[0u64], green: bytes[1u64], blue: bytes[2u64] })
+}
+
+/// Write a color the way CSS does.
+pub fn Color.to_hex(color: Color) -> str {
+    "#${std.enc.hex_str([color.red, color.green, color.blue])}"
+}
+
+/// Mix two colors. An amount of 0 returns the first one.
+pub fn Color.mix(a: Color, b: Color, amount: f64 = 0.5) -> Color {
+    Color {
+        red: between(a.red, b.red, amount),
+        green: between(a.green, b.green, amount),
+        blue: between(a.blue, b.blue, amount),
+    }
+}
+
+fn between(a: u8, b: u8, amount: f64) -> u8 {
+    (a.to_f64() + (b.to_f64() - a.to_f64()) * amount).round().to_u8()
+}

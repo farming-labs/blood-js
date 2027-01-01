@@ -469,9 +469,19 @@ static inline napi_value bj_make_enum(napi_env env, uint32_t index, const char *
     return bj_ok(env, status) ? result : NULL;
 }
 
+// The public functions of a type that is no class.
+static inline bool bj_export_object(napi_env env, napi_value exports, const char *name,
+                                    const napi_property_descriptor *functions, size_t count) {
+    napi_property_descriptor exported = { .utf8name = name, .attributes = napi_default_jsproperty };
+    return bj_ok(env, napi_create_object(env, &exported.value)) &&
+           bj_ok(env, napi_define_properties(env, exported.value, count, functions)) &&
+           bj_ok(env, napi_define_properties(env, exports, 1, &exported));
+}
+
 static inline bool bj_export_enum(napi_env env, napi_value exports, const char *name,
                                   const char *const *keys, const char *const *names,
-                                  const double *numbers, uint32_t count) {
+                                  const double *numbers, uint32_t count,
+                                  const napi_property_descriptor *functions, size_t size) {
     napi_value object;
     if (!bj_ok(env, napi_create_object(env, &object))) return false;
     for (uint32_t i = 0; i < count; ++i) {
@@ -482,6 +492,7 @@ static inline bool bj_export_enum(napi_env env, napi_value exports, const char *
         };
         if (!member.value || !bj_ok(env, napi_define_properties(env, object, 1, &member))) return false;
     }
+    if (size && !bj_ok(env, napi_define_properties(env, object, size, functions))) return false;
     napi_property_descriptor exported = { .utf8name = name, .attributes = napi_enumerable, .value = object };
     return bj_ok(env, napi_object_freeze(env, object)) &&
            bj_ok(env, napi_define_properties(env, exports, 1, &exported));

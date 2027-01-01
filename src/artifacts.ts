@@ -25,6 +25,22 @@ function isEnumTables(value: unknown, names: string[]): value is EnumTables {
   )
 }
 
+function isGroups(value: unknown, names: string[]): value is Record<string, string[]> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false
+  const entries = Object.entries(value)
+  return (
+    entries.length > 0 &&
+    entries.every(
+      ([name, keys]) =>
+        names.includes(name) &&
+        Array.isArray(keys) &&
+        keys.length > 0 &&
+        new Set(keys).size === keys.length &&
+        keys.every((key) => typeof key === "string" && /^(?!__proto__$)[A-Za-z_]\w*$/.test(key)),
+    )
+  )
+}
+
 function isConstantNames(value: unknown, names: string[]): value is string[] {
   return (
     Array.isArray(value) &&
@@ -75,6 +91,9 @@ function readArtifact(dir: string) {
     const constants: unknown = info.constants
     if (constants !== undefined && !isConstantNames(constants, names))
       throw fail("Invalid constant exports. Rebuild the native package.")
+    const groups: unknown = info.groups
+    if (groups !== undefined && !isGroups(groups, names))
+      throw fail("Invalid functions of a type. Rebuild the native package.")
     const namespace = match[1]!,
       target = match[2]
     const data = read(binary)
@@ -88,6 +107,7 @@ function readArtifact(dir: string) {
       exports: names,
       ...(enums && { enums }),
       ...(constants && { constants }),
+      ...(groups && { groups }),
     })
     for (const [name, text] of Object.entries(expected)) {
       if (read(name).toString("utf8") !== text) throw fail(`Unexpected content in ${name}.`)
@@ -98,6 +118,7 @@ function readArtifact(dir: string) {
       names: names as string[],
       enums,
       constants,
+      groups,
       binary: binary as string,
       sourceHash,
       declarations,
@@ -114,7 +135,7 @@ export function gather(inputs: readonly string[]) {
     throw invalid("Pass at least one native build directory.")
   const packages = inputs.map(readArtifact).sort((a, b) => a.target.localeCompare(b.target))
   const first = packages[0]!
-  const { namespace, names, declarations, enums, constants } = first
+  const { namespace, names, declarations, enums, constants, groups } = first
   const binaries: Record<string, string> = {}
   const files: Record<string, Buffer> = {}
   for (const item of packages) {
@@ -124,6 +145,7 @@ export function gather(inputs: readonly string[]) {
       item.declarations !== declarations ||
       JSON.stringify(item.enums) !== JSON.stringify(enums) ||
       JSON.stringify(item.constants) !== JSON.stringify(constants) ||
+      JSON.stringify(item.groups) !== JSON.stringify(groups) ||
       JSON.stringify(item.names) !== JSON.stringify(names)
     )
       throw invalid("Build every target with the same declarations, async options and exports.")
@@ -140,6 +162,7 @@ export function gather(inputs: readonly string[]) {
       binaries,
       ...(enums && { enums }),
       ...(constants && { constants }),
+      ...(groups && { groups }),
     }),
   }
 }

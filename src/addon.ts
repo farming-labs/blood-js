@@ -7,6 +7,7 @@ import {
   snapshotElement,
   type Numeric,
   enumKeys,
+  groups,
   instancesOf,
   layouts,
   rules,
@@ -691,12 +692,11 @@ ${encodings}
 ${external ? "#define BJ_IMPORTS_ONLY\n" + external : ""}
 ${imports}
 `
+  const property = (name: string, i: number, attributes = "napi_default_jsproperty") =>
+    `{ .utf8name = "${name}", .method = bj_callback_${i}, .attributes = ${attributes} },`
+  const held = groups(mod)
   const descriptors = mod.functions.flatMap(({ name, member, constant }, i) =>
-    member || constant
-      ? []
-      : [
-          `{ .utf8name = "${name}", .method = bj_callback_${i}, .attributes = napi_default_jsproperty },`,
-        ],
+    member || constant || held.has(name.split(".")[0]!) ? [] : [property(name, i)],
   )
   if (mod.references)
     for (const op of ["create", "get", "dispose"])
@@ -754,6 +754,23 @@ ${imports}
     )
     objects.unshift(`if (!bj_open_classes(env, bj_types, ${owners.length})) return NULL;`)
   }
+  // Loops over the object of an enum only see its variants.
+  const enumNames = new Set(mod.enums?.map((type) => type.name))
+  for (const [owner, functions] of held) {
+    const attributes = enumNames.has(owner) ? "napi_default" : undefined
+    objects.push(`const napi_property_descriptor functions_${owner}[] = {
+        ${functions.map(({ key, index }) => property(key, index, attributes)).join("\n        ")}
+    };`)
+    if (!enumNames.has(owner))
+      objects.push(
+        `if (!bj_export_object(env, exports, "${owner}", functions_${owner}, ${functions.length})) return NULL;`,
+      )
+  }
+  const enums = (mod.enums ?? []).map((type) => {
+    const functions = held.get(type.name)
+    const extra = functions ? `functions_${type.name}, ${functions.length}` : "NULL, 0"
+    return `if (!bj_export_enum(env, exports, "${type.name}", ${strings(enumKeys(type))}, ${choices(type)}, ${extra})) return NULL;`
+  })
   return `#include "bridge.h"
 #include "runtime.h"
 #include "json.h"
@@ -780,7 +797,7 @@ NAPI_MODULE_INIT() {
         : ""
     }
     ${[...objects, ...constants].join("\n    ")}
-    ${(mod.enums ?? []).map((e) => `if (!bj_export_enum(env, exports, "${e.name}", ${strings(enumKeys(e))}, ${choices(e)})) return NULL;`).join("\n    ")}
+    ${enums.join("\n    ")}
     return exports;
 }
 `

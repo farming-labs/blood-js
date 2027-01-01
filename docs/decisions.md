@@ -665,3 +665,15 @@ Blood has no pattern for a type as a whole. It binds a caught error to a name on
 Write a message for `std.DivByZero` and `std.sys.Nonzero`. Blood has no text for them, and the library uses them next to `std.Overflow` and `std.sys.IoError`.
 
 **Verification.** Fail with each of eight types in one clause, with and without a default argument, in Node and WebAssembly. Repeat every test of an error with three more types in each clause. They cover all kinds of results, constructors, methods, properties, iterators and worker calls. Take every known error of the library apart in a build. Check the source line of each refusal. Compare the generated code of all existing examples with the code from before the change. Link both Windows targets.
+
+## D080. Export the functions of a type on an object.
+
+**Problem.** Blood programs declare functions under the name of a type, as in `Color.parse`. The builder only accepted them for a class. One such function on a plain struct or an enum stopped the build, so an author had to rename it or move the type out of the entry. Addons with many functions also had no way to group them.
+
+**Decision.** Export an object with the name of the type, and put its functions there. JavaScript already has this form in `Number.parseFloat` and `Date.parse`, and TypeScript lets a type and a constant share a name. The value itself stays an ordinary object, a string or a number, so a function takes it as an argument and not as a receiver.
+
+Treat such a function like a free one in every other way. It can run on a worker, take a mutable slice or a moved vector, and have type arguments. A struct becomes a class if it has a constructor or the marker, as before, and an enum with a function called `new` does not.
+
+Add the functions of an enum with `@js enum` to the object that has its variants. Keep them out of `Object.keys` and `Object.values`, because programs loop over the variants. This object stays frozen. The other objects are as open as the exports of the addon, so a test can replace a function. The manifest lists the functions of each object, and the loader checks them.
+
+**Verification.** Call functions of records, unions, enums, errors, types with a rule, an empty struct and a struct from another file, in Node and WebAssembly. Use defaults, generics, failures, callbacks, instances, mutable and moved buffers, and a worker. Import the objects through every loader, a source import and a combined package. Refuse a changed manifest. Check name conflicts, the source line of each refusal and TypeScript. Compare the generated code of all existing examples with the code from before the change. Link both Windows targets.

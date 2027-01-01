@@ -1021,14 +1021,27 @@ export async function instantiateModule(
   }
   const calls = functions.map(wrap)
   const exports: Record<string, unknown> = { ...references?.methods }
-  for (const [name, values] of Object.entries(enums))
-    Object.defineProperty(exports, name, { value: Object.freeze(values), enumerable: true })
+  for (const [name, value] of Object.entries(enums))
+    Object.defineProperty(exports, name, { value, enumerable: true })
   for (const [index, fn] of functions.entries()) {
     if (fn.member) continue
     const call = calls[index]!.bind(null, undefined)
-    if (fn.constant) Object.defineProperty(exports, fn.name, { value: call(), enumerable: true })
-    else exports[fn.name] = call
+    const [name, key] = fn.name.split(".") as [string, string?]
+    if (fn.constant) Object.defineProperty(exports, name, { value: call(), enumerable: true })
+    else if (!key) exports[name] = call
+    else {
+      // The functions of a type that is no class. Loops over an enum only see its variants.
+      const enumerable = !Object.hasOwn(enums, name)
+      const object = (exports[name] ??= {})
+      Object.defineProperty(object, key, {
+        value: call,
+        enumerable,
+        configurable: true,
+        writable: true,
+      })
+    }
   }
+  for (const value of Object.values(enums)) Object.freeze(value)
   for (const { name: owner, external } of classes) {
     const ctor = functions.findIndex((fn) => fn.member?.owner === owner && fn.member.kind === "new")
     const create =

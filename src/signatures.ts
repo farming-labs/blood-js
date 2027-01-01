@@ -10,6 +10,7 @@ import {
   nameOf,
   partsOf,
   referenceNames,
+  enumKeys,
   jsonVector,
   services,
   libraryErrors,
@@ -456,6 +457,8 @@ export function parseModule(
   const externals = new Set<string>()
   const portable = new Set<string>()
   const classNames = new Set<string>()
+  // The other types with public functions. JavaScript finds these on an object.
+  const grouped = new Set<string>()
   const unions = new Map<string, number>()
   const tags = new Map<string, { name: string; start: number }>()
   const cases = new Map<string, { spell: (words: string[]) => string; start: number }>()
@@ -871,15 +874,16 @@ export function parseModule(
   const visiting = new Map<string, RecursiveType | undefined>()
   type NamedType = RecordType | EnumType | RefinedType | TaggedType | RecursiveType
   const cache = new Map<string, NamedType>()
-  for (let i = 0; i < tokens.length; i++) {
-    if (
-      tokens[i]?.text === "pub" &&
-      tokens[i + 1]?.text === "fn" &&
-      tokens[i + 3]?.text === "." &&
-      tokens[i + 4]?.text === "new"
-    )
-      classNames.add(tokens[i + 2]!.text)
+  for (; cursor < tokens.length; cursor++) {
+    const [pub, fn, word, dot, method] = tokens.slice(cursor, cursor + 5).map(({ text }) => text)
+    if (pub !== "pub" || fn !== "fn" || dot !== ".") continue
+    const id = lookup(word) ?? word!
+    const kind = definitions.get(id)?.kind
+    if (method === "new" && kind !== "enum" && kind !== "type") classNames.add(id)
+    grouped.add(id)
   }
+  cursor = 0
+  for (const id of classNames) grouped.delete(id)
   function named(id: string, start: number): NamedType
   function named(id: string, start: number, thrown: true): TaggedType
   function named(id: string, start: number, thrown = false): NamedType {
@@ -1452,43 +1456,61 @@ export function parseModule(
       fail(start, "Use `@js async tasks` on a function that needs `std.tasks.Tasks`.")
     let id = owner
     let member: Member | undefined
+    let publicName = alias ?? publicMember(owner)
     if (constant && peek() === ".") error(`Use a plain name for the constant in '${owner}'.`)
     if (take(".")) {
       if (marked.has(owner)) fail(start, "Keep binding wrappers separate from exported classes.")
-      if (definitions.get(lookup(owner) ?? "")?.kind !== "record" || !classNames.has(owner))
-        error(
-          `Declare a public struct and a ${owner}.new constructor before exporting a method. Mark the struct with \`@js class\` if only Blood creates it.`,
+      if (!lookup(owner))
+        fail(
+          start,
+          `Declare '${owner}' as a public type without type parameters before exporting its functions.`,
         )
-      const prop = take("new") ? "new" : name("method")
-      if (prop === "new" && iterator) misplaced()
-      if (prop === "new" && alias) fail(start, "Remove the alias from this constructor.")
+      const prop = name("method")
       const key = alias ?? publicMember(prop)
-      const external = externals.has(owner)
-      if (external && access)
-        fail(start, "Use a method for an external value. Remove the property accessor annotation.")
-      if (external && iterator)
-        fail(start, "An external value cannot be iterable. Remove `@js external` from its struct.")
-      const fixed = ["prototype", "constructor", "dispose", "caller"]
-      if (fixed.includes(key) || (key === "new" && prop !== "new"))
-        error(`Rename the reserved class member '${key}'.`)
-      member = {
-        owner: publicType(owner),
-        name: key,
-        kind: prop === "new" ? "new" : "static",
-        ...(external && { external }),
-        ...(portable.has(owner) && { portable: true }),
-        ...(access && { access }),
-        ...(iterator && { iterator }),
-        ...(chain && { chain }),
-      }
+      const holder = publicType(owner)
+      if (classNames.has(owner)) {
+        if (prop === "new" && iterator) misplaced()
+        if (prop === "new" && alias) fail(start, "Remove the alias from this constructor.")
+        const external = externals.has(owner)
+        if (external && access)
+          fail(
+            start,
+            "Use a method for an external value. Remove the property accessor annotation.",
+          )
+        if (external && iterator)
+          fail(
+            start,
+            "An external value cannot be iterable. Remove `@js external` from its struct.",
+          )
+        const fixed = ["prototype", "constructor", "dispose", "caller"]
+        if (fixed.includes(key) || (key === "new" && prop !== "new"))
+          error(`Rename the reserved class member '${key}'.`)
+        member = {
+          owner: holder,
+          name: key,
+          kind: prop === "new" ? "new" : "static",
+          ...(external && { external }),
+          ...(portable.has(owner) && { portable: true }),
+          ...(access && { access }),
+          ...(iterator && { iterator }),
+          ...(chain && { chain }),
+        }
+      } else if (!isExportName(holder))
+        fail(
+          start,
+          `Rename '${owner}'. The object with its functions needs a valid JS export name.`,
+        )
       id += "." + prop
+      publicName = holder + "." + key
     }
-    if (alias && (reservedExports.has(alias) || (!member && reserved.has(alias))))
+    if (alias && (reservedExports.has(alias) || (id === owner && reserved.has(alias))))
       fail(start, `Rename '${alias}'. This name is reserved in JavaScript modules.`)
-    const publicName = member ? member.owner + "." + member.name : (alias ?? publicMember(id))
-    if (!member && classNames.has(publicTypes.get(publicName) ?? ""))
+    const taken = publicTypes.get(publicName) ?? ""
+    if (classNames.has(taken))
       fail(start, `Rename '${publicName}'. A class already uses this export.`)
-    const exported = member?.owner ?? publicName
+    if (grouped.has(taken))
+      fail(start, `Rename '${publicName}'. The functions of '${taken}' already use this export.`)
+    const exported = publicName.split(".")[0]!
     if (references() && referenceNames.includes(exported))
       fail(start, `Rename '${exported}'. The JSReference binding already exports this function.`)
     if (
@@ -1801,10 +1823,20 @@ export function parseModule(
     const value = named(id, start)
     if (value.kind !== "enum")
       return refuse(id, "Remove the `@js enum` marker from an enum with data.")
+    const clash = enumKeys(value).find((key) =>
+      functions.some((fn) => fn.name === `${name}.${key}`),
+    )
+    if (clash)
+      refuse(
+        id,
+        `Rename the function '${name}.${clash}'. The object of this enum has a variant with the same name.`,
+      )
     enums.push(value)
   }
+  // An object with functions only uses the name of its type.
+  const renamed = Array.from(aliases).filter(([id]) => !grouped.has(id))
   // Another entry can use the names of a type in another file.
-  for (const [id, { start }] of [...aliases, ...cases])
+  for (const [id, { start }] of [...renamed, ...cases])
     if (!cache.has(id) && !classNames.has(id) && definitions.get(id)!.place.unused === unused)
       unused.add(start)
   for (const place of [here(), ...Array.from(definitions.values(), (def) => def.place)])
