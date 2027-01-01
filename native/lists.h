@@ -7,7 +7,7 @@
 
 typedef struct bj_list_spec {
     enum {
-        BJ_L_list, BJ_L_record, BJ_L_tuple, BJ_L_array, BJ_L_str, BJ_L_json, BJ_L_enum, BJ_L_opaque,
+        BJ_L_list, BJ_L_record, BJ_L_tuple, BJ_L_array, BJ_L_str, BJ_L_json, BJ_L_enum, BJ_L_opaque, BJ_L_map, BJ_L_set,
         BJ_L_empty, BJ_L_tagged, BJ_L_latin1, BJ_L_utf16, BJ_L_ArrayBuffer, BJ_L_DataView, BJ_L_Uint8ClampedArray,
 #ifdef BLOOD_JS_REFERENCE_H
         BJ_L_reference,
@@ -55,6 +55,63 @@ static bool bj_list_length(napi_env env, bj_list_writer *writer, uint64_t count)
     return bj_list_append(env, writer, &count, sizeof(count));
 }
 
+static bool bj_list_text(napi_env env, bj_list_writer *writer, bj_bytes text) {
+    return bj_list_length(env, writer, text.len) && bj_list_append(env, writer, text.data, text.len);
+}
+
+static bool bj_builtin(napi_env env, const char *name, napi_value *ctor) {
+    napi_value global;
+    return bj_ok(env, napi_get_global(env, &global)) &&
+           bj_ok(env, napi_get_named_property(env, global, name, ctor));
+}
+
+// A Map, Set or Date has no enumerable keys, so reading one as an object would lose its contents.
+static bool bj_plain_object(napi_env env, napi_value value, const char *path) {
+    napi_valuetype type;
+    napi_value object, prototype;
+    if (!bj_ok(env, napi_typeof(env, value, &type))) return false;
+    if (type != napi_object) return bj_invalid(env, path, "a plain object", false);
+    // Unlike napi_get_prototype, this reports the prototype behind a Proxy.
+    if (!bj_builtin(env, "Object", &object) ||
+        !bj_ok(env, napi_get_named_property(env, object, "getPrototypeOf", &prototype))) return false;
+    // A plain object from any realm has at most one prototype above it.
+    for (int depth = 0; type == napi_object && depth < 2; ++depth) {
+        if (!bj_ok(env, napi_call_function(env, object, prototype, 1, &value, &value)) ||
+            !bj_ok(env, napi_typeof(env, value, &type))) return false;
+    }
+    return type == napi_null || bj_invalid(env, path, "a plain object", false);
+}
+
+static bool bj_set_items(napi_env env, napi_value value, const char *path, napi_value *items) {
+    napi_value set, array, proto, values, from, iterator, error;
+    if (!bj_builtin(env, "Set", &set) || !bj_builtin(env, "Array", &array) ||
+        !bj_ok(env, napi_get_named_property(env, set, "prototype", &proto)) ||
+        !bj_ok(env, napi_get_named_property(env, proto, "values", &values)) ||
+        !bj_ok(env, napi_get_named_property(env, array, "from", &from))) return false;
+    // The receiver check recognizes a Set from any realm and refuses lookalikes.
+    napi_status status = napi_call_function(env, value, values, 0, NULL, &iterator);
+    if (status == napi_pending_exception)
+        return bj_ok(env, napi_get_and_clear_last_exception(env, &error)) &&
+               bj_invalid(env, path, "a Set", false);
+    return bj_ok(env, status) && bj_ok(env, napi_call_function(env, array, from, 1, &iterator, items));
+}
+
+static bool bj_list_write(napi_env env, napi_value value, const char *path,
+                          bj_list_writer *writer, const bj_list_spec *spec);
+
+static bool bj_list_entry(napi_env env, napi_value object, napi_value name, const char *path,
+                          bj_list_writer *writer, const bj_list_spec *spec) {
+    bj_bytes text = {0};
+    napi_value field;
+    char key[256];
+    bool ok = bj_read_str(env, name, path, &text) && bj_list_text(env, writer, text);
+    int shown = text.len < sizeof(key) ? (int)text.len : (int)sizeof(key);
+    snprintf(key, sizeof(key), "%s.%.*s", path, shown, text.data ? (const char *)text.data : "");
+    free(text.data);
+    return ok && bj_get_own(env, object, name, key, &field) &&
+           bj_list_write(env, field, key, writer, spec);
+}
+
 static bool bj_list_write(napi_env env, napi_value value, const char *path,
                           bj_list_writer *writer, const bj_list_spec *spec) {
     if (spec->optional) {
@@ -98,10 +155,33 @@ static bool bj_list_write(napi_env env, napi_value value, const char *path,
         free(bytes.data);
         return ok;
     }
+    case BJ_L_map: {
+        napi_value keys;
+        uint32_t count;
+        if (!bj_plain_object(env, value, path) ||
+            !bj_ok(env, napi_get_all_property_names(env, value, napi_key_own_only,
+                                                    napi_key_enumerable | napi_key_skip_symbols,
+                                                    napi_key_numbers_to_strings, &keys)) ||
+            !bj_ok(env, napi_get_array_length(env, keys, &count)) ||
+            !bj_list_length(env, writer, count)) return false;
+        for (uint32_t i = 0; i < count; ++i) {
+            napi_handle_scope scope;
+            napi_value name;
+            if (!bj_ok(env, napi_open_handle_scope(env, &scope))) return false;
+            bool ok = bj_ok(env, napi_get_element(env, keys, i, &name)) &&
+                      bj_list_entry(env, value, name, path, writer, spec->fields);
+            if (!bj_ok(env, napi_close_handle_scope(env, scope)) || !ok) return false;
+        }
+        return true;
+    }
+    case BJ_L_set:
+        if (!bj_set_items(env, value, path, &value)) return false;
+        // The items are now an ordinary list.
+        // fall through
     case BJ_L_list:
     case BJ_L_record:
     case BJ_L_tuple: {
-        bool list = spec->kind == BJ_L_list;
+        bool list = spec->kind == BJ_L_list || spec->kind == BJ_L_set;
         uint32_t count = spec->count;
         if (list) {
             bool array;
@@ -155,7 +235,7 @@ static bool bj_list_write(napi_env env, napi_value value, const char *path,
         bj_bytes text = {0};
         bool ok = spec->kind == BJ_L_str ? bj_read_str(env, value, path, &text)
             : bj_read_json(env, value, path, &text, spec->json, spec->count);
-        ok = ok && bj_list_length(env, writer, text.len) && bj_list_append(env, writer, text.data, text.len);
+        ok = ok && bj_list_text(env, writer, text);
         free(text.data);
         return ok;
     }
@@ -232,6 +312,32 @@ static napi_value bj_list_read(napi_env env, bj_bytes *input, const bj_list_spec
         return bj_reference_value(env, slot);
     }
 #endif
+    case BJ_L_map: {
+        uint64_t count;
+        napi_value result;
+        if (!bj_list_take(env, input, &count, sizeof(count)) || !bj_list_check(env, count <= input->len) ||
+            !bj_ok(env, napi_create_object(env, &result))) return NULL;
+        for (uint64_t i = 0; i < count; ++i) {
+            napi_handle_scope scope;
+            if (!bj_ok(env, napi_open_handle_scope(env, &scope))) return NULL;
+            napi_property_descriptor prop = {
+                .name = bj_list_read(env, input, &(bj_list_spec){ .kind = BJ_L_str }, values),
+                .attributes = napi_default_jsproperty
+            };
+            if (prop.name) prop.value = bj_list_read(env, input, spec->fields, values);
+            // Defining the property keeps a key such as __proto__ from changing the object.
+            bool ok = prop.value && bj_ok(env, napi_define_properties(env, result, 1, &prop));
+            if (!bj_ok(env, napi_close_handle_scope(env, scope)) || !ok) return NULL;
+        }
+        return result;
+    }
+    case BJ_L_set: {
+        const bj_list_spec list = { .kind = BJ_L_list, .fields = spec->fields };
+        napi_value ctor, result, items = bj_list_read(env, input, &list, values);
+        if (!items || !bj_builtin(env, "Set", &ctor) ||
+            !bj_ok(env, napi_new_instance(env, ctor, 1, &items, &result))) return NULL;
+        return result;
+    }
     case BJ_L_list:
     case BJ_L_record:
     case BJ_L_tuple: {

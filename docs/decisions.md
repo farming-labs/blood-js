@@ -433,3 +433,11 @@
 **Decision.** An explicit `@js portable` or `@js external portable` selects `std.hot.box_new_shared` for native storage. Blood checks `std.Portable`. Keep the existing pinned storage for all other classes. Constructors and accessors stay synchronous. Reserve a receiver before reading method arguments and release it once the native job finishes, including on validation failure, abort or environment shutdown. Defer finalization while reserved. After a trap, save the error and retire the box on the worker that took it. Use a per-call reference for a new factory receiver and release any returned state that never reaches JavaScript. This extends D049 for opted-in classes only.
 
 **Verification.** Exercise held callbacks, overlap, separate instances, abort, failed conversions, declared errors, traps, independent factories, externals, GC and worker termination. Check TypeScript and source imports. Verify that unmarked classes cannot cross threads.
+
+## D053. Bind string maps to plain objects and sets to Set.
+
+**Problem.** A Blood function that takes or returns a keyed collection needs an array of pairs and a conversion loop on both sides of the call.
+
+**Decision.** Map `Map<str, T>` and `std.BTreeMap<str, T>` to a plain object, and `Set<T>` and `std.BTreeSet<T>` to a JavaScript `Set`. Reuse the private list encoding and store each key before its value. Read own enumerable string keys once. Define result properties directly so `__proto__` stays data. Refuse any other object, including a `Map` behind a Proxy, because reading it by key would lose its contents. Require `str` keys since an object has no other kind. Limit set items to values that JavaScript compares by value. Count a tree as two nested levels to match the compiler's own limit. Leave out `std.OrderedMap`, which repeats `Map` for this purpose, and `std.SecureMap`, whose random seed needs a capability the bridge does not hold.
+
+**Verification.** Exercise both runtimes with special keys, other realms, Proxies, accessors, 20,000 entries and the deepest accepted types. Check nested values, worker snapshots, references, classes, unions and strict TypeScript. Repeat failed conversions and compare memory with an existing binding.

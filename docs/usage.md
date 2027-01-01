@@ -131,10 +131,12 @@ Use one namespace per standalone file. The binding generator exposes explicit to
 | `JSDate`                               | `Date`               | Signed milliseconds since the Unix epoch                                 |
 | `JSBigInt`                             | `bigint`             | Pass any size through Blood. JavaScript handles arithmetic               |
 | `bool`                                 | `boolean`            | No coercion                                                              |
-| `Option<T>`                            | `T \| null`          | Scalars, strings, dates, vectors, records, tuples and enums              |
+| `Option<T>`                            | `T \| null`          | Scalars, strings, dates, vectors, maps, sets, records, tuples and enums  |
 | `str`                                  | `string`             | UTF-8, including embedded NULs                                           |
 | `[T]`                                  | Matching typed array | Numeric input or input-backed result. JS owns a copy of the result       |
 | `Vec<T>`                               | Typed array or array | Numeric elements use typed arrays. Node returns a `Buffer` for `Vec<u8>` |
+| `Map<str, T>`, `std.BTreeMap<str, T>`  | Plain object         | Own enumerable string keys. A tree returns them sorted                   |
+| `Set<T>`, `std.BTreeSet<T>`            | `Set`                | Scalars, strings and fieldless enums                                     |
 | Public struct                          | Object               | All fields must be public and supplied as own properties                 |
 | Fieldless enum                         | `string` or `number` | Exact names by default, zero-based ordinals with `@js enum number`       |
 | Enum with data                         | Union                | Tagged by default. Use `@js union` for distinct JavaScript types         |
@@ -171,6 +173,26 @@ console.log(addMinutes(start, 1).toISOString()) // 1970-01-01T00:00:00.000Z
 ```
 
 Each input is read once, including when queueing worker calls. Results are fresh Date objects. A number or string throws `ERR_INVALID_ARG_TYPE`. An invalid Date throws `ERR_OUT_OF_RANGE`. A Blood return value beyond ±8,640,000,000,000,000 milliseconds throws `ERR_BLOOD_RESULT`.
+
+### Pass a map or a set
+
+The [collections example](../examples/collections.blood) takes a `Map<str, f64>` as a plain object and a `Set<str>` as a JavaScript `Set`.
+
+```js
+import { best, merge, tally } from "./examples/collections.blood"
+
+console.log(tally(["b", "a", "b"])) // { b: 2, a: 1 }
+console.log(best({ low: 0.5, high: 2.5 })) // high
+console.log([...merge(new Set(["z", "b"]), new Set(["a"]))]) // ["a", "b", "z"]
+```
+
+A map takes `str` keys and any value that an [array](arrays.md) can hold, including another map. The binding reads each own enumerable string key once and ignores symbols. Every key in a result is an ordinary own property, even `__proto__`.
+
+Pass a plain object. A JavaScript `Map`, a class instance or an array throws `ERR_INVALID_ARG_TYPE` because reading it by key would lose its contents. Use `Object.fromEntries(map)` to convert a `Map`.
+
+A set holds scalars, strings or a fieldless enum. Put `@derive(std.Eq, std.Hash)` on that enum, or `@derive(std.Ord)` for a tree.
+
+A `Map` or `Set` keeps insertion order until you call `remove` in Blood. JavaScript objects still list integer-like keys first. `std.BTreeMap` and `std.BTreeSet` return their entries sorted. Blood hashes `Map` and `Set` keys without a seed, so crafted input can make lookups slow. Use a tree for untrusted keys.
 
 ### Buffers and typed arrays
 

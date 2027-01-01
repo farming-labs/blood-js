@@ -50,7 +50,10 @@ function listSpec(value: Shape): string {
   if (value.view) return start + value.view + " }"
   if (value.encoding) return start + value.encoding + " }"
   if (value.opaque) return start + `opaque, .opaque = BJ_${value.opaque} }`
-  if (value.list) return start + `list, .fields = (const bj_list_spec[]){${listSpec(value.list)}} }`
+  if (value.list) {
+    const kind = value.collection?.endsWith("Map") ? "map" : value.collection ? "set" : "list"
+    return start + `${kind}, .fields = (const bj_list_spec[]){${listSpec(value.list)}} }`
+  }
   if (value.enumeration) {
     const names = value.enumeration.variants
     return (

@@ -147,11 +147,12 @@ function declaration(type: BloodType): string {
     }
     if (type.kind === "list") {
       const item = declaration(type.element)
-      return (
-        (item.endsWith(" | null") ? "(" + item + ")" : item) +
-        "[]" +
-        (type.optional ? " | null" : "")
-      )
+      const values = type.collection?.endsWith("Map")
+        ? `{ [key: string]: ${item} }`
+        : type.collection
+          ? `globalThis.Set<${item}>`
+          : (item.endsWith(" | null") ? "(" + item + ")" : item) + "[]"
+      return values + (type.optional ? " | null" : "")
     }
     if (type.kind === "tuple")
       return "[" + type.fields.map((f) => declaration(f.type)).join(", ") + "]"

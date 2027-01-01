@@ -19,6 +19,18 @@ function wrapper(v: Leaf) {
   if (v.encoding === "latin1") return "Latin1String"
 }
 
+const key: Leaf = { kind: "leaf", type: "str", optional: false }
+// The wire stores each map key immediately before its value.
+function entry(value: Leaf): Shape[] {
+  return value.collection?.endsWith("Map") ? [key, value.list!] : [value.list!]
+}
+
+function typeArguments(value: Leaf, namespace: string) {
+  return entry(value)
+    .map((field) => listType(field, namespace))
+    .join(", ")
+}
+
 export function listType(value: Shape, namespace: string): string {
   if (value.kind === "tagged" && value.option)
     return `Option<${listType(value.variants[1]!.payload!, namespace)}>`
@@ -30,6 +42,7 @@ export function listType(value: Shape, namespace: string): string {
   if (value.reference) return namespace + ".JSReference"
   const name = wrapper(value)
   if (name) return namespace + "." + name
+  if (value.collection) return `std.${value.collection}<${typeArguments(value, namespace)}>`
   if (value.list) return `Vec<${listType(value.list, namespace)}>`
   if (value.element) return `Vec<${value.element}>`
   if (value.opaque) return namespace + "." + value.opaque
@@ -105,6 +118,20 @@ export function listHelper(name: string, value: Shape, namespace: string, decode
     }
     if (v.date) return bind(`${namespace}.JSDate { milliseconds: ${number("i64")} }`)
     if (v.reference) return bind(`${namespace}.JSReference { slot: ${number("u64")} }`)
+    if (v.collection) {
+      const count = number("u64")
+      const args = typeArguments(v, namespace)
+      const out = bind(
+        v.collection.startsWith("BTree")
+          ? `std.${v.collection}.new<${args}>()`
+          : `std.${v.collection}.with_capacity<${args}>(${count})`,
+      )
+      const index = bind("0u64")
+      lines.push(`while ${index} < ${count} {`)
+      const fields = entry(v).map((field) => "move " + read(field))
+      lines.push(`${out}.insert(${fields.join(", ")})`, `${index} += 1u64`, "}")
+      return out
+    }
     if (v.list || v.element || v.type === "str") {
       const count = number("u64")
       if (v.list || (v.element && v.element !== "u8")) {
@@ -182,6 +209,12 @@ export function listHelper(name: string, value: Shape, namespace: string, decode
         { kind: "leaf", type: "array", element: v.element!, optional: false },
         expr + (v.encoding === "utf16" ? ".units" : ".bytes"),
       )
+    } else if (v.collection) {
+      put("u64", expr + ".len()")
+      const fields = entry(v).map((field) => [field, local()] as const)
+      lines.push(`${expr}.for_each({ ${fields.map(([, id]) => id).join(", ")} =>`)
+      for (const [field, id] of fields) write(field, id)
+      lines.push("})")
     } else if (v.element || v.list) {
       put("u64", expr + ".len()")
       if (v.element === "u8") lines.push(`${bytes}.push_bytes(${expr})`)

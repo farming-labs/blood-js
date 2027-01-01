@@ -347,7 +347,7 @@ function input(value: unknown, spec: Shape, name: string, args: Input[], refs: H
     return
   }
   if (spec.list) {
-    args.push(encodeList(value, spec.list, name, refs))
+    args.push(encodeList(value, spec, name, refs))
     return
   }
   if (spec.json) value = encodeJson(value, spec.json, name)
@@ -358,6 +358,7 @@ function input(value: unknown, spec: Shape, name: string, args: Input[], refs: H
 
 const dateTime = Date.prototype.getTime
 const dateSpec: Leaf = { kind: "leaf", type: "i64", date: true, optional: false }
+const textSpec: Leaf = { kind: "leaf", type: "str", optional: false }
 
 function scalar(value: unknown, spec: Leaf, name: string): Scalar {
   if (spec.date) {
@@ -400,7 +401,25 @@ function scalar(value: unknown, spec: Leaf, name: string): Scalar {
   return value
 }
 
-function encodeList(value: unknown, item: Shape, name: string, refs: Handles): Bytes {
+// A Map, Set or Date has no enumerable keys, so reading one as an object would lose its contents.
+function plainObject(value: unknown, name: string): Record<string, unknown> {
+  const proto = value && typeof value === "object" ? Object.getPrototypeOf(value) : undefined
+  if (proto === undefined || (proto && Object.getPrototypeOf(proto)))
+    invalid(name, "a plain object")
+  return value as Record<string, unknown>
+}
+
+function setItems(value: unknown, name: string): unknown[] {
+  let items: Iterable<unknown>
+  try {
+    items = Set.prototype.values.call(value as Set<unknown>)
+  } catch {
+    return invalid(name, "a Set")
+  }
+  return Array.from(items)
+}
+
+function encodeList(value: unknown, list: Leaf, name: string, refs: Handles): Bytes {
   let buffer = new Uint8Array(128)
   let used = 0
   function append(bytes: Uint8Array) {
@@ -419,7 +438,21 @@ function encodeList(value: unknown, item: Shape, name: string, refs: Handles): B
     data[0] = n
     append(new Uint8Array(data.buffer))
   }
-  function rows(value: unknown, element: Shape, path: string) {
+  function entries(value: unknown, element: Shape, path: string) {
+    const object = plainObject(value, path)
+    const keys = Object.keys(object)
+    number("u64", BigInt(keys.length))
+    for (const key of keys) {
+      const field = path + "." + key
+      if (!Object.hasOwn(object, key)) invalid(field, "an own property")
+      write(key, textSpec, field)
+      write(object[key], element, field)
+    }
+  }
+  function rows(value: unknown, spec: Leaf, path: string) {
+    const element = spec.list!
+    if (spec.collection?.endsWith("Map")) return entries(value, element, path)
+    if (spec.collection) value = setItems(value, path)
     if (!Array.isArray(value)) invalid(path, "an array")
     const count = value.length
     if (!Number.isInteger(count) || count < 0 || count > 0xffffffff)
@@ -444,7 +477,7 @@ function encodeList(value: unknown, item: Shape, name: string, refs: Handles): B
       number("u8", Number(value !== null))
       if (value === null) return
     }
-    if (spec.list) return rows(value, spec.list, path)
+    if (spec.list) return rows(value, spec, path)
     if (spec.reference || spec.encoding || spec.view) {
       const single: Input[] = []
       input(value, spec, path, single, refs)
@@ -466,11 +499,11 @@ function encodeList(value: unknown, item: Shape, name: string, refs: Handles): B
       number(spec.type === "bool" ? "u8" : spec.type, scalar(value, spec, path))
     }
   }
-  rows(value, item, name)
+  rows(value, list, name)
   return { data: buffer.subarray(0, used), length: used }
 }
 
-function decodeList(data: Uint8Array, item: Shape, refs: Handles): unknown[] {
+function decodeList(data: Uint8Array, list: Leaf, refs: Handles): unknown {
   let offset = 0
   function take(size: number) {
     if (size > data.length - offset) throw new RangeError("Blood returned a truncated vector.")
@@ -483,8 +516,16 @@ function decodeList(data: Uint8Array, item: Shape, refs: Handles): unknown[] {
     if (n > data.length - offset) throw new RangeError("Blood returned an invalid vector length.")
     return n
   }
-  function rows(element: Shape): unknown[] {
-    return Array.from({ length: count() }, () => read(element))
+  function rows({ list, collection }: Leaf): unknown {
+    const next = () => read(list!)
+    const length = count()
+    if (collection?.endsWith("Map"))
+      // Object.fromEntries defines own properties, including one named __proto__.
+      return Object.fromEntries(
+        Array.from({ length }, () => [decoder.decode(take(count())), next()]),
+      )
+    const items = Array.from({ length }, next)
+    return collection ? new Set(items) : items
   }
   function read(spec: Shape): unknown {
     if (spec.kind === "tagged") {
@@ -503,7 +544,7 @@ function decodeList(data: Uint8Array, item: Shape, refs: Handles): unknown[] {
         ? spec.fields.map((f) => read(f.value))
         : Object.fromEntries(spec.fields.map((f) => [f.name, read(f.value)]))
     if (spec.optional && !take(1)[0]) return null
-    if (spec.list) return rows(spec.list)
+    if (spec.list) return rows(spec)
     if (spec.type === "str") return result(take(count()), spec)
     const ctor = views[spec.element ?? (spec.type === "bool" ? "u8" : (spec.type as Numeric))]
     const bytes = take((spec.element ? count() : 1) * ctor.BYTES_PER_ELEMENT)
@@ -512,7 +553,7 @@ function decodeList(data: Uint8Array, item: Shape, refs: Handles): unknown[] {
     if (spec.opaque) return lookup(refs, values[0] as bigint, spec.opaque)
     return result(spec.element ? values : values[0], spec)
   }
-  const out = rows(item)
+  const out = rows(list)
   if (offset !== data.length) throw new RangeError("Blood returned extra vector bytes.")
   return out
 }
@@ -691,11 +732,9 @@ export async function instantiateModule(
       }
       const i = contexts.length
       if (!direct) contexts.push(BigInt(i))
-      if (spec.list) {
-        const item = spec.list
+      if (spec.list)
         return () =>
-          outputs[i] === null ? null : decodeList(outputs[i] as Uint8Array, item, handles!)
-      }
+          outputs[i] === null ? null : decodeList(outputs[i] as Uint8Array, spec, handles!)
       if (spec.reference) return () => references!.resolve(outputs[i] as bigint)
       return spec.opaque
         ? () => lookup(handles!, outputs[i] as bigint, spec.opaque)

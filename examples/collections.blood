@@ -1,0 +1,31 @@
+namespace collections
+
+/// Count each word. Keys keep the order in which they first appear.
+pub fn tally(words: Vec<str>) -> Map<str, u32> {
+    let counts = Map.new<str, u32>()
+    for word in words {
+        counts.update_or_insert_str(word, { => 1u32 }, { n => n += 1u32 })
+    }
+    counts
+}
+
+/// Return the name with the highest score, or null for an empty object.
+pub fn best(scores: Map<str, f64>) -> Option<str> {
+    let winner: Option<str> = .None
+    let high = 0.0
+    scores.for_each({ name, score =>
+        if winner is .None || score > high {
+            winner = .Some(name.clone())
+            high = score
+        }
+    })
+    winner
+}
+
+/// Combine two sets of tags and sort them.
+pub fn merge(left: Set<str>, right: Set<str>) -> std.BTreeSet<str> {
+    let tags = std.BTreeSet.new<str>()
+    for tag in left.items_view() { tags.insert(tag.clone()) }
+    for tag in right.items_view() { tags.insert(tag.clone()) }
+    tags
+}

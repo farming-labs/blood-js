@@ -82,11 +82,14 @@ export interface RecordType {
   name: string
   fields: Parameter[]
 }
+// Maps have `str` keys. Hash collections keep insertion order and trees sort.
+export type Collection = "Map" | "Set" | "BTreeMap" | "BTreeSet"
 export interface ListType {
   kind: "list"
   element: BloodType
   depth: number
   optional?: boolean
+  collection?: Collection
 }
 export interface EnumType {
   kind: "enum"
@@ -182,6 +185,7 @@ export type Leaf = {
   view?: ByteView
   json?: NonNullable<ReturnType<typeof jsonVector>>
   list?: Shape
+  collection?: Collection
   enumeration?: EnumType
   callback?: CallbackType & { symbol: string }
 }
@@ -225,7 +229,13 @@ export function shape(type: BloodType): Shape {
       }
     }
     if (type.kind === "list")
-      return { kind: "leaf", type: "str", list: shape(type.element), optional: !!type.optional }
+      return {
+        kind: "leaf",
+        type: "str",
+        list: shape(type.element),
+        ...(type.collection && { collection: type.collection }),
+        optional: !!type.optional,
+      }
     if (type.kind === "callback")
       return {
         kind: "leaf",

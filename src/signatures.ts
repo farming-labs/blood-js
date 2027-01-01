@@ -12,6 +12,7 @@ import {
   type BloodFunction,
   type BloodModule,
   type BloodType,
+  type Collection,
   type Parameter,
   type Member,
 } from "./types.js"
@@ -46,6 +47,8 @@ function unionKind({ named, fields }: TaggedType["variants"][number]): UnionKind
   )
     return "object"
 }
+
+const collections: readonly string[] = ["Map", "Set", "BTreeMap", "BTreeSet"] satisfies Collection[]
 
 type Token = { text: string; start: number; end?: number }
 type Fail = (start: number, message: string) => never
@@ -444,6 +447,37 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       return 1 + (element.match(/Vec</g)?.length ?? 0)
     return element.startsWith("Vec<") && isNumeric(element.slice(4, -1)) ? 2 : 0
   }
+  function collection(
+    name: Collection,
+    start: number,
+    position: "parameter" | "return" | "field",
+    depth: number,
+  ): BloodType {
+    const tree = name.startsWith("BTree")
+    const map = name.endsWith("Map")
+    const limit = `Use at most ${maxVectorDepth} nested collections.`
+    expect("<")
+    if (map) {
+      if (!take("str")) error(`Use \`str\` keys in ${tree ? "std." : ""}${name}<str, T>.`)
+      expect(",")
+    }
+    if (depth >= maxVectorDepth) fail(start, limit)
+    const element = type(position, depth + 1)
+    if (element === "()") fail(start, "Store a value under each key of this map.")
+    if (
+      !map &&
+      element !== "str" &&
+      !isScalar(element) &&
+      !(typeof element === "object" && element.kind === "enum")
+    )
+      fail(start, "Use a scalar, string or fieldless enum in a set.")
+    expect(">")
+    const rows = typeof element === "string" ? jsonVector(element)?.depth : undefined
+    // A tree keeps its leaves in one more nested type than a hash collection.
+    const levels = Math.max(listDepth(element), rows ? rows + 1 : 0, tree ? 2 : 1)
+    if (levels > maxVectorDepth) fail(start, limit)
+    return { kind: "list", collection: name, element, depth: levels }
+  }
   function type(
     position: "parameter" | "return" | "field",
     depth = 0,
@@ -464,8 +498,16 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     }
     if (word && definitions.has(word)) return named(word, start)
     switch (word) {
+      case "Map":
+      case "Set":
+        return collection(word, start, position, depth)
       case "std":
         expect(".")
+        if (collections.includes(peek() ?? "")) {
+          const name = peek() as Collection
+          cursor++
+          return collection(name, start, position, depth)
+        }
         expect("json")
         expect(".")
         expect("Value")
@@ -473,7 +515,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       case "Option": {
         expect("<")
         const hint =
-          "Use Option<T> with a scalar, string, Date, owned vector, record, tuple, tagged enum or fieldless enum."
+          "Use Option<T> with a scalar, string, Date, owned vector, map, set, record, tuple, tagged enum or fieldless enum."
         if (peek() === "Option" || peek() === "[") fail(start, hint)
         const inner = type(position, depth)
         if (
@@ -513,6 +555,8 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
           (name === "Vec" ||
             name === "std" ||
             name === "Option" ||
+            name === "Map" ||
+            name === "Set" ||
             name === "(" ||
             (name !== undefined && definitions.has(name)))
         const parameter = position !== "field" && name ? substitutions.get(name) : undefined

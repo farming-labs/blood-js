@@ -574,13 +574,17 @@ static inline bool bj_group(napi_env env, napi_value value, const char *name, in
     return len == (uint32_t)arity || bj_invalid(env, name, "a tuple of the declared length", false);
 }
 
+static inline bool bj_get_own(napi_env env, napi_value value, napi_value key, const char *path, napi_value *out) {
+    bool own;
+    if (!bj_ok(env, napi_has_own_property(env, value, key, &own))) return false;
+    if (!own) return bj_invalid(env, path, "an own property", false);
+    return bj_ok(env, napi_get_property(env, value, key, out));
+}
+
 static inline bool bj_get(napi_env env, napi_value value, const char *key, const char *path, napi_value *out) {
     napi_value prop;
-    bool own;
-    if (!bj_ok(env, napi_create_string_utf8(env, key, NAPI_AUTO_LENGTH, &prop)) ||
-        !bj_ok(env, napi_has_own_property(env, value, prop, &own))) return false;
-    if (!own) return bj_invalid(env, path, "an own property", false);
-    return bj_ok(env, napi_get_property(env, value, prop, out));
+    return bj_ok(env, napi_create_string_utf8(env, key, NAPI_AUTO_LENGTH, &prop)) &&
+           bj_get_own(env, value, prop, path, out);
 }
 
 static inline bool bj_no_payload(napi_env env, napi_value value, const char *path) {

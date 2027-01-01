@@ -60,7 +60,7 @@ node dist/cli.js doctor
 
 If `doctor` prints `add(20, 22) = 42`, Node loaded and ran the sample addon. Try the [standalone starter](https://github.com/farming-labs/blood-js/blob/main/docs/usage.md#start-a-project) with `node dist/cli.js new math`. Inside `math`, run `npm install`, `npm run dev` and `npm test`.
 
-From source, try [async class methods](https://github.com/farming-labs/blood-js/blob/main/docs/usage.md#run-class-methods-on-a-worker), [class factories](https://github.com/farming-labs/blood-js/blob/main/docs/usage.md#keep-state-in-blood), [JavaScript dates](https://github.com/farming-labs/blood-js/blob/main/docs/usage.md#pass-a-date) and [runtime enums](https://github.com/farming-labs/blood-js/blob/main/docs/usage.md#use-an-enum-at-runtime). These examples use bindings added since the last npm release.
+From source, try [async class methods](https://github.com/farming-labs/blood-js/blob/main/docs/usage.md#run-class-methods-on-a-worker), [class factories](https://github.com/farming-labs/blood-js/blob/main/docs/usage.md#keep-state-in-blood), [JavaScript dates](https://github.com/farming-labs/blood-js/blob/main/docs/usage.md#pass-a-date), [maps and sets](https://github.com/farming-labs/blood-js/blob/main/docs/usage.md#pass-a-map-or-a-set) and [runtime enums](https://github.com/farming-labs/blood-js/blob/main/docs/usage.md#use-an-enum-at-runtime). These examples use bindings added since the last npm release.
 
 For an [asynchronous export](https://github.com/farming-labs/blood-js/blob/main/examples/math.blood), run these commands from the repository root.
 
