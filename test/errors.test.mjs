@@ -343,7 +343,8 @@ for (const runtime of ["native", "web"]) {
       assert.equal(call(expected.length), expected.length)
     }
     assert.equal(thrown(() => read(0)).message, path + ": No such file or directory")
-    assert.equal(thrown(() => listen(2)).message, "Unknown error: 9999")
+    // Each C library has its own text for a number without a name.
+    assert.match(thrown(() => listen(2)).message, /^Unknown error:? 9999$/)
   })
 }
 
