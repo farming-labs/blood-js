@@ -345,8 +345,17 @@ function wrapper(
   const typeArgs = fn.typeArgs ? `<${fn.typeArgs.join(", ")}>` : ""
   const { errors = [] } = fn
   const several = errors.length > 1 && problemType("BloodJsProblem" + index, errors, path)
-  if (member?.kind === "method")
-    args.push(borrow({ kind: "class", name: source.split(".")[0]!, mutable: !!member.mutable }))
+  // The values that the conditions of the function can read.
+  const readable: string[] = []
+  if (member?.kind === "method") {
+    const type: ClassType = {
+      kind: "class",
+      name: source.split(".")[0]!,
+      mutable: !!member.mutable,
+    }
+    args.push(borrow(type))
+    readable.push(args[0]!)
+  }
   for (const [i, { value, mutable, move, fallback }] of fn.params.entries()) {
     let arg: string
     // A missing instance has no handle, which already means `.None`.
@@ -365,6 +374,14 @@ function wrapper(
         `let ${arg}: ${listType(value, path)} = if ${present} {\n${body}\n} else { ${standard} }`,
       )
     }
+    if (fn.requires && !(value.kind === "leaf" && value.callback)) {
+      if (!/^(?:mut )?\w+$/.test(arg)) {
+        const id = local("value")
+        prelude.push(`let ${id}: ${listType(value, path)} = ${arg}`)
+        arg = id
+      }
+      readable.push(arg)
+    }
     args.push((move ? "move " : "") + arg)
   }
   let call = fn.constant ? name : `${name}${typeArgs}(${args.join(", ")})`
@@ -376,6 +393,7 @@ function wrapper(
   const scalar = direct(fn.result) ? fn.result.type : undefined
   const nativeReturn =
     !wasm && fn.externalElement && fn.result.kind === "leaf" && fn.result.owned ? "u64" : scalar
+  const nothing = nativeReturn ? zero(nativeReturn) : "()"
   const unit = fn.result.kind === "leaf" && fn.result.type === "()"
   const result = local("result")
   const success = scalar
@@ -412,7 +430,7 @@ ${emit(fn.result, result)}
     .Ok(${unit ? "_" : result}) => { ${success} },
     .Err(problem) => {
         provide { BloodJsOutput } { ${failure} }
-        ${nativeReturn ? zero(nativeReturn) : "()"}
+        ${nothing}
     }
 }`
   } else if (
@@ -432,7 +450,19 @@ ${emit(fn.result, result)}
   }
   if (fn.params.some((p) => p.value.kind === "leaf" && p.value.callback))
     body = `provide { BloodJsInput } {\n${body}\n}`
-  const otherwise = `{ assert false; ${nativeReturn ? zero(nativeReturn) : "()"} }`
+  if (fn.requires) {
+    const broken = local("broken")
+    const values = readable.map((arg) => arg.replace("mut ", "")).join(", ")
+    imports.set("put_u32", "context: u64, data: u32")
+    body = `let ${broken} = ${namespace}.blood_js_requires_${index}${typeArgs}(${values})
+if ${broken} == 0u32 {
+${body}
+} else {
+    provide { BloodJsOutput } { BloodJsOutput.put_u32(${context()}, ${broken}) }
+    ${nothing}
+}`
+  }
+  const otherwise = `{ assert false; ${nothing} }`
   for (const loan of loans.toReversed()) body = lend(loan, body, otherwise)
   if (shared && stores.size) body = `provide { BloodJsThread } {\n${body}\n}`
   return [

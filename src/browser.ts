@@ -809,6 +809,7 @@ export async function instantiateModule(
       result: ret,
       error: fallible,
       faults = [null],
+      requires,
       member,
       stores: used = [],
     }: Binding,
@@ -892,6 +893,9 @@ export async function instantiateModule(
     const problems = faults.map((fault) =>
       fault ? reader(fault) : () => ({ tag: "ERR_BLOOD_RESULT" }),
     )
+    // A result that the call returns directly has the first place without a context.
+    const broken = contexts.length + 1
+    if (requires) contexts.push(BigInt(broken))
     function run(held: Hold[], receiver: Receiver, values: unknown[]) {
       const inputs: Scalar[] = used.map((owner) => stores.get(owner)!)
       if (receiver) {
@@ -997,6 +1001,10 @@ export async function instantiateModule(
       }
       try {
         for (const claim of claims) claim()
+        if (requires && outputs[broken])
+          throw Object.assign(new RangeError(requires[(outputs[broken] as number) - 1]), {
+            code: "ERR_BLOOD_REQUIRES",
+          })
         if (failure !== undefined) {
           // An enum gives its variant as the tag. A system error has its own code.
           const problem = problems[faults.length > 1 ? (outputs[which] as number) : 0]!

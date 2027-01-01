@@ -297,6 +297,8 @@ export interface BloodFunction {
   constant?: boolean
   async?: boolean
   needs?: Service[]
+  // The conditions that have to hold before a call, each on one line.
+  requires?: string[]
   params: Parameter[]
   result: BloodType
   // `Result<T, str>`, a `Result` with another error type, or a `fails` clause.
@@ -380,6 +382,8 @@ export interface Binding {
   // Only for the bridge.
   needs?: Service[]
   errors?: ErrorType[]
+  // What the caller reads if a condition does not hold.
+  requires?: string[]
   params: {
     name: string
     value: Shape
@@ -657,6 +661,13 @@ function faultShape({ name, fault }: ErrorType, blood: boolean): Shape | null {
   return { kind: "record", fields: systemErrors[name].map((name) => ({ name, value })) }
 }
 
+// How JavaScript uses an export.
+function usage({ name, member }: BloodFunction) {
+  if (member?.access) return (member.access === "get" ? "Read " : "Set ") + name
+  if (member?.kind !== "new") return `Call ${name}()`
+  return `Call ${member.external ? "" : "new "}${member.owner}()`
+}
+
 // The bridge calls Blood, so it needs the names that the source uses.
 export function binding(fn: BloodFunction, blood = false): Binding {
   const stores = storesOf(fn, blood)
@@ -671,6 +682,9 @@ export function binding(fn: BloodFunction, blood = false): Binding {
     ...(fn.typeArgs && { typeArgs: fn.typeArgs }),
     ...(fn.constant && { constant: true }),
     ...(blood && fn.needs && { needs: fn.needs }),
+    ...(fn.requires && {
+      requires: fn.requires.map((condition) => `${usage(fn)} only when \`${condition}\`.`),
+    }),
     ...(fn.externalElement && { externalElement: fn.externalElement }),
     ...(fn.eager && { eager: true }),
     ...(stores.length > 0 && { stores }),

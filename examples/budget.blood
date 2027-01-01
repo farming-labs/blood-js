@@ -1,0 +1,30 @@
+namespace budgets
+
+/// Money for a project, in cents.
+pub struct Budget { priv left: u64, priv open: bool }
+
+/// Start a project.
+pub fn Budget.new(amount: u64) -> Budget requires amount > 0 { Budget { left: amount, open: true } }
+
+/// The money that is left.
+/// @js get
+pub fn Budget.left(budget: Budget) -> u64 { budget.left }
+
+/// Spend a part and return the rest.
+pub fn Budget.spend(mut budget: Budget, amount: u64) -> u64
+    requires budget.open
+    requires amount > 0 && amount <= budget.left
+    ensures { rest => rest == budget.left }
+{
+    budget.left -= amount
+    budget.left
+}
+
+/// End the project.
+pub fn Budget.close(mut budget: Budget) requires budget.open { budget.open = false }
+
+/// Split an amount into parts that differ by one cent at most.
+pub fn split(amount: u64, parts: u32) -> Vec<u64> requires parts > 0 {
+    let count = parts.to_u64()
+    [amount / count + if i < amount % count { 1u64 } else { 0 } for i in 0u64..count]
+}

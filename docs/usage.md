@@ -375,6 +375,41 @@ Use such a type in parameters, structs, enums, arrays, maps, options, defaults a
 
 A rule can call your own functions, as in `where is_prime(self)`. If one of them traps, the call throws `ERR_BLOOD_TRAP`. The build refuses a rule on a `str`, a vector or another type with a rule, because Blood can only check those by trapping.
 
+### Check the conditions of a call
+
+A rule looks at one number. For several arguments together, or for the state of an instance, use `requires` in Blood. The [example](../examples/budget.blood) never spends more than a project has.
+
+```blood
+/// Spend a part and return the rest.
+pub fn Budget.spend(mut budget: Budget, amount: u64) -> u64
+    requires budget.open
+    requires amount > 0 && amount <= budget.left
+    ensures { rest => rest == budget.left }
+{
+    budget.left -= amount
+    budget.left
+}
+```
+
+```js
+import { Budget } from "./examples/budget.blood"
+
+const budget = new Budget(500n)
+console.log(budget.spend(200n)) // 300n
+try {
+  budget.spend(400n)
+} catch (error) {
+  console.log(error.code) // "ERR_BLOOD_REQUIRES"
+  console.log(error.message)
+  // "Call Budget.spend() only when `amount > 0 && amount <= budget.left`."
+}
+console.log(budget.left) // 300n
+```
+
+The binding asks Blood before the call and throws a `RangeError` with the first condition that does not hold. The function has not started by then, so the instance keeps its state and a WebAssembly module stays usable. An asynchronous call rejects with the same error. The declarations list the conditions in the comment of the function. A condition can use private functions and constants of the file, but Blood only lets it read. Blood checks it once more when the function starts, so a condition that walks through an array does so twice.
+
+`ensures` states what the function itself promises. Breaking it is a mistake in the Blood code, so it arrives as `ERR_BLOOD_TRAP`.
+
 ### Pass a Date
 
 The [date example](../examples/dates.blood) declares `/// @js date` above `pub struct JSDate { pub milliseconds: i64 }`. Use the wrapper in parameters, results, optional fields, arrays and JavaScript callbacks.

@@ -634,6 +634,12 @@ static inline napi_value bj_throw_coded(napi_env env, bj_bytes x, napi_value cod
     return NULL;
 }
 
+// The caller broke a condition of the function, so its body did not run.
+static inline napi_value bj_throw_requires(napi_env env, const char *message) {
+    napi_throw_range_error(env, "ERR_BLOOD_REQUIRES", message);
+    return NULL;
+}
+
 static inline napi_value bj_throw_result(napi_env env, bj_bytes x) {
     napi_value code;
     if (!bj_ok(env, napi_create_string_utf8(env, "ERR_BLOOD_RESULT", NAPI_AUTO_LENGTH, &code))) return NULL;

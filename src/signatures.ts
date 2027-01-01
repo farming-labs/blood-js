@@ -495,31 +495,38 @@ export function parseModule(
   // Keep the name from the source only if JavaScript uses another one.
   const label = (id: string, name = id) => ({ name, ...(name !== id && { bloodName: id }) })
 
+  // A block is one token, which ends in front of its closing brace.
+  const endOf = (token: Token) => token.end! + (token.text === "{" ? 1 : 0)
+
+  // The source of some tokens on one line. A comment between them becomes a space.
+  function lineOf(first: number, end: number) {
+    const parts = tokens.slice(first, end).map((token, i) => {
+      const gap = i > 0 && endOf(tokens[first + i - 1]!) < token.start
+      return (gap ? " " : "") + source.slice(token.start, endOf(token))
+    })
+    return parts
+      .join("")
+      .replace(/\s+/g, " ")
+      .replace(/(?<=[([]) | (?=[)\]])/g, "")
+  }
+
   // The base and the rule of `type Port = u16 where self >= 1024`. The declaration ends with its
   // line, unless an operator or an open bracket continues it.
   function refinement(index: number) {
-    let text = ""
-    for (let at = index, end = 0, depth = 0; at < tokens.length; at++) {
-      const token = tokens[at]!
-      const gap = source.slice(end, token.start)
-      const fresh = /^(?!(?:where|else)$)\w/.test(token.text) && gap.includes("\n")
-      const continued = /^(?:where|[-+*/%&|^=<>!.])$/.test(tokens[at - 1]!.text)
-      if (!depth && (token.text === ";" || (fresh && !continued))) break
-      if (token.text === "(" || token.text === "[") depth++
-      else if (token.text === ")" || token.text === "]") depth--
-      const stop = token.end! + (token.text === "{" ? 1 : 0)
-      // A comment inside the rule becomes a space.
-      text += (text && gap && " ") + source.slice(token.start, stop)
-      end = stop
+    let end = index
+    for (let depth = 0; end < tokens.length; end++) {
+      const { text, start } = tokens[end]!
+      const before = tokens[end - 1]!
+      const line = source.slice(endOf(before), start).includes("\n")
+      const fresh = line && /^(?!(?:where|else)$)\w/.test(text)
+      const continued = /^(?:where|[-+*/%&|^=<>!.])$/.test(before.text)
+      if (!depth && (text === ";" || (fresh && !continued))) break
+      if (text === "(" || text === "[") depth++
+      else if (text === ")" || text === "]") depth--
     }
-    const [, base = text, rule = ""] = /^(.+?) where\b(.+)$/s.exec(text) ?? []
-    return {
-      base,
-      rule: rule
-        .trim()
-        .replace(/\s+/g, " ")
-        .replace(/(?<=[([]) | (?=[)\]])/g, ""),
-    }
+    const where = tokens.slice(index, end).findIndex(({ text }) => text === "where")
+    if (where < 0) return { base: lineOf(index, end), rule: "" }
+    return { base: lineOf(index, index + where), rule: lineOf(index + where + 1, end) }
   }
 
   // A namespace lasts until the next one. The line above it applies to all of its names, and the
@@ -783,9 +790,31 @@ export function parseModule(
       }
       if (text === "(" || text === "[" || text === "<") depth++
       else if (text === ")" || text === "]" || text === ">") depth--
-      end = text === "{" ? token.end! + 1 : token.end!
+      end = endOf(token)
     }
     return source.slice(start, end)
+  }
+
+  // The conditions of a function, as written and on one line. Each ends at the next one or at the
+  // body, which is the first block that nothing continues. Only Blood needs those in `ensures`.
+  function conditions() {
+    const found: { text: string; line: string }[] = []
+    while (peek() === "requires" || peek() === "ensures") {
+      const wanted = peek() === "requires"
+      const first = ++cursor
+      for (let depth = 0; cursor < tokens.length; cursor++) {
+        const { text } = tokens[cursor]!
+        const next = tokens[cursor + 1]?.text ?? ""
+        const body = text === "{" && !/^(?:requires|ensures|else|is|as|\W)$/.test(next)
+        if (!depth && (body || text === "requires" || text === "ensures")) break
+        if (text === "(" || text === "[") depth++
+        else if (text === ")" || text === "]") depth--
+      }
+      const start = tokens[first]?.start ?? limit
+      const text = source.slice(start, endOf(tokens[cursor - 1]!))
+      if (wanted) found.push({ text, line: lineOf(first, cursor) })
+    }
+    return found
   }
 
   // JavaScript can leave out a value that has a default.
@@ -1518,6 +1547,8 @@ export function parseModule(
     const generics = source.slice(begin, tokens[cursor]?.start ?? limit)
     expect("(")
     const params: Parameter[] = []
+    // The declarations of the values that a condition can read.
+    const readable: string[] = []
     if (member?.kind === "static") {
       const save = cursor
       const mutable = take("mut")
@@ -1525,6 +1556,8 @@ export function parseModule(
       if (take(":") && lookup(typeName()) === owner) {
         member.kind = "method"
         member.mutable = mutable
+        const { start } = tokens[save + Number(mutable)]!
+        readable.push(source.slice(start, tokens[cursor - 1]!.end))
         if (peek() !== ")") expect(",")
       } else cursor = save
     }
@@ -1578,6 +1611,8 @@ export function parseModule(
           "Use `move` on a numeric vector of a free function, such as `move bytes: Vec<u8>`.",
         )
       const typeText = source.slice(typeStart, tokens[cursor - 1]!.end)
+      if (typeof input !== "object" || input.kind !== "callback")
+        readable.push(source.slice(paramStart, tokens[cursor - 1]!.end))
       const missing = fallback(param, input, mutable)
       // A missing instance has no handle, which already means `.None`.
       if (missing && !(typeof input === "object" && input.kind === "class"))
@@ -1704,6 +1739,13 @@ export function parseModule(
         start,
         `Convert '${first.name}' or '${second.name}' in '${id}'. Blood can catch only one error whose fields the bridge cannot use.`,
       )
+    const required = conditions()
+    if (required.length) {
+      const checks = required.map(({ text }, i) => `if (${text}) { } else { return ${i + 1}u32 }\n`)
+      helpers.push(
+        `pub fn blood_js_requires_${functions.length}${generics}(${readable.join(", ")}) -> u32 {\n${checks.join("")}0u32\n}`,
+      )
+    }
     if (!take("{"))
       error(
         `Expected a body for '${id}'. Remove '${peek() ?? ""}' or wrap it in a plain public function.`,
@@ -1757,6 +1799,7 @@ export function parseModule(
       ...(typeArgs && { typeArgs }),
       ...((async || awaited) && { async: true }),
       ...(needs.length && { needs }),
+      ...(required.length && { requires: required.map(({ line }) => line) }),
       params,
       result,
       ...(failure && { error: failure }),

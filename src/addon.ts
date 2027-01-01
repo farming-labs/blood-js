@@ -560,6 +560,10 @@ function renderFunction(
     const chosen = thrown.reduceRight((rest, call, i) => `(${which} == ${i} ? ${call} : ${rest})`)
     convert = `${error}.missing ? ${chosen} : ${convert}`
   }
+  if (fn.requires) {
+    const broken = slot(false) + ".u32"
+    convert = `${broken} ? bj_throw_requires(env, ${strings(fn.requires)}[${broken} - 1]) : ${convert}`
+  }
   const invoke = `${directResult ? directResult + " = " : ""}bj_fn_${index}(${args.join(", ")});`
   const argv = `napi_value argv[${count + 1}]${handles.length ? ", " + handles.join(", ") : ""};`
   if (async) checks.push(`bj_watch(env, argv[${count}], &call->task.cancel)`)

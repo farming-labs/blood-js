@@ -380,6 +380,7 @@ function functionDocs(fn: BloodFunction) {
   for (const { name, type, mutable } of fn.params)
     if (mutable || (typeof type === "object" && type.kind === "class" && type.mutable))
       notes.push(`Mutates ${name} in place.`)
+  for (const condition of fn.requires ?? []) notes.push(`Requires \`${condition}\`.`)
   const docs = insertBeforeTags(fn.docs ?? [], notes)
   if (!docs.some((line) => /^@throws\b/.test(line)))
     for (const { fault } of fn.errors ?? []) if (fault) docs.push(`@throws {${fault.name}}`)
