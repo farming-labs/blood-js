@@ -140,6 +140,7 @@ function scan(source: string, fail: Fail): Token[] {
 
 type Settings = {
   alias?: string
+  constant?: boolean
   access?: Member["access"]
   async?: boolean
   awaited?: boolean
@@ -181,6 +182,7 @@ function annotation(source: string, start: number, fail: Fail) {
         else if (word === "external" && !settings.externalBuffer) settings.externalBuffer = true
         else if (word === "eager" && !settings.eager) settings.eager = true
         else if (word === "tasks" && !settings.tasks) settings.tasks = true
+        else if (word === "const" && !settings.constant) settings.constant = true
         else if ((word === "get" || word === "set") && !settings.access) settings.access = word
         else if (word.startsWith("name=") && !settings.alias && isExportName(word.slice(5)))
           settings.alias = word.slice(5)
@@ -680,12 +682,25 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       while (take(".")) namespace += "." + name("namespace")
       continue
     }
-    if (peek() !== "pub" || tokens[cursor + 1]?.text !== "fn") {
+    const kind = peek() === "pub" ? tokens[cursor + 1]?.text : undefined
+    if (kind !== "fn" && kind !== "const") {
       cursor++
       continue
     }
-    if (!namespace) error("Declare a namespace before the first public function.")
-    const { docs, bindings } = annotation(source, tokens[cursor]!.start, fail)
+    const { start } = tokens[cursor]!
+    const { docs, bindings } = annotation(source, start, fail)
+    const keys = bindings.flatMap((settings) => Object.keys(settings))
+    if (kind === "const") {
+      // A public constant can be meant for other Blood modules, so only a marked one is exported.
+      if (!keys.length) {
+        cursor += 2
+        continue
+      }
+      if (!keys.includes("constant") || keys.some((key) => key !== "constant" && key !== "alias"))
+        fail(start, "Use `/// @js const name=publicName` above this constant.")
+    } else if (keys.includes("constant"))
+      fail(start, "Put `@js const` above a `pub const` declaration.")
+    if (!namespace) error("Declare a namespace before the first export.")
     cursor += 2
     const declaration = cursor
     const before = functions.length
@@ -695,9 +710,22 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     }
   }
 
+  // JavaScript reads a constant once, so only an immutable value can stand for it.
+  function constantType(): BloodType {
+    expect(":")
+    const start = tokens[cursor]?.start ?? limit
+    const word = peek() ?? ""
+    cursor++
+    const value = definitions.get(word)?.kind === "enum" ? named(word, start) : word
+    if (value !== "str" && !isScalar(value) && (typeof value === "string" || value.kind !== "enum"))
+      return fail(start, "Use a scalar, string or fieldless enum for an exported constant.")
+    expect("=")
+    return value
+  }
+
   function parseBinding(
     docs: string[],
-    { alias, access, async, awaited, tasks, externalBuffer, eager, types }: Settings,
+    { alias, constant, access, async, awaited, tasks, externalBuffer, eager, types }: Settings,
     before: number,
   ) {
     const start = tokens[cursor]?.start ?? source.length
@@ -706,6 +734,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       fail(start, "Use `@js async tasks` on a function that needs `std.tasks.Tasks`.")
     let id = owner
     let member: Member | undefined
+    if (constant && peek() === ".") error(`Use a plain name for the constant in '${owner}'.`)
     if (take(".")) {
       if (marked.has(owner)) fail(start, "Keep binding wrappers separate from exported classes.")
       if (definitions.get(owner)?.kind !== "record" || !classNames.has(owner))
@@ -740,7 +769,18 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
           (fn.name === publicName && !(access && fn.member?.access && fn.member.access !== access)),
       )
     )
-      fail(start, `Duplicate export '${publicName}'. Rename one function.`)
+      fail(start, `Duplicate export '${publicName}'. Rename one of them.`)
+    if (constant) {
+      functions.push({
+        name: publicName,
+        ...(publicName !== id && { bloodName: id }),
+        ...(docs.length && { docs }),
+        constant,
+        params: [],
+        result: constantType(),
+      })
+      return
+    }
     const typeArgs = specialization(types, member)
     expect("(")
     const params: Parameter[] = []

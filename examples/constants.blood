@@ -1,0 +1,18 @@
+namespace pages
+
+/// The page size when a caller has no preference.
+/// @js const
+pub const DEFAULT_SIZE: u32 = 20
+
+/// The largest collection that `pageCount` accepts.
+/// @js const name=MAX_TOTAL
+pub const MAX_ITEMS: u64 = 1 << 40
+
+/// Count the pages needed to show every item.
+/// @js name=pageCount
+pub fn page_count(items: u64, size: u32) -> Result<u64, str> {
+    if size == 0u32 { return .Err("Pass a positive page size.") }
+    if items > MAX_ITEMS { return .Err("Pass at most MAX_TOTAL items.") }
+    let step = size.to_u64()
+    .Ok((items + step - 1u64) / step)
+}

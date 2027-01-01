@@ -157,6 +157,7 @@ export interface BloodFunction {
   externalElement?: Numeric
   eager?: boolean
   docs?: string[]
+  constant?: boolean
   async?: boolean
   tasks?: boolean
   params: Parameter[]
@@ -205,6 +206,7 @@ export interface Binding {
   typeArgs?: string[]
   externalElement?: Numeric
   eager?: boolean
+  constant?: boolean
   tasks?: boolean
   params: { name: string; value: Shape; move?: boolean; mutable?: boolean }[]
   result: Shape
@@ -310,6 +312,7 @@ export function binding(fn: BloodFunction): Binding {
     ...(fn.error && { error: fn.error }),
     ...(fn.bloodName && { bloodName: fn.bloodName }),
     ...(fn.typeArgs && { typeArgs: fn.typeArgs }),
+    ...(fn.constant && { constant: true }),
     ...(fn.tasks && { tasks: true }),
     ...(fn.externalElement && { externalElement: fn.externalElement }),
     ...(fn.eager && { eager: true }),
@@ -338,6 +341,10 @@ export function exportedNames(mod: BloodModule) {
   if (mod.references) names.push(...referenceNames)
   for (const type of mod.enums ?? []) names.push(type.name)
   return names
+}
+
+export function constantNames(mod: BloodModule) {
+  return mod.functions.flatMap((fn) => (fn.constant ? [fn.name] : []))
 }
 
 export function canBorrowInputs(fn: Binding, async: boolean) {

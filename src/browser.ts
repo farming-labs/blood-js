@@ -836,7 +836,9 @@ export async function instantiateModule(
     Object.defineProperty(exports, name, { value: Object.freeze(values), enumerable: true })
   for (const [index, fn] of functions.entries()) {
     if (!fn.member) {
-      exports[fn.name] = calls[index]!.bind(null, undefined)
+      const call = calls[index]!.bind(null, undefined)
+      if (fn.constant) Object.defineProperty(exports, fn.name, { value: call(), enumerable: true })
+      else exports[fn.name] = call
       continue
     }
     if (fn.member.kind !== "new") continue

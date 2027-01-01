@@ -58,6 +58,7 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
     "unions",
     "nullable",
     "collections",
+    "constants",
   ].map((name) =>
     readFileSync(new URL(`../examples/${name}.blood`, import.meta.url), "utf8").replace(
       /^namespace \w+\s*/,
@@ -102,6 +103,7 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
         api.best({ __proto__: null, low: 0.5, high: 2.5 }),
         [...api.merge(new Set(["z", "b"]), new Set(["a"]))],
       ],
+      constants: [api.DEFAULT_SIZE, String(api.MAX_TOTAL)],
       nullable: [api.display(api.lookup(false)), api.lookup(true)],
       union: [api.toggle(true), api.toggle(null), api.describeInput("ሰላም")],
       choices: [
@@ -129,6 +131,7 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
   })
   assert.deepEqual(result, {
     collections: [{ b: 2, a: 1 }, "high", ["a", "b", "z"]],
+    constants: [20, "1099511627776"],
     nullable: ["Guest", { name: "Ada", level: "Writer" }],
     union: [false, 0, "ሰላም"],
     choices: ["Ready", true, true],

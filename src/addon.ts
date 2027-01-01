@@ -538,8 +538,8 @@ export function renderAddon(
 ${external ? "#define BJ_IMPORTS_ONLY\n" + external : ""}
 ${imports}
 `
-  const descriptors = mod.functions.flatMap(({ name, member }, i) =>
-    member
+  const descriptors = mod.functions.flatMap(({ name, member, constant }, i) =>
+    member || constant
       ? []
       : [
           `{ .utf8name = "${name}", .method = bj_callback_${i}, .attributes = napi_default_jsproperty },`,
@@ -550,6 +550,11 @@ ${imports}
       descriptors.push(
         `{ .utf8name = "${op}Reference", .method = bj_${op}_reference, .attributes = napi_default_jsproperty },`,
       )
+  const constants = mod.functions.flatMap(({ name, constant }, i) =>
+    constant
+      ? [`if (!bj_export_constant(env, exports, "${name}", bj_callback_${i})) return NULL;`]
+      : [],
+  )
   const owners = classes(mod)
   const objects = owners.map((owner) => {
     const ctor = mod.functions.findIndex(
@@ -609,7 +614,7 @@ NAPI_MODULE_INIT() {
     if (!bj_ok(env, napi_define_properties(env, exports, ${descriptors.length}, methods))) return NULL;`
         : ""
     }
-    ${objects.join("\n    ")}
+    ${[...objects, ...constants].join("\n    ")}
     ${(mod.enums ?? []).map((e) => `if (!bj_export_enum(env, exports, "${e.name}", ${strings(e.variants)}, ${e.variants.length}, ${!!e.numeric})) return NULL;`).join("\n    ")}
     return exports;
 }

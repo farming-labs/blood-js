@@ -28,6 +28,15 @@ function isEnumTables(value: unknown, names: string[]): value is EnumTables {
   )
 }
 
+function isConstantNames(value: unknown, names: string[]): value is string[] {
+  return (
+    Array.isArray(value) &&
+    value.length > 0 &&
+    new Set(value).size === value.length &&
+    value.every((name) => names.includes(name))
+  )
+}
+
 export function digest(data: string | Buffer) {
   return createHash("sha256").update(data).digest("hex")
 }
@@ -66,6 +75,9 @@ function readArtifact(dir: string) {
     const enums: unknown = info.enums
     if (enums !== undefined && !isEnumTables(enums, names))
       throw fail("Invalid enum exports. Rebuild the native package.")
+    const constants: unknown = info.constants
+    if (constants !== undefined && !isConstantNames(constants, names))
+      throw fail("Invalid constant exports. Rebuild the native package.")
     const namespace = match[1]!,
       target = match[2]
     const data = read(binary)
@@ -78,6 +90,7 @@ function readArtifact(dir: string) {
       sha256,
       exports: names,
       ...(enums && { enums }),
+      ...(constants && { constants }),
     })
     for (const [name, text] of Object.entries(expected)) {
       if (read(name).toString("utf8") !== text) throw fail(`Unexpected content in ${name}.`)
@@ -87,6 +100,7 @@ function readArtifact(dir: string) {
       namespace,
       names: names as string[],
       enums,
+      constants,
       binary: binary as string,
       sourceHash,
       declarations,
@@ -103,7 +117,7 @@ export function gather(inputs: readonly string[]) {
     throw invalid("Pass at least one native build directory.")
   const packages = inputs.map(readArtifact).sort((a, b) => a.target.localeCompare(b.target))
   const first = packages[0]!
-  const { namespace, names, declarations, enums } = first
+  const { namespace, names, declarations, enums, constants } = first
   const binaries: Record<string, string> = {}
   const files: Record<string, Buffer> = {}
   for (const item of packages) {
@@ -112,6 +126,7 @@ export function gather(inputs: readonly string[]) {
     if (
       item.declarations !== declarations ||
       JSON.stringify(item.enums) !== JSON.stringify(enums) ||
+      JSON.stringify(item.constants) !== JSON.stringify(constants) ||
       JSON.stringify(item.names) !== JSON.stringify(names)
     )
       throw invalid("Build every target with the same declarations, async options and exports.")
@@ -127,6 +142,7 @@ export function gather(inputs: readonly string[]) {
     loaders: renderNativePackage(namespace, names, declarations, {
       binaries,
       ...(enums && { enums }),
+      ...(constants && { constants }),
     }),
   }
 }

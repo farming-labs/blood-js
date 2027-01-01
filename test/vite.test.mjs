@@ -105,18 +105,21 @@ function devServer(config, plugin = blood()) {
   })
 }
 
-test("Vite exposes runtime enums through a server import", async (t) => {
+test("Vite exposes runtime enums and constants through a server import", async (t) => {
   const config = project(t)
-  writeFileSync(
-    join(config.root, "enums.blood"),
-    readFileSync(new URL("../examples/enums.blood", import.meta.url)),
-  )
+  for (const name of ["enums.blood", "constants.blood"])
+    writeFileSync(
+      join(config.root, name),
+      readFileSync(new URL("../examples/" + name, import.meta.url)),
+    )
   const server = await devServer(config)
   try {
     const api = await server.ssrLoadModule("/enums.blood")
     assert.equal(api.advance(api.Status.Waiting), "Ready")
     assert.equal(api.high(api.Priority.High), true)
     assert.ok(Object.isFrozen(api.Priority))
+    const pages = await server.ssrLoadModule("/constants.blood")
+    assert.deepEqual([pages.DEFAULT_SIZE, pages.MAX_TOTAL], [20, 1n << 40n])
   } finally {
     await server.close()
   }

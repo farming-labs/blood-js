@@ -34,7 +34,7 @@ import { applyTwice } from "./examples/tasks.blood"
 console.log(await applyTwice(40, (n) => n + 1)) // 42
 ```
 
-Both settings are optional. `name=` also works on instance and static methods. The other documentation lines appear in the generated types. Use the JS name in `--async` and the build API. `@js async` applies to free functions, stateless static methods and [portable class methods](#run-class-methods-on-a-worker). It requires Node and prevents building that source for WebAssembly.
+Both settings are optional. `name=` also works on methods and [exported constants](#export-a-constant). The other documentation lines appear in the generated types. Use the JS name in `--async` and the build API. `@js async` applies to free functions, stateless static methods and [portable class methods](#run-class-methods-on-a-worker). It requires Node and prevents building that source for WebAssembly.
 
 ### Build a native package
 
@@ -121,7 +121,7 @@ An already aborted signal prevents queueing. Aborting a pending call rejects its
 
 ## Functions and values
 
-Use one namespace per standalone file. The binding generator exposes explicit top-level `pub fn` declarations. Keep helpers private. Select concrete [generic specializations](generics.md) with `/// @js types=i32 name=identityInt`. Wrap services other than `std.tasks.Tasks` in concrete free functions before exporting them. Builds run offline. An enclosing `package.blood` enables [dependency resolution](projects.md) and source tracking. Only the entry's public declarations form the JS API.
+Use one namespace per standalone file. The binding generator exposes explicit top-level `pub fn` declarations and [marked constants](#export-a-constant). Keep helpers private. Select concrete [generic specializations](generics.md) with `/// @js types=i32 name=identityInt`. Wrap services other than `std.tasks.Tasks` in concrete free functions before exporting them. Builds run offline. An enclosing `package.blood` enables [dependency resolution](projects.md) and source tracking. Only the entry's public declarations form the JS API.
 
 | Blood                                  | JavaScript           | Boundary                                                                 |
 | -------------------------------------- | -------------------- | ------------------------------------------------------------------------ |
@@ -263,7 +263,22 @@ console.log(advance(Status.Waiting)) // "Ready"
 console.log(Priority.High, high(Priority.High)) // 2 true
 ```
 
-The generated TypeScript declarations use the same name for the object and its union of values. WebAssembly exposes the objects on the result of `instantiate()`. Values outside the declared choices throw. Reordering numeric variants changes their values. Unmarked fieldless enums still accept their exact names as strings. Each module needs at least one public function for Blood to compile.
+The generated TypeScript declarations use the same name for the object and its union of values. WebAssembly exposes the objects on the result of `instantiate()`. Values outside the declared choices throw. Reordering numeric variants changes their values. Unmarked fieldless enums still accept their exact names as strings. Each module also needs a public function or an [exported constant](#export-a-constant).
+
+### Export a constant
+
+Put `/// @js const` above a public constant to export its value. Add `name=publicName` to rename it. The [example](../examples/constants.blood) exports a default page size and a limit beside the function that uses them.
+
+```js
+import { DEFAULT_SIZE, MAX_TOTAL, pageCount } from "./examples/constants.blood"
+
+console.log(pageCount(41n, DEFAULT_SIZE)) // 3n
+console.log(MAX_TOTAL) // 1099511627776n
+```
+
+Use a scalar, `str` or a fieldless enum. Blood computes the value, so it can depend on private constants. The addon reads it once when it loads and exports a read-only property. WebAssembly does the same in `instantiate()`. The other documentation lines appear in the generated types.
+
+A public constant without the marker stays out of the JavaScript API. Return an array or a record from a function instead. Every importer would share one exported object, and any of them could change it.
 
 ### Pass a union without tags
 

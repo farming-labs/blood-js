@@ -99,7 +99,9 @@ function readEntry(options: TypeOptions) {
   const names = exportedNames(mod)
   const asyncNames = new Set(options.async)
   const eligible = mod.functions
-    .filter((fn) => !requiresOwnerThread(fn.member) && !fn.params.some((p) => p.mutable))
+    .filter(
+      (fn) => !fn.constant && !requiresOwnerThread(fn.member) && !fn.params.some((p) => p.mutable),
+    )
     .map((fn) => fn.name)
   for (const fn of mod.functions) if (fn.async) asyncNames.add(fn.name)
   for (const name of asyncNames) {

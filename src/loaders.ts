@@ -8,6 +8,7 @@ import {
   opaqueTypes,
   shape,
   classes,
+  constantNames,
   exportedNames,
   type BloodFunction,
   type BloodModule,
@@ -45,11 +46,13 @@ export function renderLoaders(
   hashes?: { sourceHash: string; sha256: string },
 ): Record<string, string> {
   const names = exportedNames(mod)
+  const constants = constantNames(mod)
   const declarations = renderDeclarations(mod, asyncNames, "export declare function ")
   return renderNativePackage(mod.namespace, names, declarations, {
     binary: binaryName,
     ...(hashes && { ...hashes, exports: names }),
     ...(mod.enums && { enums: enumTables(mod) }),
+    ...(constants.length && { constants }),
   })
 }
 
@@ -57,7 +60,7 @@ export function renderNativePackage(
   namespace: string,
   names: readonly string[],
   declarations: string,
-  info: { enums?: EnumTables } & (
+  info: { enums?: EnumTables; constants?: readonly string[] } & (
     | { binary: string; sourceHash?: string; sha256?: string; exports?: readonly string[] }
     | { binaries: Record<string, string> }
   ),
@@ -77,7 +80,19 @@ if (!file) {
   error.code = "ERR_BLOOD_BINARY"
   throw error
 }`
-  const functions = names.filter((name) => !info.enums || !Object.hasOwn(info.enums, name))
+  const functions = names.filter(
+    (name) => !info.constants?.includes(name) && !(info.enums && Object.hasOwn(info.enums, name)),
+  )
+  const constants = info.constants
+    ? `
+  for (const name of ${JSON.stringify(info.constants)}) {
+    const value = addon[name]
+    if (!Object.hasOwn(addon, name) || typeof value === "function") {
+      throw new Error("Missing native constant " + name + ".")
+    }
+    Object.defineProperty(exports, name, { value, enumerable: true })
+  }`
+    : ""
   const checks = info.enums
     ? `
   for (const [name, expected] of ${JSON.stringify(Object.entries(info.enums))}) {
@@ -102,7 +117,7 @@ try {
       throw new Error("Missing native function " + name + ".")
     }
     exports[name] = addon[name]
-  }${checks}
+  }${constants}${checks}
 } catch (cause) {
   const error = new Error("Cannot load " + file + " on " + host + ". Rebuild the addon for this host with blood-js build.", { cause })
   error.code = "ERR_BLOOD_BINARY"
@@ -352,6 +367,7 @@ export function renderDeclarations(
   })
   const declared = prefix.startsWith("export") ? declarations(mod, false, asyncNames) : undefined
   const promise = declared?.types.has("Promise") ? "globalThis.Promise" : "Promise"
+  const constant = declared ? "export declare const " : "  readonly "
   return (
     (declared?.text ?? constructors.join("")) +
     (mod.enums ?? [])
@@ -359,7 +375,7 @@ export function renderDeclarations(
         const fields = Object.entries(enumTable(type)).map(
           ([key, value]) => `readonly ${key}: ${JSON.stringify(value)}`,
         )
-        return `${declared ? "export declare const " : "  readonly "}${type.name}: { ${fields.join("; ")} }\n`
+        return `${constant}${type.name}: { ${fields.join("; ")} }\n`
       })
       .join("") +
     (mod.references
@@ -369,8 +385,10 @@ export function renderDeclarations(
       .filter((fn) => !fn.member)
       .map((fn) => {
         const ret = declaration(fn.result)
+        const docs = documentation(fn, declared ? "" : "  ")
+        if (fn.constant) return `${docs}${constant}${fn.name}: ${ret}\n`
         const out = asyncNames.has(fn.name) ? `${promise}<${ret}>` : ret
-        return `${documentation(fn, prefix.startsWith("export") ? "" : "  ")}${prefix}${fn.name}${signature(fn, asyncNames.has(fn.name))}: ${out}\n`
+        return `${docs}${prefix}${fn.name}${signature(fn, asyncNames.has(fn.name))}: ${out}\n`
       })
       .join("")
   )

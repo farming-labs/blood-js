@@ -441,3 +441,11 @@
 **Decision.** Map `Map<str, T>` and `std.BTreeMap<str, T>` to a plain object, and `Set<T>` and `std.BTreeSet<T>` to a JavaScript `Set`. Reuse the private list encoding and store each key before its value. Read own enumerable string keys once. Define result properties directly so `__proto__` stays data. Refuse any other object, including a `Map` behind a Proxy, because reading it by key would lose its contents. Require `str` keys since an object has no other kind. Limit set items to values that JavaScript compares by value. Count a tree as two nested levels to match the compiler's own limit. Leave out `std.OrderedMap`, which repeats `Map` for this purpose, and `std.SecureMap`, whose random seed needs a capability the bridge does not hold.
 
 **Verification.** Exercise both runtimes with special keys, other realms, Proxies, accessors, 20,000 entries and the deepest accepted types. Check nested values, worker snapshots, references, classes, unions and strict TypeScript. Repeat failed conversions and compare memory with an existing binding.
+
+## D054. Export a marked constant as a read-only value.
+
+**Problem.** A default or limit defined in Blood needs a getter call from JavaScript or a second copy that can drift from the first.
+
+**Decision.** `/// @js const` above a `pub const` exports its value under the same name or an alias. Leave unmarked constants out so that existing packages keep their export lists. Compile each constant as a zero-argument binding and call it once per environment when the addon loads. Blood evaluates derived values and the existing result conversions apply. Define an enumerable, read-only property. Accept scalars, `str` and fieldless enums. Refuse arrays and records because every importer would share one mutable object. List the names in the package manifest so that loaders and combined packages can tell a constant from a function.
+
+**Verification.** Read each supported type in Node and WebAssembly, including 64-bit limits and text with an embedded NUL. Check loaders, source imports, Vite, a worker, combined packages, changed manifests, conflicting names and strict TypeScript.

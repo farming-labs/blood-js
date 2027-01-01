@@ -54,6 +54,7 @@ See the [Vite](test/vite.test.mjs), [optional value](test/option.test.mjs), [Web
 - [x] Convert [Date values](examples/dates.blood) in worker calls, callbacks, records and arrays. [Check](test/dates.test.mjs) invalid dates and the exact millisecond limits.
 - [x] Map all ten numeric typed arrays, owned vectors, optional strings and vectors, records, tuples and fieldless enums to checked JS values.
 - [x] Export [string and numeric enum objects](examples/enums.blood) with [checked inputs and read-only TypeScript declarations](test/enums.test.mjs).
+- [x] Export [constants](examples/constants.blood) as read-only values. [Check](test/constants.test.mjs) each supported type, name conflicts and mismatched packages.
 - [x] Support [optional records, tuples and enums](examples/nullable.blood) with [explicit nulls in arrays and nested fields](test/nullable.test.mjs).
 - [x] Convert [maps and sets](examples/collections.blood) to plain objects and `Set` values. [Check](test/collections.test.mjs) special keys, nesting limits and containers that would read as empty.
 - [x] Accept [plain JavaScript unions](examples/unions.blood) and [reject ambiguous variants](test/unions.test.mjs) before compilation.

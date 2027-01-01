@@ -436,6 +436,15 @@ static inline bool bj_export_enum(napi_env env, napi_value exports, const char *
            bj_ok(env, napi_define_properties(env, exports, 1, &exported));
 }
 
+// Call the binding once so that JavaScript reads an ordinary immutable value.
+static inline bool bj_export_constant(napi_env env, napi_value exports, const char *name, napi_callback read) {
+    napi_value call;
+    napi_property_descriptor exported = { .utf8name = name, .attributes = napi_enumerable };
+    return bj_ok(env, napi_create_function(env, name, NAPI_AUTO_LENGTH, read, NULL, &call)) &&
+           bj_ok(env, napi_call_function(env, exports, call, 0, NULL, &exported.value)) &&
+           bj_ok(env, napi_define_properties(env, exports, 1, &exported));
+}
+
 #define BJ_STORE(tag, type)                                                        \
     void bj_put_##tag(uint64_t ctx, type value) {                                  \
         ((bj_slot *)(uintptr_t)ctx)->tag = value;                                  \

@@ -240,7 +240,9 @@ function wrapper(
   })
   if (member?.kind === "method") args.unshift((member.mutable ? "mut " : "") + receiver)
   const typeArgs = fn.typeArgs ? `<${fn.typeArgs.join(", ")}>` : ""
-  let call = `${fn.error === "fails" ? "try " : ""}${namespace}.${fn.bloodName ?? fn.name}${typeArgs}(${args.join(", ")})`
+  let call = `${namespace}.${fn.bloodName ?? fn.name}`
+  if (!fn.constant)
+    call = `${fn.error === "fails" ? "try " : ""}${call}${typeArgs}(${args.join(", ")})`
   if (fn.tasks) call = `provide { std.tasks.PoolTasks } { ${call} }`
   const scalar = direct(fn.result) ? fn.result.type : undefined
   const nativeReturn =
