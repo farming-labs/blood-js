@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { execFileSync } from "node:child_process"
+import { execFileSync, spawnSync } from "node:child_process"
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
@@ -517,6 +517,33 @@ for (const runtime of ["native", "web"]) {
     assert.equal(contents([{ title: "Home", children: [{ title: "a" }] }]), "- Home\n  - a\n")
   })
 }
+
+test("the deepest values fit at the end of the JavaScript stack", () => {
+  // V8 ends the process if it collects garbage while native code is far beyond that end.
+  const program = `
+const api = require(process.argv[1])
+const [make, same, levels] = process.argv.slice(2)
+const value = api[make](+levels)
+let calls = 0
+function descend() {
+  try { descend() } catch {}
+  if (calls < 100 && api[same](value)) calls++
+}
+descend()
+console.log(calls)
+`
+  for (const [make, same, levels] of [
+    ["chain", "entry", 256],
+    ["linked", "entry", 512],
+    ["negate", "expr", 512],
+    ["add", "expr", 256],
+    ["bury", "nested", 512],
+  ]) {
+    const args = ["--max-semi-space-size=1", "-e", program, output.binary, make, same, levels]
+    const run = spawnSync(process.execPath, args.map(String), { encoding: "utf8" })
+    assert.equal(run.stdout, "100\n", `${make} ${run.signal} ${run.stderr}`)
+  }
+})
 
 test("declarations refer to the type itself", () => {
   const types = readFileSync(output.types, "utf8")
