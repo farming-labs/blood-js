@@ -52,20 +52,20 @@ static napi_value bj_abort(napi_env env, napi_callback_info info) {
     return bj_make_void(env);
 }
 
-static bool bj_async_args(napi_env env, napi_callback_info info, size_t expected, napi_value *argv) {
-    size_t actual = expected + 1;
+static bool bj_async_args(napi_env env, napi_callback_info info, size_t min, size_t max, napi_value *argv) {
+    size_t actual = max + 1;
     if (!bj_ok(env, napi_get_cb_info(env, info, &actual, argv, NULL, NULL))) return false;
-    if (actual == expected) {
-        argv[expected] = NULL;
+    if (actual >= min && actual <= max) {
+        argv[max] = NULL;
         return true;
     }
-    if (actual == expected + 1) {
+    if (actual == max + 1) {
         napi_valuetype type;
-        if (!bj_ok(env, napi_typeof(env, argv[expected], &type))) return false;
-        if (type == napi_undefined) argv[expected] = NULL;
+        if (!bj_ok(env, napi_typeof(env, argv[max], &type))) return false;
+        if (type == napi_undefined) argv[max] = NULL;
         if (type == napi_undefined || type == napi_object) return true;
     }
-    return bj_args(env, info, expected, argv);
+    return bj_args_between(env, info, min, max, argv);
 }
 
 static bool bj_check_abort(napi_env env, bj_cancel *cancel) {

@@ -137,7 +137,7 @@ Use one namespace per standalone file. The binding generator exposes explicit to
 | `Vec<T>`                               | Typed array or array | Numeric elements use typed arrays. Node returns a `Buffer` for `Vec<u8>` |
 | `Map<str, T>`, `std.BTreeMap<str, T>`  | Plain object         | Own enumerable string keys. A tree returns them sorted                   |
 | `Set<T>`, `std.BTreeSet<T>`            | `Set`                | Scalars, strings and fieldless enums                                     |
-| Public struct                          | Object               | All fields must be public and supplied as own properties                 |
+| Public struct                          | Object               | Public fields as own properties. A field with a default can be missing   |
 | Fieldless enum                         | `string` or `number` | Exact names by default, zero-based ordinals with `@js enum number`       |
 | Enum with data                         | Union                | Tagged by default. Use `@js union` for distinct JavaScript types         |
 | Tuple                                  | Tuple                | Array with matching length, order and types                              |
@@ -149,7 +149,7 @@ Wrong arity or type throws a `TypeError`. Out-of-range values throw a `RangeErro
 
 ### Pass an optional value
 
-Use `Option<T>` for a value that can be absent. Pass `null` explicitly. The field or argument is still required. The [lookup example](../examples/nullable.blood) returns `Option<User>`, where `User.level` is itself an optional enum.
+Use `Option<T>` for a value that can be absent. Pass `null` explicitly. The field or argument is still required, unless it has a [default](#leave-out-a-value-that-has-a-default). The [lookup example](../examples/nullable.blood) returns `Option<User>`, where `User.level` is itself an optional enum.
 
 ```js
 import { display, lookup } from "./examples/nullable.blood"
@@ -160,6 +160,26 @@ console.log(display({ name: "Ki", level: null })) // "Ki"
 ```
 
 TypeScript exposes `User | null` and `(User | null)[]` for `Option<User>` and `Vec<Option<User>>`. Nested options and borrowed slices cannot be optional. For a [plain union](#pass-a-union-without-tags), use one fieldless variant for `null`.
+
+### Leave out a value that has a default
+
+Give a parameter or a struct field a default in Blood, and JavaScript can leave it out. The [example](../examples/defaults.blood) declares `wrap(text: str, layout: Layout = .{})`, where each field of `Layout` has a default, and `rule(width: u32 = WIDTH, mark: str = "-")`.
+
+```js
+import { rule, wrap } from "./examples/defaults.blood"
+
+const text = "Blood fills in every value that JavaScript leaves out."
+console.log(wrap(text)) // ["Blood fills in every value that", "JavaScript leaves out."]
+console.log(wrap(text, { width: 24, limit: 1 })) // ["Blood fills in every"]
+console.log(rule(3)) // "---"
+console.log(rule(undefined, "=").length) // 40
+```
+
+A missing argument, a missing property and `undefined` all select the default, in functions, methods and constructors. `null` does not, so a wrong value still throws. An inherited property throws too, because the binding reads only own properties. TypeScript marks these parameters and properties as optional. Pass `undefined` for a parameter in front of a callback or an `AbortSignal`.
+
+Blood evaluates the defaults, including those that use a private constant. There is one exception. If another parameter follows, a constant in the default cannot be `priv`, and the build names the one to change. A callback, a mutable slice or an opaque value cannot have a default, and an instance can only default to `.None`. JavaScript still has to pass every field of an enum payload.
+
+A record that Blood returns always has all of its fields. If the same struct is also a parameter, the declarations contain a second type for the result, such as `$Layout` beside `Layout`.
 
 ### Pass a Date
 

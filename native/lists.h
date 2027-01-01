@@ -16,6 +16,7 @@ typedef struct bj_list_spec {
         BJ_L_i64, BJ_L_u64, BJ_L_f32, BJ_L_f64
     } kind;
     bool optional;
+    bool fallback;
     uint32_t count;
     const char *const *names;
     const napi_valuetype *kinds;
@@ -189,11 +190,15 @@ static bool bj_list_write(napi_env env, napi_value value, const char *path,
             if (list) snprintf(index, sizeof(index), "%u", i);
             const char *name = list ? index : spec->names[i];
             snprintf(key, sizeof(key), "%s.%s", path, name);
+            const bj_list_spec *child = &spec->fields[list ? 0 : i];
             napi_handle_scope scope;
             if (!bj_ok(env, napi_open_handle_scope(env, &scope))) return false;
             napi_value field;
-            bool ok = bj_get(env, value, name, key, &field) &&
-                      bj_list_write(env, field, key, writer, &spec->fields[list ? 0 : i]);
+            bool given = true;
+            bool ok = (child->fallback ? bj_find : bj_get)(env, value, name, key, &field);
+            if (ok && child->fallback)
+                ok = bj_given(env, field, &given) && bj_list_append(env, writer, &given, 1);
+            ok = ok && (!given || bj_list_write(env, field, key, writer, child));
             if (!bj_ok(env, napi_close_handle_scope(env, scope)) || !ok) return false;
         }
         return true;

@@ -15,6 +15,7 @@ export function variant(arm: Variant, field: (value: Shape) => string) {
 
 function wrapper(v: Leaf) {
   if (v.view) return v.view
+  if (v.encoding === "path") return "FilePath"
   if (v.encoding === "utf16") return "UTF16String"
   if (v.encoding === "latin1") return "Latin1String"
 }
@@ -44,7 +45,7 @@ export function listType(value: Shape, namespace: string): string {
   if (name) return namespace + "." + name
   if (value.collection) return `std.${value.collection}<${typeArguments(value, namespace)}>`
   if (value.list) return `Vec<${listType(value.list, namespace)}>`
-  if (value.element) return `Vec<${value.element}>`
+  if (value.element) return value.owned === false ? `[${value.element}]` : `Vec<${value.element}>`
   if (value.opaque) return namespace + "." + value.opaque
   if (value.enumeration) return namespace + "." + value.enumeration.name
   return value.json?.type ?? value.type
@@ -96,12 +97,18 @@ export function listHelper(name: string, value: Shape, namespace: string, decode
       )
     }
     if (v.kind !== "leaf") {
-      const fields = v.fields.map((f) => (v.kind === "tuple" ? "" : f.name + ": ") + read(f.value))
-      return bind(
+      const required = v.fields.filter((f) => !f.fallback)
+      const fields = required.map((f) => (v.kind === "tuple" ? "" : f.name + ": ") + read(f.value))
+      const record = bind(
         v.kind === "tuple"
           ? `(${fields.join(", ")})`
           : `${namespace}.${v.name} { ${fields.join(", ")} }`,
       )
+      for (const field of v.fields.slice(required.length)) {
+        lines.push(`if ${number("u8")} != 0u8 {`)
+        lines.push(`${record}.${field.name} = ${read(field.value)}`, "}")
+      }
+      return record
     }
     if (v.optional) {
       const present = number("u8")

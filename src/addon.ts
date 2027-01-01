@@ -30,7 +30,8 @@ function jsonKind(element: string) {
   return element === "str" ? "BJ_STRINGS" : element === "bool" ? "BJ_BOOLEANS" : "BJ_JSON"
 }
 
-function listSpec(value: Shape): string {
+function listSpec(value: Shape, fallback = false): string {
+  const open = fallback ? "{ .fallback = true, " : "{ "
   if (value.kind === "tagged") {
     const selector = value.union
       ? ".kinds = " + unionKinds(value.union)
@@ -38,14 +39,14 @@ function listSpec(value: Shape): string {
     const variants = value.variants.map((v) =>
       v.payload ? listSpec(v.payload) : "{ .kind = BJ_L_empty }",
     )
-    return `{ .kind = BJ_L_tagged, .count = ${variants.length}, ${selector}, .fields = (const bj_list_spec[]){${variants.join(", ")}} }`
+    return `${open}.kind = BJ_L_tagged, .count = ${variants.length}, ${selector}, .fields = (const bj_list_spec[]){${variants.join(", ")}} }`
   }
   if (value.kind !== "leaf") {
-    const fields = value.fields.map((f) => listSpec(f.value)).join(", ")
+    const fields = value.fields.map((f) => listSpec(f.value, f.fallback)).join(", ")
     const names = strings(value.fields.map((f) => f.name))
-    return `{ .kind = BJ_L_${value.kind}, .count = ${value.fields.length}, .names = ${names}, .fields = (const bj_list_spec[]){${fields}} }`
+    return `${open}.kind = BJ_L_${value.kind}, .count = ${value.fields.length}, .names = ${names}, .fields = (const bj_list_spec[]){${fields}} }`
   }
-  const start = `{ .optional = ${value.optional}, .kind = BJ_L_`
+  const start = `${open}.optional = ${value.optional}, .kind = BJ_L_`
   if (value.date) return start + "date }"
   if (value.reference) return start + "reference }"
   if (value.view) return start + value.view + " }"
@@ -155,11 +156,16 @@ function renderFunction(
   const handles: string[] = []
   const offset = fn.member?.external && fn.member.kind === "method" ? 1 : 0
   const count = fn.params.length + offset
+  const required = fn.params.findLastIndex((p) => !p.fallback) + 1 + offset
   const iterator = fn.member?.iterator
   const checks = [
     iterator && !async
       ? "bj_step_args(env, info, argv)"
-      : `${async ? "bj_async_args" : "bj_args"}(env, info, ${count}, argv)`,
+      : async
+        ? `bj_async_args(env, info, ${required}, ${count}, argv)`
+        : required < count
+          ? `bj_args_between(env, info, ${required}, ${count}, argv)`
+          : `bj_args(env, info, ${count}, argv)`,
   ]
   const args: string[] = []
   const owner = fn.member?.owner
@@ -186,11 +192,22 @@ function renderFunction(
     fields.push(`${type} ${id}${async ? "" : " = " + initial};`)
     return prefix + id
   }
-  function property(source: string, key: string, path: string) {
+  function property(source: string, key: string, path: string, fallback = false) {
     const handle = "prop" + handles.length
     handles.push(handle)
-    checks.push(`bj_get(env, ${source}, "${key}", "${path}.${key}", &${handle})`)
+    const read = fallback ? "bj_find" : "bj_get"
+    checks.push(`${read}(env, ${source}, "${key}", "${path}.${key}", &${handle})`)
     return handle
+  }
+  // Read a value only if JavaScript passed it.
+  function given(value: Shape, source: string, path: string) {
+    const present = field("bool")
+    checks.push(`bj_given(env, ${source}, &${present})`)
+    // A missing instance has no handle, which already tells Blood enough.
+    if (value.kind !== "leaf" || !value.instance) args.push(present)
+    const start = checks.length
+    input(value, source, path)
+    checks.push(`(!${present} || (${checks.splice(start).join(" && ")}))`)
   }
   const sliceResult =
     fn.externalElement && fn.result.kind === "leaf" && !fn.result.owned
@@ -229,8 +246,10 @@ function renderFunction(
       checks.push(
         `bj_group(env, ${source}, "${path}", ${value.kind === "tuple" ? value.fields.length : -1})`,
       )
-      for (const child of value.fields) {
-        input(child.value, property(source, child.name, path), path + "." + child.name)
+      for (const { name, value: child, fallback } of value.fields) {
+        const item = property(source, name, path, fallback)
+        if (fallback) given(child, item, path + "." + name)
+        else input(child, item, path + "." + name)
       }
       return
     }
@@ -340,8 +359,11 @@ function renderFunction(
       if (handle) args.push("&" + handle)
     } else args.push(ref)
   }
-  for (const [i, param] of fn.params.entries())
-    input(param.value, `argv[${i + offset}]`, param.name, param.mutable)
+  for (const [i, { name, value, mutable, fallback }] of fn.params.entries()) {
+    const source = `argv[${i + offset}]`
+    if (fallback) given(value, source, name)
+    else input(value, source, name, mutable)
+  }
   let directResult = ""
   function slot(bytes: boolean) {
     const ref = field("bj_slot")

@@ -1,0 +1,34 @@
+namespace paragraphs
+
+const WIDTH: u32 = 40
+
+/// How to lay out a paragraph. JavaScript can leave out each setting.
+pub struct Layout {
+    pub width: u32 = WIDTH,
+    pub indent: str = "",
+    pub limit: Option<u32> = .None,
+}
+
+/// Break a text into lines at its spaces.
+pub fn wrap(text: str, layout: Layout = .{}) -> Vec<str> {
+    let lines = Vec.new<str>()
+    let line = ""
+    for word in text.split(" ") {
+        let size = layout.indent.len() + line.len() + word.len()
+        if line.len() > 0 && size >= layout.width.to_u64() {
+            lines.push("${layout.indent}$line")
+            line = ""
+        }
+        line = if line.len() == 0 { word.clone() } else { "$line $word" }
+    }
+    lines.push("${layout.indent}$line")
+    if layout.limit is .Some(limit) { lines.truncate(limit.to_u64()) }
+    lines
+}
+
+/// Draw a line between two paragraphs.
+pub fn rule(width: u32 = WIDTH, mark: str = "-") -> str {
+    let line = ""
+    for _ in 0u32..width { line.push(mark) }
+    line
+}

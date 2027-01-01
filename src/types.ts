@@ -140,6 +140,8 @@ export interface Parameter {
   type: BloodType
   move?: boolean
   mutable?: boolean
+  // Blood has a default for this value. The bridge needs its text if another parameter follows.
+  fallback?: true | string
 }
 
 export interface Member {
@@ -220,7 +222,11 @@ export type Shape =
       option?: true
       variants: { name: string; payload: Shape | null; grouped: boolean }[]
     }
-  | { kind: "record" | "tuple"; name?: string; fields: { name: string; value: Shape }[] }
+  | {
+      kind: "record" | "tuple"
+      name?: string
+      fields: { name: string; value: Shape; fallback?: true }[]
+    }
 export interface Binding {
   name: string
   bloodName?: string
@@ -229,13 +235,20 @@ export interface Binding {
   eager?: boolean
   constant?: boolean
   tasks?: boolean
-  params: { name: string; value: Shape; move?: boolean; mutable?: boolean }[]
+  params: {
+    name: string
+    value: Shape
+    move?: boolean
+    mutable?: boolean
+    fallback?: true | string
+  }[]
   result: Shape
   error?: "result" | "fails"
   member?: Member
 }
 
-export function shape(type: BloodType): Shape {
+// An argument can leave out fields with a default. Blood always returns every field.
+export function shape(type: BloodType, argument = false): Shape {
   if (typeof type === "object") {
     if (type.kind === "option") {
       const inner = type.inner
@@ -247,7 +260,7 @@ export function shape(type: BloodType): Shape {
         union: ["null", kind],
         variants: [
           { name: "None", payload: null, grouped: false },
-          { name: "Some", payload: shape(inner), grouped: false },
+          { name: "Some", payload: shape(inner, argument), grouped: false },
         ],
       }
     }
@@ -255,7 +268,7 @@ export function shape(type: BloodType): Shape {
       return {
         kind: "leaf",
         type: "str",
-        list: shape(type.element),
+        list: shape(type.element, argument),
         ...(type.collection && { collection: type.collection }),
         optional: !!type.optional,
       }
@@ -284,10 +297,13 @@ export function shape(type: BloodType): Shape {
           const payload: Shape | null = grouped
             ? {
                 kind: named ? "record" : "tuple",
-                fields: fields.map((field) => ({ name: field.name, value: shape(field.type) })),
+                fields: fields.map((field) => ({
+                  name: field.name,
+                  value: shape(field.type, argument),
+                })),
               }
             : fields.length
-              ? shape(fields[0]!.type)
+              ? shape(fields[0]!.type, argument)
               : null
           return { name, payload, grouped }
         }),
@@ -297,10 +313,16 @@ export function shape(type: BloodType): Shape {
       return { kind: "leaf", type: "u32", optional: false, enumeration: type }
     // Zero is never a valid handle, so it also stands for a missing instance.
     if (type.kind === "class") return { kind: "leaf", type: "u64", optional: false, instance: type }
+    const fields = type.fields.map((field) => ({
+      name: field.name,
+      value: shape(field.type, argument),
+      ...(argument && field.fallback && { fallback: true as const }),
+    }))
     return {
       kind: type.kind,
       ...(type.kind === "record" && { name: type.name }),
-      fields: type.fields.map((field) => ({ name: field.name, value: shape(field.type) })),
+      // The bridge builds the record from its required fields before it sets the others.
+      fields: [...fields.filter((f) => !f.fallback), ...fields.filter((f) => f.fallback)],
     }
   }
   if (type === "JSReference") return { kind: "leaf", type: "u64", optional: false, reference: true }
@@ -339,11 +361,12 @@ export function binding(fn: BloodFunction): Binding {
     ...(fn.tasks && { tasks: true }),
     ...(fn.externalElement && { externalElement: fn.externalElement }),
     ...(fn.eager && { eager: true }),
-    params: fn.params.map(({ name, type, move, mutable }) => ({
+    params: fn.params.map(({ name, type, move, mutable, fallback }) => ({
       name,
-      value: shape(type),
+      value: shape(type, true),
       ...(move && { move }),
       ...(mutable && { mutable }),
+      ...(fallback && { fallback }),
     })),
     result: shape(fn.result),
   }

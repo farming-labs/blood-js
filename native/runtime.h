@@ -74,16 +74,22 @@ static inline void bj_clear_values(napi_env env, bj_values *values) {
     if (env && values->table) bj_ok(env, napi_delete_reference(env, values->table));
 }
 
-static inline bool bj_args(napi_env env, napi_callback_info info, size_t expected, napi_value *argv) {
-    size_t actual = expected;
+// Node stores undefined for each argument that the caller leaves out.
+static inline bool bj_args_between(napi_env env, napi_callback_info info, size_t min, size_t max, napi_value *argv) {
+    size_t actual = max;
     if (!bj_ok(env, napi_get_cb_info(env, info, &actual, argv, NULL, NULL))) return false;
-    if (actual == expected) return true;
+    if (actual >= min && actual <= max) return true;
 
-    char message[128];
-    snprintf(message, sizeof(message), "Expected %zu argument%s, received %zu.",
-             expected, expected == 1 ? "" : "s", actual);
+    char message[128], range[32] = "";
+    if (min != max) snprintf(range, sizeof(range), "%zu to ", min);
+    snprintf(message, sizeof(message), "Expected %s%zu argument%s, received %zu.",
+             range, max, max == 1 ? "" : "s", actual);
     napi_throw_type_error(env, "ERR_INVALID_ARG_COUNT", message);
     return false;
+}
+
+static inline bool bj_args(napi_env env, napi_callback_info info, size_t expected, napi_value *argv) {
+    return bj_args_between(env, info, expected, expected, argv);
 }
 
 static inline bool bj_invalid(napi_env env, const char *name, const char *expected, bool range) {
@@ -98,6 +104,13 @@ static inline bool bj_present(napi_env env, napi_value value, bool *present) {
     napi_valuetype type;
     if (!bj_ok(env, napi_typeof(env, value, &type))) return false;
     *present = type != napi_null;
+    return true;
+}
+
+static inline bool bj_given(napi_env env, napi_value value, bool *given) {
+    napi_valuetype type;
+    if (!bj_ok(env, napi_typeof(env, value, &type))) return false;
+    *given = type != napi_undefined;
     return true;
 }
 
@@ -600,6 +613,15 @@ static inline bool bj_get(napi_env env, napi_value value, const char *key, const
     napi_value prop;
     return bj_ok(env, napi_create_string_utf8(env, key, NAPI_AUTO_LENGTH, &prop)) &&
            bj_get_own(env, value, prop, path, out);
+}
+
+// A missing property that has a default arrives as undefined. An inherited one is not missing.
+static inline bool bj_find(napi_env env, napi_value value, const char *key, const char *path, napi_value *out) {
+    napi_value prop;
+    bool found;
+    if (!bj_ok(env, napi_create_string_utf8(env, key, NAPI_AUTO_LENGTH, &prop)) ||
+        !bj_ok(env, napi_has_property(env, value, prop, &found))) return false;
+    return found ? bj_get_own(env, value, prop, path, out) : bj_ok(env, napi_get_undefined(env, out));
 }
 
 static inline bool bj_no_payload(napi_env env, napi_value value, const char *path) {

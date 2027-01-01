@@ -139,7 +139,7 @@ test("rejects unsupported or ambiguous entry points", () => {
     ["pub fn f() -> Option<[u8]> {}", /Option/],
     ["pub fn f(mut x: i32) {}", /mut/],
     ["pub fn f(move x: str) {}", /move/],
-    ["pub fn f(x: i32 = 0) {}", /=/],
+    ["pub fn f(mut x: [u8] = [0]) {}", /default of 'x'/],
     ["pub fn f() needs { std.sys.Clock } {}", /needs/],
     ["pub fn f() fails { Error } {}", /fails/],
     ["pub fn then() {}", /then/],

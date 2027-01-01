@@ -135,8 +135,8 @@ function scan(source: string, fail: Fail, comments: Token[] = []): Token[] {
         if (interpolation !== undefined) return
         fail(start, "Unexpected } at the top level.")
       }
-      if (!braces.length && interpolation === undefined)
-        tokens.push({ text, start, ...(above.length && { docs: above }) })
+      const outer = !braces.length && interpolation === undefined
+      if (outer) tokens.push({ text, start, ...(above.length && { docs: above }) })
       if (text === "{") {
         braces.push(start)
       } else if (match[1] !== undefined) {
@@ -147,6 +147,7 @@ function scan(source: string, fail: Fail, comments: Token[] = []): Token[] {
       } else if (text.endsWith('"') || text === "'") {
         skipString(text, start)
       }
+      if (outer && text !== "{") tokens.at(-1)!.end = cursor
     }
     const unclosed = braces.pop() ?? interpolation
     if (unclosed !== undefined) fail(unclosed, "Unclosed block. Add the missing }.")
@@ -401,6 +402,54 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     return value
   }
 
+  // The source of a default value, which ends at a comma, a line break or the end of the list.
+  function defaultValue() {
+    const start = tokens[cursor]?.start ?? limit
+    let end = start
+    for (let depth = 0; cursor < tokens.length; cursor++) {
+      const token = tokens[cursor]!
+      const { text } = token
+      if (!depth) {
+        if (text === "," || text === ")") break
+        if (end > start && text !== "." && source.slice(end, token.start).includes("\n")) break
+      }
+      if (text === "(" || text === "[" || text === "<") depth++
+      else if (text === ")" || text === "]" || text === ">") depth--
+      end = text === "{" ? token.end! + 1 : token.end!
+    }
+    return source.slice(start, end)
+  }
+
+  // JavaScript can leave out a value that has a default.
+  function fallback(id: string, type: BloodType, mutable = false): true | string | undefined {
+    const start = tokens[cursor]?.start ?? limit
+    if (!take("=")) return
+    const text = defaultValue()
+    const kind = typeof type === "object" && type.kind
+    if (mutable || isOpaque(type) || type === "JSReference" || kind === "callback")
+      fail(start, `Remove the default of '${id}'. Only JavaScript can supply this value.`)
+    if (kind !== "class") return text
+    if (!/^(?:Option)?\.None$/.test(text)) fail(start, `Use \`.None\` as the default of '${id}'.`)
+    return true
+  }
+
+  // The bridge repeats this default outside the namespace, so names of the file need a prefix.
+  function spell(text: string) {
+    const word =
+      /r(#*)"[^]*?"\1|[bc]?"(?:[^"\\]|\\[^])*"|'(?:[^'\\]|\\[^])*'|\/\/.*|(?:\.\s*)?\b[A-Za-z_]\w*\b(?!\s*:)/g
+    return text.replace(word, (id, _, at: number) => {
+      if (!/^\w+$/.test(id) || isScalar(id) || /^(?:true|false|str|move|mut)$/.test(id)) return id
+      // Another file of the namespace can declare a constant, but other bare names can be Blood's own.
+      const local =
+        !/^\s*[.<({]/.test(text.slice(at + id.length)) ||
+        tokens.some(
+          (token, i) =>
+            token.text === id && /^(?:const|fn|struct|enum|type)$/.test(tokens[i - 1]?.text ?? ""),
+        )
+      return local ? namespace + "." + id : id
+    })
+  }
+
   const visiting = new Set<string>()
   type NamedType = RecordType | EnumType | TaggedType
   const cache = new Map<string, NamedType>()
@@ -449,6 +498,8 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
                   error(`Invalid or duplicate field '${key}' in '${id}.${field}'.`)
                 expect(":")
                 payload.push({ name: key, type: type("field") })
+                // Blood can only leave out a field while it constructs the variant.
+                if (take("=")) defaultValue()
                 take(",")
               }
               if (!payload.length) fail(body.start, `Remove empty braces from '${id}.${field}'.`)
@@ -463,7 +514,12 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
           variants.push({ name: field, named, fields: payload })
         } else {
           expect(":")
-          fields.push({ name: field, type: type("field") })
+          const value = type("field")
+          fields.push({
+            name: field,
+            type: value,
+            ...(fallback(field, value) && { fallback: true }),
+          })
         }
         take(",")
       }
@@ -934,17 +990,22 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
           paramStart,
           "Use `move` on a numeric vector of a free function, such as `move bytes: Vec<u8>`.",
         )
+      const missing = fallback(param, input, mutable)
       params.push({
         name: param,
         type: instance && mutable ? { ...instance, mutable } : input,
         ...(move && { move }),
         ...(mutable && !instance && { mutable }),
+        ...(missing && { fallback: missing === true || spell(missing) }),
       })
       if (!take(",")) {
         expect(")")
         break
       }
     }
+    // Blood itself fills in the last parameter.
+    const last = params.at(-1)
+    if (last?.fallback) last.fallback = true
     if (params.some((p) => p.mutable)) {
       if (member || async || awaited || tasks)
         fail(start, "Use mutable slices only on synchronous free functions.")
@@ -1013,7 +1074,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       if (access === "get" && (params.length || result === "()"))
         fail(start, "A getter must take only the receiver and return a value.")
       if (access === "set") {
-        if (!member?.mutable || params.length !== 1 || result !== "()")
+        if (!member?.mutable || params.length !== 1 || last!.fallback || result !== "()")
           fail(start, "A setter needs a mutable receiver and one value and must return unit.")
         setters.set(publicName, start)
       }

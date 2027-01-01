@@ -15,6 +15,7 @@ import {
   type BloodModule,
   type EnumType,
   type BloodType,
+  type Parameter,
 } from "./types.js"
 
 export function packageName(namespace: string): string {
@@ -200,6 +201,42 @@ function declaration(type: BloodType): string {
   return js + (value.optional ? " | null" : "")
 }
 
+// An argument can leave out the fields that have a default, but a result contains all of them.
+// A type that is used for both needs a second name for its results.
+function completeResults(mod: BloodModule): BloodModule {
+  const partial = new Set<string>()
+  function defaults(type: BloodType): boolean {
+    if (typeof type === "string" || type.kind === "callback") return false
+    if (type.kind === "option") return defaults(type.inner)
+    if (type.kind === "list") return defaults(type.element)
+    if (type.kind === "enum" || type.kind === "class") return false
+    const fields = type.kind === "tagged" ? type.variants.flatMap((v) => v.fields) : type.fields
+    // Visit every field, because each one can contain another type.
+    const found = fields.filter((field) => defaults(field.type) || field.fallback).length > 0
+    if (found && type.kind !== "tuple") partial.add(type.name)
+    return found
+  }
+  function complete<T extends BloodType>(type: T): T
+  function complete(type: BloodType): BloodType {
+    if (typeof type === "string" || type.kind === "callback") return type
+    if (type.kind === "option") return { ...type, inner: complete(type.inner) }
+    if (type.kind === "list") return { ...type, element: complete(type.element) }
+    if (type.kind === "enum" || type.kind === "class") return type
+    const fields = (values: Parameter[]) =>
+      values.map(({ name, type }) => ({ name, type: complete(type) }))
+    if (type.kind === "tuple") return { ...type, fields: fields(type.fields) }
+    const name = (partial.has(type.name) ? "$" : "") + type.name
+    return type.kind === "record"
+      ? { ...type, name, fields: fields(type.fields) }
+      : { ...type, name, variants: type.variants.map((v) => ({ ...v, fields: fields(v.fields) })) }
+  }
+  for (const fn of mod.functions) for (const param of fn.params) defaults(param.type)
+  return {
+    ...mod,
+    functions: mod.functions.map((fn) => ({ ...fn, result: complete(fn.result) })),
+  }
+}
+
 function documentation(fn: BloodFunction, indent = "") {
   const docs = [...(fn.docs ?? [])]
   if (fn.externalElement)
@@ -213,10 +250,13 @@ function documentation(fn: BloodFunction, indent = "") {
 }
 
 function signature(fn: BloodFunction, async = false) {
-  const args = fn.params.map(
-    (p) =>
-      `${p.name}: ${p.type === "FilePath" ? "string | globalThis.Uint8Array | globalThis.URL" : declaration(p.type)}`,
-  )
+  const required = fn.params.findLastIndex((p) => !p.fallback)
+  const args = fn.params.map(({ name, type, fallback }, i) => {
+    const text =
+      type === "FilePath" ? "string | globalThis.Uint8Array | globalThis.URL" : declaration(type)
+    if (i > required) return `${name}?: ${text}`
+    return `${name}: ${text}${fallback ? " | undefined" : ""}`
+  })
   if (fn.member?.external && fn.member.kind === "method")
     args.unshift("$handle: " + fn.member.owner)
   if (async) args.push("$signal?: globalThis.AbortSignal")
@@ -262,6 +302,7 @@ function externalFactory(
 }
 
 function declarations(mod: BloodModule, wasm = false, asyncNames?: ReadonlySet<string>) {
+  mod = completeResults(mod)
   const types = new Map<string, string>()
   if (mod.references)
     types.set(
@@ -309,7 +350,7 @@ function declarations(mod: BloodModule, wasm = false, asyncNames?: ReadonlySet<s
     if (type.kind === "record") {
       types.set(
         type.name,
-        `export interface ${type.name} {\n${type.fields.map((f) => `  ${f.name}: ${declaration(f.type)}\n`).join("")}}\n`,
+        `export interface ${type.name} {\n${type.fields.map((f) => `  ${f.name}${f.fallback ? "?" : ""}: ${declaration(f.type)}${f.fallback ? " | undefined" : ""}\n`).join("")}}\n`,
       )
     }
   }
@@ -371,6 +412,7 @@ export function renderDeclarations(
   asyncNames: ReadonlySet<string>,
   prefix: string,
 ) {
+  mod = completeResults(mod)
   const constructors = classes(mod).map((type) => {
     const { name: owner } = type
     const group = members(mod, owner)
@@ -436,7 +478,10 @@ export function renderWasmLoaders(mod: BloodModule, binary: string): Record<stri
     files: ["index.js", "index.d.ts", "runtime.js", binary],
     bloodJs: { binary },
   }
-  const functions = mod.functions.map(binding)
+  // Blood evaluates every default, so the runtime only needs to know which values have one.
+  const functions = JSON.stringify(mod.functions.map(binding), (key, value) =>
+    key === "fallback" ? true : value,
+  )
   const declared = declarations(mod, true)
   const bindings = declared.types.has("Bindings") ? "$Bindings" : "Bindings"
   return {
@@ -444,7 +489,7 @@ export function renderWasmLoaders(mod: BloodModule, binary: string): Record<stri
     "index.js": `import { instantiateModule } from "./runtime.js"
 export const url = new URL(${JSON.stringify("./" + binary)}, import.meta.url)
 export function instantiate(bytes) {
-  return instantiateModule(bytes, ${JSON.stringify(functions)}, ${JSON.stringify(classes(mod))}, ${JSON.stringify(enumTables(mod))}, ${!!mod.references})
+  return instantiateModule(bytes, ${functions}, ${JSON.stringify(classes(mod))}, ${JSON.stringify(enumTables(mod))}, ${!!mod.references})
 }
 `,
     "runtime.js": readFileSync(new URL("./browser.js", import.meta.url), "utf8"),

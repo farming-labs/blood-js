@@ -52,6 +52,15 @@ function wrapper(
     return helper.name
   }
 
+  // Statements for a value that JavaScript can leave out.
+  function given(build: () => string) {
+    const present = local("given")
+    params.push(present + ": bool")
+    const start = prelude.length
+    const last = build()
+    return { present, body: [...prelude.splice(start), last].join("\n") }
+  }
+
   function input(value: Shape, mutable = false): string {
     if (value.kind === "tagged") {
       const tag = local("tag")
@@ -73,12 +82,23 @@ function wrapper(
       return option
     }
     if (value.kind !== "leaf") {
-      const fields = value.fields.map(
+      const required = value.fields.filter((f) => !f.fallback)
+      const fields = required.map(
         (f) => (value.kind === "tuple" ? "" : f.name + ": ") + input(f.value),
       )
-      return value.kind === "tuple"
-        ? `(${fields.join(", ")})`
-        : `${namespace}.${value.name} { ${fields.join(", ")} }`
+      const literal =
+        value.kind === "tuple"
+          ? `(${fields.join(", ")})`
+          : `${namespace}.${value.name} { ${fields.join(", ")} }`
+      if (required.length === value.fields.length) return literal
+      // Let Blood fill in every default, then replace those that JavaScript passed.
+      const record = local("record")
+      prelude.push(`let ${record} = ${literal}`)
+      for (const field of value.fields.slice(required.length)) {
+        const { present, body } = given(() => `${record}.${field.name} = ${input(field.value)}`)
+        prelude.push(`if ${present} {\n${body}\n}`)
+      }
+      return record
     }
     if (value.callback) {
       const { symbol, params: domain, result } = value.callback
@@ -295,20 +315,40 @@ function wrapper(
 
   const member = fn.member
   const args: string[] = []
+  const name = `${namespace}.${fn.bloodName ?? fn.name}`
+  const typeArgs = fn.typeArgs ? `<${fn.typeArgs.join(", ")}>` : ""
+  const invoke = () => `${fn.error === "fails" ? "try " : ""}${name}${typeArgs}(${args.join(", ")})`
   if (member?.kind === "method")
     args.push(borrow({ kind: "class", name: member.owner, mutable: !!member.mutable }))
-  for (const { value, mutable, move } of fn.params) {
-    const arg = input(value, mutable)
-    if (move) {
+  let call = ""
+  for (const { value, mutable, move, fallback } of fn.params) {
+    const argument = () => {
+      const arg = input(value, mutable)
+      if (!move) return arg
       const owned = local("owned")
       prelude.push(`let ${owned} = ${arg}`)
-      args.push("move " + owned)
-    } else args.push(arg)
+      return "move " + owned
+    }
+    // A missing instance has no handle, which already means `.None`.
+    if (!fallback || (value.kind === "leaf" && value.instance)) args.push(argument())
+    else if (fallback === true) {
+      const shorter = invoke()
+      const { present, body } = given(() => {
+        args.push(argument())
+        return invoke()
+      })
+      call = `if ${present} {\n${body}\n} else { ${shorter} }`
+    } else {
+      const { present, body } = given(() => input(value))
+      const id = local("value")
+      prelude.push(
+        `let ${id}: ${listType(value, namespace)} = if ${present} {\n${body}\n} else { ${fallback} }`,
+      )
+      args.push((move ? "move " : "") + id)
+    }
   }
-  const typeArgs = fn.typeArgs ? `<${fn.typeArgs.join(", ")}>` : ""
-  let call = `${namespace}.${fn.bloodName ?? fn.name}`
-  if (!fn.constant)
-    call = `${fn.error === "fails" ? "try " : ""}${call}${typeArgs}(${args.join(", ")})`
+  const branches = !!call
+  call ||= fn.constant ? name : invoke()
   if (fn.tasks) call = `provide { std.tasks.PoolTasks } { ${call} }`
   const scalar = direct(fn.result) ? fn.result.type : undefined
   const nativeReturn =
@@ -330,7 +370,7 @@ ${emit(fn.result, result)}
     const ctx = context()
     imports.set("failure", "context: u64, data: [u8]")
     const message = fn.error === "fails" ? '"$problem"' : "problem"
-    body = `match ${call} {
+    body = `match ${branches ? `(${call})` : call} {
     .Ok(${unit ? "_" : result}) => { ${success} },
     .Err(problem) => {
         provide { BloodJsOutput } { BloodJsOutput.failure(${ctx}, ${message}) }

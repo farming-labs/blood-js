@@ -95,7 +95,10 @@ function empty(spec: Shape, args: Input[]) {
     args.push(0)
     for (const arm of spec.variants) if (arm.payload) empty(arm.payload, args)
   } else if (spec.kind !== "leaf") {
-    for (const field of spec.fields) empty(field.value, args)
+    for (const field of spec.fields) {
+      if (field.fallback) args.push(0)
+      empty(field.value, args)
+    }
   } else {
     if (spec.optional) args.push(0)
     if (spec.type === "str" || spec.type === "array") args.push(0, 0)
@@ -256,11 +259,13 @@ function pathText(value: unknown, name: string) {
   return value
 }
 
+type Group = Extract<Shape, { kind: "tuple" | "record" }>
+// A missing field that has a default arrives as undefined. An inherited one is not missing.
 function fields(
   value: unknown,
-  spec: Extract<Shape, { kind: "tuple" | "record" }>,
+  spec: Group,
   name: string,
-  visit: (value: unknown, shape: Shape, path: string) => void,
+  visit: (value: unknown, field: Group["fields"][number], path: string) => void,
 ) {
   if (
     spec.kind === "tuple"
@@ -270,8 +275,9 @@ function fields(
     invalid(name, spec.kind === "tuple" ? "a tuple of the declared length" : "an object")
   for (const field of spec.fields) {
     const path = name + "." + field.name
-    if (!Object.hasOwn(value as object, field.name)) invalid(path, "an own property")
-    visit((value as Record<string, unknown>)[field.name], field.value, path)
+    const missing = field.fallback && !(field.name in (value as object))
+    if (!missing && !Object.hasOwn(value as object, field.name)) invalid(path, "an own property")
+    visit(missing ? undefined : (value as Record<string, unknown>)[field.name], field, path)
   }
 }
 
@@ -309,7 +315,11 @@ function input(value: unknown, spec: Shape, name: string, args: Input[], refs: H
     return
   }
   if (spec.kind !== "leaf") {
-    fields(value, spec, name, (item, field, path) => input(item, field, path, args, refs))
+    fields(value, spec, name, (item, field, path) => {
+      if (field.fallback) args.push(Number(item !== undefined))
+      if (field.fallback && item === undefined) empty(field.value, args)
+      else input(item, field.value, path, args, refs)
+    })
     return
   }
   if (spec.reference) {
@@ -472,7 +482,13 @@ function encodeList(value: unknown, list: Leaf, name: string, refs: Handles): By
         write(selected.value, selected.payload, spec.union ? path : path + ".value")
       return
     }
-    if (spec.kind !== "leaf") return fields(value, spec, path, write)
+    if (spec.kind !== "leaf") {
+      fields(value, spec, path, (item, field, key) => {
+        if (field.fallback) number("u8", Number(item !== undefined))
+        if (!field.fallback || item !== undefined) write(item, field.value, key)
+      })
+      return
+    }
     if (spec.optional) {
       number("u8", Number(value !== null))
       if (value === null) return
@@ -733,6 +749,7 @@ export async function instantiateModule(
   function wrap({ name, params, result: ret, error: fallible, member }: Binding, index: number) {
     const symbol = `bj_fn_${index}` as const
     const mutates = params.some((p) => p.mutable)
+    const required = params.findLastIndex((p) => !p.fallback) + 1
     if (typeof runtime?.[symbol] !== "function")
       throw new TypeError(`Missing WebAssembly export for ${name}. Load the matching .wasm file.`)
     const direct =
@@ -788,17 +805,26 @@ export async function instantiateModule(
         inputs.push(receiver.handle)
       }
       if (!runtime) throw error("ERR_BLOOD_CLOSED")
-      if (values.length !== params.length)
+      if (values.length < required || values.length > params.length) {
+        const count = (required < params.length ? required + " to " : "") + params.length
+        const plural = params.length === 1 ? "" : "s"
         throw Object.assign(
-          new TypeError(`Expected ${params.length} arguments, received ${values.length}.`),
+          new TypeError(`Expected ${count} argument${plural}, received ${values.length}.`),
           { code: "ERR_INVALID_ARG_COUNT" },
         )
+      }
       const checked: Input[] = []
       if (callbacks) throw new Error("Call a separate WebAssembly instance from a Blood callback.")
       const borrowed: Function[] = []
       const refs: Handles = references ? { references } : {}
       params.forEach((p, i) => {
         const value = values[i]
+        if (p.fallback) {
+          // A missing instance has no handle, which already tells Blood enough.
+          if (p.value.kind !== "leaf" || !p.value.instance)
+            checked.push(Number(value !== undefined))
+          if (value === undefined) return empty(p.value, checked)
+        }
         if (mutates && p.value.kind === "leaf" && p.value.element) {
           const view = viewBytes(value, p.name, p.value.element)
           const bytes = view.data
