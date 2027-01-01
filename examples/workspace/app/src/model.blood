@@ -1,0 +1,10 @@
+namespace weather.model
+
+/// What a station measured.
+pub struct Reading {
+    pub station: str,
+    pub celsius: i32,
+    pub sky: Sky = .Clear,
+}
+
+pub enum Sky { Clear, Cloudy, Rain }

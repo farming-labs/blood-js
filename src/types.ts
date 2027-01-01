@@ -254,6 +254,10 @@ export interface BloodModule {
   enums?: EnumType[]
   // Documentation of types and their members, such as `Layout`, `Layout.width` or `Event.Batch.label`.
   docs?: Map<string, string[]>
+  // The full names of wrappers outside the namespace, such as `app.model.JSDate`.
+  wrappers?: Record<string, string>
+  // The other sources that declare types of these functions.
+  files?: string[]
   references?: boolean
 }
 
@@ -355,10 +359,8 @@ function symbolOf(type: BloodType): string {
       return [`tuple${type.fields.length}`, ...type.fields.map((f) => symbolOf(f.type))].join("_")
     case "callback":
       return ["invoke", ...type.params.map(symbolOf), "to", symbolOf(type.result)].join("_")
-    default: {
-      const name = nameOf(type, true)
-      return name.length + name
-    }
+    default:
+      return type.name.length + type.name
   }
 }
 
@@ -428,7 +430,7 @@ export function shape(type: BloodType, argument = false, blood = false): Shape {
           ...own,
           optional: !!type.optional,
         }
-      const recursive = { name: nameOf(type, blood), layout: layoutOf(type, argument, blood) }
+      const recursive = { name: nameOf(type, blood), layout: layoutOf(type, argument) }
       return { kind: "leaf", type: "str", optional: false, recursive, ...own }
     }
     if (type.kind === "callback")
@@ -517,8 +519,9 @@ export function shape(type: BloodType, argument = false, blood = false): Shape {
   return { kind: "leaf", type: "array", element, optional, owned: plain.startsWith("Vec") }
 }
 
-function layoutOf(type: RecursiveType, argument: boolean, blood: boolean) {
-  return (argument ? "in_" : "out_") + nameOf(type, blood)
+// Both sides of the bridge use the public name, which is an identifier and belongs to one type.
+function layoutOf(type: RecursiveType, argument: boolean) {
+  return (argument ? "in_" : "out_") + type.name
 }
 
 // Visit the type of every value. JavaScript supplies the arguments and the results of callbacks.
@@ -548,7 +551,7 @@ export function layouts(mod: BloodModule, blood = false): Record<string, Shape> 
   const found: Record<string, Shape> = {}
   visitTypes(mod, (type, argument) => {
     if (typeof type === "object" && type.kind === "recursive")
-      found[layoutOf(type, argument, blood)] = shape(type.definition, argument, blood)
+      found[layoutOf(type, argument)] = shape(type.definition, argument, blood)
   })
   return found
 }

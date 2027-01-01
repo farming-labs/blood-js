@@ -1,6 +1,6 @@
 # Build a Blood package
 
-**Choose one `.blood` file as the JavaScript API.** Blood resolves its sibling modules and package dependencies. Only exports declared in that file appear in JavaScript. Keep records, enums and classes used in exported signatures in the entry so the declaration generator can read them.
+**Choose one `.blood` file as the JavaScript API.** Blood resolves its sibling modules and package dependencies. Only the functions, classes and constants of that file appear in JavaScript. [Their types](#use-types-from-other-files) can come from any file of the project.
 
 ## Try it
 
@@ -33,6 +33,41 @@ Package {
 ```
 
 [The measure package](../examples/workspace/lib/measure/package.blood) uses `Dep { name: "scale" }` to resolve another member by name. Both forms use Blood's package resolver.
+
+## Use types from other files
+
+The entry can use the types of every file in the workspace by their full names. The example keeps its records in [model.blood](../examples/workspace/app/src/model.blood).
+
+```blood
+namespace weather.model
+
+/// What a station measured.
+pub struct Reading {
+    pub station: str,
+    pub celsius: i32,
+    pub sky: Sky = .Clear,
+}
+
+pub enum Sky { Clear, Cloudy, Rain }
+```
+
+Its entry declares `pub fn warmest(readings: Vec<weather.model.Reading>) -> Option<weather.model.Reading>`. JavaScript passes plain objects.
+
+```js
+import { warmest } from "./.blood-js/weather/index.js"
+
+const readings = [
+  { station: "Adama", celsius: 24 },
+  { station: "Dire Dawa", celsius: 31, sky: "Cloudy" },
+]
+console.log(warmest(readings)) // { station: "Dire Dawa", celsius: 31, sky: "Cloudy" }
+```
+
+The declarations export `Reading` and `Sky`, with the documentation from their file. `@js` lines such as `/// @js tag=type` belong above the type itself, wherever it is. Two types with the same last name stop the build. Add `/// @js name=` to one of them. Declare a wrapper such as `JSDate` once and use it in every file. `/// @js camelCase` in the entry also converts the fields of these types.
+
+A type in another namespace holds only data, so each of its fields has to be public. A file with the namespace of the entry can also declare the struct of a class. Keep the methods in the entry.
+
+The manifest needs a `Dep` for each package that its sources name, as in any Blood program. `blood-js types` reads the other files without a compiler, and `--watch` follows them.
 
 ## Rebuild on save
 

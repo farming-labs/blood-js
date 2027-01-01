@@ -3,3 +3,13 @@ namespace weather.api
 pub fn fahrenheit(celsius: i32) -> i32 {
     weather.convert(celsius)
 }
+
+/// The warmest of several readings.
+pub fn warmest(readings: Vec<weather.model.Reading>) -> Option<weather.model.Reading> {
+    let best: Option<u64> = .None
+    for i in 0u64..readings.len() {
+        if best is .Some(top) && readings[i].celsius <= readings[top].celsius { continue }
+        best = .Some(i)
+    }
+    if best is .Some(top) { .Some(readings[top].clone()) } else { .None }
+}

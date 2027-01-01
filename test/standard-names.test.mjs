@@ -163,8 +163,12 @@ test("other types of the standard library are refused by their full name", () =>
     ],
     ["pub fn f() -> Vec<std.Result<u8, str>> { }", 2, /^Unsupported return type 'std\.Result'\./],
     ["pub fn f(a: std.Option<std.Option<u8>>) { }", 2, /^Use Option<T> with a scalar/],
-    ["pub fn f(a: std.Vec<std.json.Number>) { }", 2, /^Expected 'Value'\. Found Number\.$/],
-    ["pub fn f() -> Result { }", 2, /^Expected '<'\. Found \{\.$/],
+    [
+      "pub fn f(a: std.Vec<std.json.Number>) { }",
+      2,
+      /^Unsupported parameter type 'std\.json\.Number'\./,
+    ],
+    ["pub fn f() -> Result { }", 2, /^Unsupported return type 'Result'\./],
   ])
     assert.throws(
       () => parseModule("namespace bad\n" + text, "bad.blood"),

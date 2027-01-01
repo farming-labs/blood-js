@@ -280,7 +280,7 @@ An already aborted signal prevents queueing. Aborting a pending call rejects its
 
 ## Functions and values
 
-Use one namespace per standalone file. The binding generator exposes explicit top-level `pub fn` declarations and [marked constants](#export-a-constant). Keep helpers private. Select concrete [generic specializations](generics.md) with `/// @js types=i32 name=identityInt`. Wrap services other than `std.tasks.Tasks` in concrete free functions before exporting them. Builds run offline. An enclosing `package.blood` enables [dependency resolution](projects.md) and source tracking. Only the entry's public declarations form the JS API.
+Use one namespace per standalone file. The binding generator exposes explicit top-level `pub fn` declarations and [marked constants](#export-a-constant). Keep helpers private. Select concrete [generic specializations](generics.md) with `/// @js types=i32 name=identityInt`. Wrap services other than `std.tasks.Tasks` in concrete free functions before exporting them. Builds run offline. An enclosing `package.blood` enables [dependency resolution](projects.md) and source tracking. Only the entry's public declarations form the JS API. Their types can also come from [other files of the project](projects.md#use-types-from-other-files).
 
 | Blood                                  | JavaScript           | Boundary                                                                 |
 | -------------------------------------- | -------------------- | ------------------------------------------------------------------------ |

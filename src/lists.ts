@@ -36,15 +36,25 @@ function entry(value: Leaf): Shape[] {
   return value.collection?.endsWith("Map") ? [key, value.list!] : [value.list!]
 }
 
-function typeArguments(value: Leaf, namespace: string) {
+// How the bridge, which has a namespace of its own, writes the names of the source.
+export interface Names {
+  namespace: string
+  // The full name of a type. One from outside the namespace of the entry already has it.
+  path: Path
+  // Blood resolves locals before the name of a namespace, so no local can start like one.
+  prefix: string
+}
+type Path = (name: string) => string
+
+function typeArguments(value: Leaf, path: Path) {
   return entry(value)
-    .map((field) => listType(field, namespace))
+    .map((field) => listType(field, path))
     .join(", ")
 }
 
 // The expression for the value inside a box.
-export function open(content: Shape, box: string, namespace: string) {
-  const type = listType(content, namespace)
+export function open(content: Shape, box: string, path: Path) {
+  const type = listType(content, path)
   if (owning(content)) return `std.Box.into_inner<${type}>(move ${box})`
   if (direct(content) && !content.boxes) return `std.Box.get<${type}>(${box})`
   // Only a range turns the view of a vector into a slice.
@@ -52,35 +62,34 @@ export function open(content: Shape, box: string, namespace: string) {
   return `std.Box.view<${type}>(${box})${range ? "[..]" : ""}`
 }
 
-export function listType(value: Shape, namespace: string): string {
+export function listType(value: Shape, path: Path): string {
   const content = unboxed(value)
-  if (content) return `std.Box<${listType(content, namespace)}>`
+  if (content) return `std.Box<${listType(content, path)}>`
   if (value.kind === "tagged" && value.option)
-    return `Option<${listType(value.variants[1]!.payload!, namespace)}>`
+    return `Option<${listType(value.variants[1]!.payload!, path)}>`
   if (value.kind === "tuple")
-    return "(" + value.fields.map((f) => listType(f.value, namespace)).join(", ") + ")"
-  if (value.kind !== "leaf") return namespace + "." + value.name
-  if (value.optional) return `Option<${listType(present(value), namespace)}>`
-  if (value.date) return namespace + ".JSDate"
-  if (value.reference) return namespace + ".JSReference"
-  if (value.recursive) return namespace + "." + value.recursive.name
+    return "(" + value.fields.map((f) => listType(f.value, path)).join(", ") + ")"
+  if (value.kind !== "leaf") return path(value.name!)
+  if (value.optional) return `Option<${listType(present(value), path)}>`
+  if (value.date) return path("JSDate")
+  if (value.reference) return path("JSReference")
+  if (value.recursive) return path(value.recursive.name)
   const name = wrapper(value)
-  if (name) return namespace + "." + name
-  if (value.collection) return `std.${value.collection}<${typeArguments(value, namespace)}>`
-  if (value.list) return `Vec<${listType(value.list, namespace)}>`
+  if (name) return path(name)
+  if (value.collection) return `std.${value.collection}<${typeArguments(value, path)}>`
+  if (value.list) return `Vec<${listType(value.list, path)}>`
   if (value.element) return value.owned === false ? `[${value.element}]` : `Vec<${value.element}>`
-  if (value.opaque) return namespace + "." + value.opaque
-  if (value.enumeration) return namespace + "." + value.enumeration.name
-  if (value.refined) return namespace + "." + value.refined.name
+  if (value.opaque) return path(value.opaque)
+  if (value.enumeration) return path(value.enumeration.name)
+  if (value.refined) return path(value.refined.name)
   if (value.instance) {
-    const name = namespace + "." + value.instance.name
+    const name = path(value.instance.name)
     return value.instance.optional ? `Option<${name}>` : name
   }
   return value.json?.type ?? value.type
 }
 
-export interface ListContext {
-  namespace: string
+export interface ListContext extends Names {
   // The classes of the module, and whether workers use their stores.
   owners: readonly string[]
   shared: boolean
@@ -95,11 +104,11 @@ export function listHelper(
   name: string,
   value: Shape,
   decode: boolean,
-  { namespace, owners, shared, recursive }: ListContext,
+  { path, prefix, owners, shared, recursive }: ListContext,
   inside?: Leaf,
 ): string {
   let serial = 0
-  const local = () => (namespace.startsWith("bj_") ? "js_" : "bj_") + serial++
+  const local = () => prefix + serial++
   const bytes = local()
   const cursor = local()
   const lines: string[] = []
@@ -132,12 +141,12 @@ export function listHelper(
       const tag = number("u32")
       const arms = v.variants.map((arm, i) => {
         const start = lines.length
-        const construct = (v.option ? "" : namespace + "." + v.name) + "." + variant(arm, read)
+        const construct = (v.option ? "" : path(v.name)) + "." + variant(arm, read)
         let body = [...lines.splice(start), construct]
         // In a single function, every level would need stack space for all variants.
         if (inside && !v.option && body.length > 1) {
           const part = `arm${parts.length}_${name}`
-          body.unshift(`priv fn ${part}(${input}) -> ${listType(v, namespace)} {`)
+          body.unshift(`priv fn ${part}(${input}) -> ${listType(v, path)} {`)
           parts.push(body.join("\n    ") + "\n}")
           body = [`${part}(${bytes}, mut ${cursor})`]
         }
@@ -145,18 +154,13 @@ export function listHelper(
         if (last) body.unshift(`assert ${tag} == ${i}u32`)
         return `${last ? "_" : i} => { ${body.join("\n")} }`
       })
-      return bind(
-        `match ${tag} { ${arms.join(", ")} }`,
-        v.option ? listType(v, namespace) : undefined,
-      )
+      return bind(`match ${tag} { ${arms.join(", ")} }`, v.option ? listType(v, path) : undefined)
     }
     if (v.kind !== "leaf") {
       const required = v.fields.filter((f) => !f.fallback)
       const fields = required.map((f) => (v.kind === "tuple" ? "" : f.name + ": ") + read(f.value))
       const record = bind(
-        v.kind === "tuple"
-          ? `(${fields.join(", ")})`
-          : `${namespace}.${v.name} { ${fields.join(", ")} }`,
+        v.kind === "tuple" ? `(${fields.join(", ")})` : `${path(v.name!)} { ${fields.join(", ")} }`,
       )
       for (const field of v.fields.slice(required.length)) {
         lines.push(`if ${number("u8")} != 0u8 {`)
@@ -167,7 +171,7 @@ export function listHelper(
     if (v.optional) {
       const given = number("u8")
       const id = local()
-      lines.push(`let ${id}: ${listType(v, namespace)} = if ${given} != 0u8 {`)
+      lines.push(`let ${id}: ${listType(v, path)} = if ${given} != 0u8 {`)
       const inner = read(present(v))
       lines.push(`.Some(${inner})`, "} else { .None }")
       return id
@@ -177,13 +181,13 @@ export function listHelper(
     if (wrapped) {
       const data = read({ kind: "leaf", type: "array", element: v.element!, optional: false })
       const field = v.encoding === "utf16" ? "units" : "bytes"
-      return bind(`${namespace}.${wrapped} { ${field}: ${data} }`)
+      return bind(`${path(wrapped)} { ${field}: ${data} }`)
     }
-    if (v.date) return bind(`${namespace}.JSDate { milliseconds: ${number("i64")} }`)
-    if (v.reference) return bind(`${namespace}.JSReference { slot: ${number("u64")} }`)
+    if (v.date) return bind(`${path("JSDate")} { milliseconds: ${number("i64")} }`)
+    if (v.reference) return bind(`${path("JSReference")} { slot: ${number("u64")} }`)
     if (v.collection) {
       const count = number("u64")
-      const args = typeArguments(v, namespace)
+      const args = typeArguments(v, path)
       const out = bind(
         v.collection.startsWith("BTree")
           ? `std.${v.collection}.new<${args}>()`
@@ -198,7 +202,7 @@ export function listHelper(
     if (v.list || v.element || v.type === "str") {
       const count = number("u64")
       if (v.list || (v.element && v.element !== "u8")) {
-        const element = v.list ? listType(v.list, namespace) : v.element
+        const element = v.list ? listType(v.list, path) : v.element
         const out = bind(`std.Vec.with_capacity<${element}>(${count})`)
         const index = bind("0u64")
         lines.push(`while ${index} < ${count} {`)
@@ -224,16 +228,16 @@ export function listHelper(
     if (v.enumeration) {
       const index = number("u32")
       const variants = v.enumeration.variants.map(
-        (variant, i) => `${i} => ${namespace}.${v.enumeration!.name}.${variant}`,
+        (variant, i) => `${i} => ${path(v.enumeration!.name)}.${variant}`,
       )
       return bind(
-        `match ${index} { ${variants.join(", ")}, _ => { assert false; ${namespace}.${v.enumeration.name}.${v.enumeration.variants[0]} } }`,
+        `match ${index} { ${variants.join(", ")}, _ => { assert false; ${path(v.enumeration.name)}.${v.enumeration.variants[0]} } }`,
       )
     }
-    if (v.opaque) return bind(`${namespace}.${v.opaque} { slot: ${number("u64")} }`)
+    if (v.opaque) return bind(`${path(v.opaque)} { slot: ${number("u64")} }`)
     if (v.type === "array" || v.type === "()") throw new TypeError("Expected a numeric field.")
     const raw = v.type === "bool" ? bind(number("u8") + " != 0u8") : number(v.type)
-    return v.refined ? bind(`${namespace}.${v.refined.name}(${raw})`) : raw
+    return v.refined ? bind(`${path(v.refined.name)}(${raw})`) : raw
   }
   function put(kind: Numeric, expr: string) {
     const tag = "u" + kind.slice(1)
@@ -253,7 +257,7 @@ export function listHelper(
   const level = inside ? local() : ""
   function write(v: Shape, expr: string, depth: number) {
     const content = unboxed(v)
-    if (content) return write(content, bind(open(content, expr, namespace)), depth)
+    if (content) return write(content, bind(open(content, expr, path)), depth)
     const source = owning(v) ? "move " + expr : expr
     if (v.kind === "tagged") {
       lines.push(`match ${source} {`)
@@ -295,7 +299,7 @@ export function listHelper(
       if (optional) lines.push(`if ${source} is .Some(${item}) {`)
       // This byte also tells the host that the collection has as many items as it counts.
       lines.push(`${bytes}.push_byte(1u8)`)
-      const parts = [`${owners.indexOf(name)}u64`, store, addState(namespace, name, store, item)]
+      const parts = [`${owners.indexOf(name)}u64`, store, addState(path(name), name, store, item)]
       for (const part of parts) lines.push(`${table}.push(${part})`)
       if (optional) lines.push(`} else { ${bytes}.push_byte(0u8) }`)
     } else if (v.owning) {
@@ -336,7 +340,7 @@ export function listHelper(
     else if (v.type === "bool") put("u8", `if ${expr} { 1u8 } else { 0u8 }`)
     else if (v.type !== "array" && v.type !== "()") put(v.type, expr)
   }
-  const type = listType(value, namespace)
+  const type = listType(value, path)
   if (decode) {
     lines.push(`priv fn ${name}(${input}) -> ${type} {`)
     if (!inside) lines.push(`let ${cursor} = 0u64`)

@@ -106,6 +106,7 @@ See [artifact selection](test/artifacts.test.mjs), [packed installation](test/pa
 ## 10. Use real projects and richer values
 
 - [x] Build an entry with sibling files, path dependencies and nested workspace packages. Follow changes through the CLI watcher and Vite.
+- [x] Use [types from other files](examples/workspace/app/src/model.blood) and packages of the workspace in public functions. [Check](test/modules.test.mjs) every kind of type, indirect packages, workspace members, unloaded files, refusals and the watcher.
 - [x] Specialize one generic function for multiple concrete JS names and TypeScript declarations.
 - [x] Preserve UTF-16 code units, validate Latin-1 and accept local file URLs and UTF-8 path bytes. See the [text example](examples/text.blood).
 - [x] Decode `std.json.Value` and nested vectors of text, booleans or JSON on native and browser builds with matching TypeScript declarations.

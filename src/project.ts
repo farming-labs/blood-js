@@ -9,12 +9,14 @@ import {
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { digest } from "./artifacts.js"
 import { BuildError, inspectBlood } from "./compiler.js"
+import type { SourceFile } from "./signatures.js"
 
 export interface Project {
   cwd: string
   adapter: string
   name: string
-  dependency: string
+  // The package of the entry and those of the types that it uses.
+  dependencies: string[]
   caps: string[]
   sources: string[]
   sourceHash: string
@@ -46,6 +48,19 @@ export function findProject(entry: string) {
   if (owner) return { owner, root: owner, workspace: false }
 }
 
+// The sources of a package end where another package starts.
+function* sourcesIn(dir: string, skipped: readonly string[] = []): Generator<string> {
+  for (const item of readdirSync(dir, { withFileTypes: true })) {
+    if (item.name.startsWith(".") || item.name === "node_modules") continue
+    const path = join(dir, item.name)
+    if (skipped.includes(path)) continue
+    if (item.isDirectory()) {
+      if (!regular(join(path, "package.blood")) && !regular(join(path, "workspace.blood")))
+        yield* sourcesIn(path, skipped)
+    } else if (item.name.endsWith(".blood")) yield path
+  }
+}
+
 function confined(root: string, path: string) {
   const resolved = resolve(root, path)
   const rel = relative(root, resolved)
@@ -61,6 +76,72 @@ function confined(root: string, path: string) {
       `Invalid package path ${path}. Keep packages inside the workspace and remove symbolic links.`,
     )
   return resolved
+}
+
+// The texts in a manifest by the field in front of them. Blood checks everything else.
+function manifestTexts(file: string) {
+  const fields = new Map<string, string[]>()
+  const token = /\/\/.*|\b(\w+)\s*:|"((?:\\.|[^"\\])*)"/g
+  let field: string[] = []
+  for (const [, name, text] of readFileSync(file, "utf8").matchAll(token)) {
+    if (name) fields.set(name, (field = []))
+    else if (text !== undefined) field.push(text)
+  }
+  return fields
+}
+
+function sourceSettings(dir: string) {
+  const manifest = manifestTexts(join(dir, "package.blood"))
+  const [src] = manifest.get("src") ?? []
+  const unloaded = (manifest.get("unloaded") ?? []).map((path) => {
+    const pattern = path.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*+/g, ".*")
+    return new RegExp(`^${pattern}(?:/|$)`)
+  })
+  return { root: src ? confined(dir, src) : dir, unloaded }
+}
+
+function* folders(dir: string, deep: boolean): Generator<string> {
+  for (const item of readdirSync(dir, { withFileTypes: true })) {
+    if (!item.isDirectory() || item.name.startsWith(".")) continue
+    const path = join(dir, item.name)
+    yield path
+    if (deep) yield* folders(path, deep)
+  }
+}
+
+// `lib/*` lists the packages directly in a folder, and `lib/**` also those below them.
+function memberFolders(root: string) {
+  const found = new Set<string>()
+  for (const path of manifestTexts(join(root, "workspace.blood")).get("members") ?? []) {
+    const [, start = "", stars] = /^(.*?)\/?(\*\*?)?$/.exec(path)!
+    const dir = confined(root, start)
+    for (const folder of stars ? folders(dir, stars === "**") : [dir])
+      if (regular(join(folder, "package.blood"))) found.add(folder)
+  }
+  return found
+}
+
+/**
+ * The other sources of a project, which can declare the types of an entry. Those in the package of
+ * the entry come first. This needs no compiler, unlike a build.
+ */
+export function otherSources(entry: string): SourceFile[][] {
+  const project = findProject(entry)
+  if (!project) return []
+  function read(dir: string) {
+    const { root, unloaded } = sourceSettings(dir)
+    const files: SourceFile[] = []
+    for (const filename of sourcesIn(root)) {
+      const path = relative(project!.root, filename).split(sep).join("/")
+      const manifest = /^(?:package|workspace)\.blood$/.test(basename(filename))
+      if (filename === entry || manifest || unloaded.some((rule) => rule.test(path))) continue
+      if (regular(filename)) files.push({ filename, source: readFileSync(filename, "utf8") })
+    }
+    return files
+  }
+  const members = project.workspace ? memberFolders(project.root) : new Set<string>()
+  members.delete(project.owner)
+  return [read(project.owner), [...members].flatMap(read)]
 }
 
 function strings(value: unknown): value is string[] {
@@ -141,7 +222,10 @@ function addAdapter(workspace: string, adapter: string) {
 export function stageProject(
   work: string,
   entry: string,
-  source: string,
+  // The sources that the declarations came from, as they were at that time.
+  known: ReadonlyMap<string, string>,
+  // The files that declare types of the entry.
+  used: readonly string[],
   outDir: string,
 ): Project | undefined {
   const project = findProject(entry)
@@ -153,22 +237,16 @@ export function stageProject(
   const files = new Map<string, Buffer>()
   function add(file: string) {
     if (!regular(file)) invalid(`Missing ${file}. Restore the project source and build again.`)
-    files.set(file, file === entry ? Buffer.from(source) : readFileSync(file))
+    const source = known.get(file)
+    files.set(file, source === undefined ? readFileSync(file) : Buffer.from(source))
   }
-  function walk(dir: string) {
-    for (const item of readdirSync(dir, { withFileTypes: true })) {
-      if (item.name.startsWith(".") || item.name === "node_modules") continue
-      const path = join(dir, item.name)
-      if (path === outDir || path === work) continue
-      if (item.isDirectory()) {
-        if (!regular(join(path, "package.blood")) && !regular(join(path, "workspace.blood")))
-          walk(path)
-      } else if (item.name.endsWith(".blood")) add(path)
-    }
-  }
+  const dependencies = new Set([pkg.name])
   for (const member of packages) {
     add(join(member.dir, "package.blood"))
-    walk(member.src)
+    for (const file of sourcesIn(member.src, [outDir, work])) {
+      add(file)
+      if (used.includes(file)) dependencies.add(member.name)
+    }
   }
   if (!files.has(entry))
     invalid(`The entry ${entry} is outside its package sources. Use a file under ${pkg.src}.`)
@@ -204,5 +282,6 @@ export function stageProject(
   }
   writeFileSync(join(cwd, "workspace.blood"), addAdapter(original, name))
   const sourceHash = digest(JSON.stringify([relative(root, entry).split(sep).join("/"), inputs]))
-  return { name, cwd, adapter, dependency: pkg.name, caps: pkg.caps, sources, sourceHash }
+  const { caps } = pkg
+  return { name, cwd, adapter, dependencies: [...dependencies], caps, sources, sourceHash }
 }

@@ -54,7 +54,7 @@ test("build packages offline without changing the original workspace or binding 
     )
   const before = snapshot()
   const built = build({ entry, outDir: join(dir, "native"), release: true, async: ["fahrenheit"] })
-  assert.deepEqual(built.exports, ["fahrenheit"])
+  assert.deepEqual(built.exports, ["fahrenheit", "warmest"])
   assert.ok(built.sources.includes(dependency))
   assert.ok(built.sources.includes(lock))
   assert.ok(built.sources.includes(join(root, "app/src/convert.blood")))
@@ -62,10 +62,16 @@ test("build packages offline without changing the original workspace or binding 
   assert.ok(built.sources.includes(join(root, "workspace.blood")))
   const addon = require(built.binary)
   assert.equal(await addon.fahrenheit(10), 50)
+  const readings = [
+    { station: "Adama", celsius: 24 },
+    { station: "Dire Dawa", celsius: 31, sky: "Cloudy" },
+  ]
+  assert.deepEqual(addon.warmest(readings), readings[1])
   const web = buildWasm({ entry, outDir: join(dir, "web"), release: true })
   assert.deepEqual(web.sources, built.sources)
   const m = await (await import(pathToFileURL(web.esm))).instantiate(readFileSync(web.binary))
   assert.equal(m.fahrenheit(10), 50)
+  assert.deepEqual(m.warmest(readings), readings[1])
   const source = execFileSync(
     process.execPath,
     [

@@ -14,7 +14,7 @@ import { BuildError, compileNative, compileWasm, platformTag } from "./compiler.
 import { renderDeclarations, renderLoaders, renderWasmLoaders } from "./loaders.js"
 import { exportedNames, requiresOwnerThread } from "./types.js"
 import { parseModule } from "./signatures.js"
-import { stageProject } from "./project.js"
+import { otherSources, stageProject } from "./project.js"
 
 import { isNativeTarget, targets, type NativeTarget } from "./targets.js"
 
@@ -95,7 +95,12 @@ function readEntry(options: TypeOptions) {
       cause,
     })
   }
-  const mod = parseModule(source, entry)
+  const sources = new Map([[entry, source]])
+  const mod = parseModule(source, entry, () => {
+    const others = otherSources(entry)
+    for (const file of others.flat()) sources.set(file.filename, file.source)
+    return others
+  })
   const names = exportedNames(mod)
   const asyncNames = new Set(options.async)
   const eligible = mod.functions
@@ -125,7 +130,7 @@ function readEntry(options: TypeOptions) {
           : `Unknown async export '${name}'. Export a free function or a static method without class state.`,
       )
   }
-  return { entry, source, mod, names, asyncNames }
+  return { entry, source, sources, mod, names, asyncNames }
 }
 
 /** Create TypeScript declarations for direct .blood imports without compiling native code. */
@@ -200,7 +205,7 @@ export function collectArtifacts(options: ArtifactOptions): ArtifactResult {
 }
 
 function compile(options: BuildOptions, wasm: boolean): WasmBuildResult {
-  const { entry, source, mod, names, asyncNames } = readEntry(options)
+  const { entry, source, sources: known, mod, names, asyncNames } = readEntry(options)
   const outDir = destination(options.outDir)
   if (options.release !== undefined && typeof options.release !== "boolean") {
     throw new BuildError("ERR_BLOOD_OPTION", "Pass true or false for release.")
@@ -224,7 +229,7 @@ function compile(options: BuildOptions, wasm: boolean): WasmBuildResult {
   const loaders = wasm ? renderWasmLoaders(mod, binary) : renderLoaders(mod, asyncNames, binary)
   let sources = [entry]
   stagePackage(outDir, binary, loaders, (work, stage) => {
-    const project = stageProject(work, entry, source, outDir)
+    const project = stageProject(work, entry, known, mod.files ?? [], outDir)
     if (project) sources = project.sources
     const target = join(stage, binary)
     const release = options.release ?? false

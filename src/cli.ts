@@ -164,9 +164,9 @@ function report(error: unknown) {
 }
 
 // Watch the parent because editors often replace a file with a new inode on save.
-function watchEntry(entry: string, compile: () => void, buildProject: boolean) {
+function watchEntry(entry: string, compile: () => void) {
   const file = resolve(entry)
-  const project = buildProject ? findProject(file) : undefined
+  const project = findProject(file)
   const root = project?.root ?? dirname(file)
   const last = new Map<string, string>()
   function rebuild(changed = file) {
@@ -281,7 +281,7 @@ function main(args: string[]) {
     const result = values.wasm ? buildWasm(options) : build({ ...options, async: values.async })
     console.log(`Built ${result.binary}`)
   }
-  if (values.watch) watchEntry(entry, compile, cmd === "build")
+  if (values.watch) watchEntry(entry, compile)
   else compile()
 }
 

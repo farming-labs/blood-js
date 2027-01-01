@@ -19,7 +19,7 @@ import {
   layouts,
   rules,
 } from "./types.js"
-import { listHelper, listType, open, variant, type ListContext } from "./lists.js"
+import { listHelper, listType, open, variant, type ListContext, type Names } from "./lists.js"
 import { addState, keyOf, storeHelpers } from "./stores.js"
 
 type Imports = Map<string, string>
@@ -35,7 +35,7 @@ function wireType({ type, element }: Leaf) {
 function wrapper(
   fn: Binding,
   index: number,
-  namespace: string,
+  { namespace, path, prefix }: Names,
   imports: Imports,
   callbacks: Imports,
   codec: (value: Shape, decode: boolean) => string,
@@ -43,8 +43,6 @@ function wrapper(
   shared: boolean,
   snapshots?: Set<Numeric>,
 ): string {
-  // Blood resolves locals before namespace-qualified names.
-  const prefix = namespace.startsWith("bj_") ? "js_" : "bj_"
   const params: string[] = []
   const prelude: string[] = []
   let serial = 0
@@ -71,8 +69,7 @@ function wrapper(
       params.push(tag + ": u32")
       const arms = value.variants.map((arm, i) => {
         const start = prelude.length
-        const construct =
-          (value.option ? "" : namespace + "." + value.name) + "." + variant(arm, input)
+        const construct = (value.option ? "" : path(value.name)) + "." + variant(arm, input)
         const body = prelude.splice(start)
         const last = i === value.variants.length - 1
         if (last) body.unshift(`assert ${tag} == ${i}u32`)
@@ -82,7 +79,7 @@ function wrapper(
       const match = `match ${tag} { ${arms.join(", ")} }`
       if (!value.option) return match
       const option = local("optional")
-      prelude.push(`let ${option}: ${listType(value, namespace)} = ${match}`)
+      prelude.push(`let ${option}: ${listType(value, path)} = ${match}`)
       return option
     }
     if (value.kind !== "leaf") {
@@ -93,7 +90,7 @@ function wrapper(
       const literal =
         value.kind === "tuple"
           ? `(${fields.join(", ")})`
-          : `${namespace}.${value.name} { ${fields.join(", ")} }`
+          : `${path(value.name!)} { ${fields.join(", ")} }`
       if (required.length === value.fields.length) return literal
       // Let Blood fill in every default, then replace those that JavaScript passed.
       const record = local("record")
@@ -136,7 +133,7 @@ function wrapper(
       const expression = input(present(value))
       const option = local("optional")
       prelude.push(
-        `let ${option}: ${listType(value, namespace)} = if ${given} { .Some(${expression}) } else { .None }`,
+        `let ${option}: ${listType(value, path)} = if ${given} { .Some(${expression}) } else { .None }`,
       )
       return option
     }
@@ -164,21 +161,21 @@ function wrapper(
         expression = `blood_js_take_${snapshot}(${arg}, mut ${handle})`
       } else expression = `${arg}.to_vec()`
     }
-    if (value.view) return `${namespace}.${value.view} { bytes: ${expression} }`
-    if (value.encoding === "path") return `${namespace}.FilePath { text: ${expression} }`
-    if (value.encoding === "utf16") return `${namespace}.UTF16String { units: ${expression} }`
-    if (value.encoding === "latin1") return `${namespace}.Latin1String { bytes: ${expression} }`
+    if (value.view) return `${path(value.view)} { bytes: ${expression} }`
+    if (value.encoding === "path") return `${path("FilePath")} { text: ${expression} }`
+    if (value.encoding === "utf16") return `${path("UTF16String")} { units: ${expression} }`
+    if (value.encoding === "latin1") return `${path("Latin1String")} { bytes: ${expression} }`
     return expression
   }
 
   // The value that a single number stands for.
   function typed({ reference, opaque, date, enumeration, refined }: Leaf, raw: string) {
-    if (reference) return `${namespace}.JSReference { slot: ${raw} }`
-    if (opaque) return `${namespace}.${opaque} { slot: ${raw} }`
-    if (date) return `${namespace}.JSDate { milliseconds: ${raw} }`
-    if (refined) return `${namespace}.${refined.name}(${raw})`
+    if (reference) return `${path("JSReference")} { slot: ${raw} }`
+    if (opaque) return `${path(opaque)} { slot: ${raw} }`
+    if (date) return `${path("JSDate")} { milliseconds: ${raw} }`
+    if (refined) return `${path(refined.name)}(${raw})`
     if (!enumeration) return raw
-    const name = namespace + "." + enumeration.name
+    const name = path(enumeration.name)
     const variants = enumeration.variants.map((variant, i) => `${i} => ${name}.${variant}`)
     return `match ${raw} { ${variants.join(", ")}, _ => { assert false; ${name}.${enumeration.variants[0]} } }`
   }
@@ -214,7 +211,7 @@ function wrapper(
   // Take the state out of its store for the call and put it back afterwards.
   function lend(loan: Loan, body: string, otherwise: string) {
     const { type, handle, state, shown, item, peers } = loan
-    const source = `${namespace}.${type.name}`
+    const source = path(type.name)
     const option = `Option<${source}>`
     const place = `${stores.get(type.name)}, ${keyOf(type.name)}, ${handle}`
     const take = `blood_js_take<${source}>(${place})`
@@ -252,7 +249,7 @@ function wrapper(
     const content = unboxed(value)
     if (content) {
       const item = local("content")
-      return `let ${item} = ${open(content, expression, namespace)}\n${emit(content, item, slot)}`
+      return `let ${item} = ${open(content, expression, path)}\n${emit(content, item, slot)}`
     }
     const source = owning(value) ? "move " + expression : expression
     if (value.kind === "tagged") {
@@ -319,7 +316,7 @@ function wrapper(
 
   function wireValue(value: Shape, expr: string): string {
     const content = unboxed(value)
-    if (content) return wireValue(content, open(content, expr, namespace))
+    if (content) return wireValue(content, open(content, expr, path))
     if (value.kind === "leaf" && value.instance) return keep(value.instance, expr)
     if (value.kind === "leaf" && value.encoded) return `${codec(value.encoded, false)}(${expr})`
     if (value.kind === "leaf" && value.date) return expr + ".milliseconds"
@@ -330,7 +327,7 @@ function wrapper(
   }
 
   function keep({ name, optional }: ClassType, value: string) {
-    const add = (state: string) => addState(namespace, name, stores.get(name)!, state)
+    const add = (state: string) => addState(path(name), name, stores.get(name)!, state)
     if (!optional) return add(value)
     const state = local("state")
     return `if move ${value} is .Some(${state}) { ${add(state)} } else { 0u64 }`
@@ -366,7 +363,7 @@ function wrapper(
       const { present, body } = given(() => input(value))
       const id = local("value")
       prelude.push(
-        `let ${id}: ${listType(value, namespace)} = if ${present} {\n${body}\n} else { ${fallback} }`,
+        `let ${id}: ${listType(value, path)} = if ${present} {\n${body}\n} else { ${fallback} }`,
       )
       args.push((move ? "move " : "") + id)
     }
@@ -433,7 +430,7 @@ ${emit(fn.result, result)}
 export function renderBridge(
   mod: BloodModule,
   wasm = false,
-  project?: { name: string; dependency: string; caps: string[] },
+  project?: { name: string; dependencies: string[]; caps: string[] },
   asyncNames?: ReadonlySet<string>,
 ): { manifest: string; bridge: string } {
   const imports: Imports = new Map()
@@ -442,8 +439,13 @@ export function renderBridge(
   const snapshots = new Set<Numeric>()
   const owners = classes(mod)
   const shared = !wasm && owners.some((type) => type.portable)
+  const { namespace, wrappers: outside = {} } = mod
+  const path = (name: string) =>
+    outside[name] ?? (name.includes(".") ? name : `${namespace}.${name}`)
   const context: ListContext = {
-    namespace: mod.namespace,
+    namespace,
+    path,
+    prefix: namespace.startsWith("bj_") ? "js_" : "bj_",
     owners: owners.map((type) => nameOf(type, true)),
     shared,
     recursive(value, decode) {
@@ -463,7 +465,7 @@ export function renderBridge(
     return known.name
   }
   function codec(value: Shape, decode: boolean) {
-    const key = (decode ? "read" : "write") + listType(value, mod.namespace)
+    const key = (decode ? "read" : "write") + listType(value, path)
     return helper(key, "blood_js_list_" + lists.size, value, decode)
   }
   const wrappers = mod.functions.map((fn, i) => {
@@ -472,7 +474,7 @@ export function renderBridge(
     return wrapper(
       bound,
       i,
-      mod.namespace,
+      context,
       imports,
       callbacks,
       codec,
@@ -482,14 +484,14 @@ export function renderBridge(
     )
   })
   const symbols = mod.functions.map((_, i) => `bj_fn_${i}`)
-  const sections = [`namespace ${mod.namespace}.blood_js_bridge`]
+  const sections = [`namespace ${namespace}.blood_js_bridge`]
   if (shared) {
     symbols.push("bj_pause")
     sections.push('priv extern service BloodJsThread {\n    fn pause() = "bj_pause"\n}')
   }
   if (owners.length) sections.push(storeHelpers(shared))
   for (const type of owners) {
-    const state = `${mod.namespace}.${nameOf(type, true)}`
+    const state = path(nameOf(type, true))
     const key = keyOf(nameOf(type, true))
     const create = type.portable && !wasm ? "try_box_new_shared" : "try_box_new"
     const drop = `blood_js_drop<${state}>(store, ${key}, id)`
@@ -515,7 +517,7 @@ pub fn drop_${type.name}(store: u64, id: u64) -> bool {
     symbols.push("bj_rule_" + type.name)
     wrappers.push(`@export("bj_rule_${type.name}")
 pub fn rule_${type.name}(value: ${type.base}) -> bool {
-    ${mod.namespace}.${nameOf(type, true)}.check(value) is .Some(_)
+    ${path(nameOf(type, true))}.check(value) is .Some(_)
 }`)
   }
   for (const element of snapshots) {
@@ -578,9 +580,10 @@ pub fn blood_js_drop_${element}(owner: u64) -> bool {
       : ""
   const standaloneCaps = mod.functions.some((fn) => fn.tasks) ? ["Scheduler"] : []
   const caps = "[" + (project?.caps ?? standaloneCaps).map((c) => "." + c).join(", ") + "]"
-  const deps = project
-    ? `\n    deps: [Dep { name: ${JSON.stringify(project.dependency)}, caps: ${caps} }]`
-    : ""
+  const packages = (project?.dependencies ?? []).map(
+    (name) => `Dep { name: ${JSON.stringify(name)}, caps: ${caps} }`,
+  )
+  const deps = project ? `\n    deps: [${packages.join(", ")}]` : ""
   return {
     manifest: `Package {
     name: ${JSON.stringify(project?.name ?? mod.namespace)}
