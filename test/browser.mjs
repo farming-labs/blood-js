@@ -63,6 +63,7 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
     "instances",
     "search",
     "defaults",
+    "errors",
   ].map((name) =>
     readFileSync(new URL(`../examples/${name}.blood`, import.meta.url), "utf8")
       .replace(/^namespace \w+\s*/, "")
@@ -88,6 +89,11 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
       api.divide(1, 0)
     } catch (e) {
       errors.push(e.code)
+    }
+    try {
+      api.reserve(3, 5)
+    } catch (e) {
+      errors.push(e.code, e.value, e.message)
     }
     const values = Float64Array.of(0, 1.25, -7.5, 0)
     const record = api.echo({
@@ -167,7 +173,13 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
     identity: true,
     n: 42,
     current: 42,
-    errors: ["ERR_BLOOD_DISPOSED", "ERR_BLOOD_RESULT"],
+    errors: [
+      "ERR_BLOOD_DISPOSED",
+      "ERR_BLOOD_RESULT",
+      "OutOfStock",
+      { left: 3 },
+      "Only 3 items are left.",
+    ],
     events: [-1, 3],
     twice: 42,
     ratio: 42,

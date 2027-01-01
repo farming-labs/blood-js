@@ -746,7 +746,10 @@ export async function instantiateModule(
   runtime = instance.exports as unknown as Runtime
   runtime.__wasm_call_ctors?.()
 
-  function wrap({ name, params, result: ret, error: fallible, member }: Binding, index: number) {
+  function wrap(
+    { name, params, result: ret, error: fallible, fault, member }: Binding,
+    index: number,
+  ) {
     const symbol = `bj_fn_${index}` as const
     const mutates = params.some((p) => p.mutable)
     const required = params.findLastIndex((p) => !p.fallback) + 1
@@ -755,7 +758,7 @@ export async function instantiateModule(
     const direct =
       ret.kind === "leaf" && !ret.optional && ret.type !== "str" && ret.type !== "array"
     const contexts: bigint[] = []
-    function reader(spec: Shape): () => unknown {
+    function reader(spec: Shape, returned = false): () => unknown {
       if (spec.kind === "tagged") {
         const i = contexts.length
         contexts.push(BigInt(i))
@@ -782,7 +785,7 @@ export async function instantiateModule(
           : () => Object.fromEntries(fields.map(([k, read]) => [k, read()]))
       }
       const i = contexts.length
-      if (!direct) contexts.push(BigInt(i))
+      if (!returned) contexts.push(BigInt(i))
       if (spec.list)
         return () =>
           outputs[i] === null ? null : decodeList(outputs[i] as Uint8Array, spec, handles!)
@@ -796,8 +799,9 @@ export async function instantiateModule(
         ? () => lookup(handles!, outputs[i] as bigint, spec.opaque)
         : () => result(outputs[i], spec)
     }
-    const read = reader(ret)
+    const read = reader(ret, direct)
     if (fallible) contexts.push(0n)
+    const problem = fault ? reader(fault) : () => ({ tag: "ERR_BLOOD_RESULT" })
     function run(held: Hold[], receiver: Receiver, values: unknown[]) {
       const inputs: Scalar[] = []
       if (receiver) {
@@ -902,8 +906,10 @@ export async function instantiateModule(
         reply = undefined
       }
       try {
-        if (failure !== undefined)
-          throw Object.assign(new Error(failure), { code: "ERR_BLOOD_RESULT" })
+        if (failure !== undefined) {
+          const { tag: code, ...rest } = problem() as { tag: string; value?: unknown }
+          throw Object.assign(new Error(failure), { code, ...rest })
+        }
         return read()
       } finally {
         handles = undefined

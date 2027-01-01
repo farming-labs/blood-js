@@ -183,7 +183,10 @@ export interface BloodFunction {
   tasks?: boolean
   params: Parameter[]
   result: BloodType
-  error?: "result" | "fails"
+  // `Result<T, str>`, a `Result` with another error type, or a `fails` clause.
+  error?: "result" | "typed" | "fails"
+  // An enum with `@js error`, which names its variant in the `code` of the thrown error.
+  fault?: TaggedType
   member?: Member
 }
 
@@ -245,7 +248,8 @@ export interface Binding {
     fallback?: true | string
   }[]
   result: Shape
-  error?: "result" | "fails"
+  error?: BloodFunction["error"]
+  fault?: Shape
   member?: Member
 }
 
@@ -357,6 +361,7 @@ export function binding(fn: BloodFunction): Binding {
     name: fn.name,
     ...(fn.member && { member: fn.member }),
     ...(fn.error && { error: fn.error }),
+    ...(fn.fault && { fault: shape(fn.fault) }),
     ...(fn.bloodName && { bloodName: fn.bloodName }),
     ...(fn.typeArgs && { typeArgs: fn.typeArgs }),
     ...(fn.constant && { constant: true }),

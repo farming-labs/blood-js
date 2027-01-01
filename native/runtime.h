@@ -583,12 +583,26 @@ static inline napi_value bj_make_array(napi_env env, bj_bytes x, napi_typedarray
     return result;
 }
 
-static inline napi_value bj_throw_result(napi_env env, bj_bytes x) {
-    napi_value code, message = bj_make_str(env, x), error;
-    if (!message || !bj_ok(env, napi_create_string_utf8(env, "ERR_BLOOD_RESULT", NAPI_AUTO_LENGTH, &code)) ||
-        !bj_ok(env, napi_create_error(env, code, message, &error))) return NULL;
+static inline napi_value bj_throw_coded(napi_env env, bj_bytes x, napi_value code, napi_value value) {
+    napi_value message = bj_make_str(env, x), error;
+    if (!message || !bj_ok(env, napi_create_error(env, code, message, &error)) ||
+        (value && !bj_ok(env, napi_set_named_property(env, error, "value", value)))) return NULL;
     napi_throw(env, error);
     return NULL;
+}
+
+static inline napi_value bj_throw_result(napi_env env, bj_bytes x) {
+    napi_value code;
+    if (!bj_ok(env, napi_create_string_utf8(env, "ERR_BLOOD_RESULT", NAPI_AUTO_LENGTH, &code))) return NULL;
+    return bj_throw_coded(env, x, code, NULL);
+}
+
+// The name of the variant is the code, and its data is the value of the error.
+static inline napi_value bj_throw_fault(napi_env env, bj_bytes x, uint32_t index, const char *const *names,
+                                        uint32_t count, const bool *has_value, napi_value value) {
+    napi_value code = bj_make_enum(env, index, names, count);
+    if (!code || (has_value[index] && !value)) return NULL;
+    return bj_throw_coded(env, x, code, value);
 }
 
 static inline bool bj_group(napi_env env, napi_value value, const char *name, int arity) {

@@ -233,7 +233,11 @@ function completeResults(mod: BloodModule): BloodModule {
   for (const fn of mod.functions) for (const param of fn.params) defaults(param.type)
   return {
     ...mod,
-    functions: mod.functions.map((fn) => ({ ...fn, result: complete(fn.result) })),
+    functions: mod.functions.map((fn) => ({
+      ...fn,
+      result: complete(fn.result),
+      ...(fn.fault && { fault: complete(fn.fault) }),
+    })),
   }
 }
 
@@ -290,7 +294,10 @@ function documentation(fn: BloodFunction, indent = "") {
   for (const { name, type, mutable } of fn.params)
     if (mutable || (typeof type === "object" && type.kind === "class" && type.mutable))
       notes.push(`Mutates ${name} in place.`)
-  return comment(insertBeforeTags(fn.docs ?? [], notes), indent)
+  const docs = insertBeforeTags(fn.docs ?? [], notes)
+  if (fn.fault && !docs.some((line) => /^@throws\b/.test(line)))
+    docs.push(`@throws {${fn.fault.name}}`)
+  return comment(docs, indent)
 }
 
 function signature(fn: BloodFunction, async = false) {
@@ -353,7 +360,8 @@ function declarations(mod: BloodModule, wasm = false, asyncNames?: ReadonlySet<s
       "JSReference",
       "declare const $reference: unique symbol\nexport interface JSReference<T = unknown> { readonly [$reference]: T }\n",
     )
-  function collect(type: BloodType) {
+  // An error names its variant in `code` instead of `tag`.
+  function collect(type: BloodType, key: "tag" | "code" = "tag") {
     if (typeof type === "string" && type.includes("std.json.Value"))
       types.set(
         "$JsonValue",
@@ -369,7 +377,7 @@ function declarations(mod: BloodModule, wasm = false, asyncNames?: ReadonlySet<s
       const cases = type.variants.map(({ name, named, fields }) => {
         const label = JSON.stringify(name)
         if (!fields.length) {
-          const text = type.union ? "null" : `{ tag: ${label}; value?: never }`
+          const text = type.union ? "null" : `{ ${key}: ${label}; value?: never }`
           return { name, label: type.union ? "null" : label, text }
         }
         for (const field of fields) collect(field.type)
@@ -386,11 +394,12 @@ function declarations(mod: BloodModule, wasm = false, asyncNames?: ReadonlySet<s
             : "[" + values.join(", ") + "]"
         return type.union
           ? { name, label: data, text: data }
-          : { name, label, text: `{ tag: ${label}; value: ${data} }` }
+          : { name, label, text: `{ ${key}: ${label}; value: ${data} }` }
       })
+      const union = cases.map((c) => c.text).join(" | ")
       types.set(
         type.name,
-        `${typeComment(mod, type.name, cases)}export type ${type.name} = ${cases.map((c) => c.text).join(" | ")}\n`,
+        `${typeComment(mod, type.name, cases)}export type ${type.name} = ${key === "code" ? `globalThis.Error & (${union})` : union}\n`,
       )
       return
     }
@@ -424,6 +433,7 @@ function declarations(mod: BloodModule, wasm = false, asyncNames?: ReadonlySet<s
   for (const fn of mod.functions) {
     fn.params.forEach((p) => collect(p.type))
     collect(fn.result)
+    if (fn.fault) collect(fn.fault, "code")
   }
   for (const type of classes(mod)) {
     const { name: owner } = type

@@ -371,10 +371,20 @@ function renderFunction(
     if (bytes) cleanup.push(`free(${ref}.bytes.data);`)
     return ref
   }
+  // Name the variant of a tagged value and convert its data.
+  function tagged({ variants }: Extract<Shape, { kind: "tagged" }>) {
+    const tag = slot(false) + ".u32"
+    const names = strings(variants.map((v) => v.name))
+    const flags = variants.map((v) => v.payload !== null)
+    const selected = variants
+      .map((v, i) => (v.payload ? `${tag} == ${i} ? ${output(v.payload)} : ` : ""))
+      .join("")
+    return `${tag}, ${names}, ${flags.length}, (const bool[]){${flags.join(", ")}}, ${selected}NULL`
+  }
   function output(value: Shape, root = false): string {
     if (value.kind === "tagged") {
-      const tag = slot(false) + ".u32"
       if (value.union) {
+        const tag = slot(false) + ".u32"
         const selected = value.variants
           .map(
             (v, i) => `${tag} == ${i} ? ${v.payload ? output(v.payload) : "bj_make_null(env)"} : `,
@@ -382,12 +392,7 @@ function renderFunction(
           .join("")
         return selected + "bj_bad_variant(env)"
       }
-      const names = strings(value.variants.map((v) => v.name))
-      const flags = value.variants.map((v) => v.payload !== null)
-      const selected = value.variants
-        .map((v, i) => (v.payload ? `${tag} == ${i} ? ${output(v.payload)} : ` : ""))
-        .join("")
-      return `bj_tagged_result(env, ${tag}, ${names}, ${flags.length}, (const bool[]){${flags.join(", ")}}, ${selected}NULL)`
+      return `bj_tagged_result(env, ${tagged(value)})`
     }
     if (value.kind !== "leaf") {
       const values = value.fields.map((f) => output(f.value))
@@ -463,7 +468,11 @@ function renderFunction(
   if (iterator) convert = `bj_step_result(env, ${convert})`
   if (fn.error) {
     const error = slot(true)
-    convert = `${error}.missing ? bj_throw_result(env, ${error}.bytes) : ${convert}`
+    const thrown =
+      fn.fault?.kind === "tagged"
+        ? `bj_throw_fault(env, ${error}.bytes, ${tagged(fn.fault)})`
+        : `bj_throw_result(env, ${error}.bytes)`
+    convert = `${error}.missing ? ${thrown} : ${convert}`
   }
   const invoke = `${directResult ? directResult + " = " : ""}bj_fn_${index}(${args.join(", ")});`
   const argv = `napi_value argv[${count + 1}]${handles.length ? ", " + handles.join(", ") : ""};`

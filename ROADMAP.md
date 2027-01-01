@@ -60,7 +60,8 @@ See the [Vite](test/vite.test.mjs), [optional value](test/option.test.mjs), [Web
 - [x] Convert [maps and sets](examples/collections.blood) to plain objects and `Set` values. [Check](test/collections.test.mjs) special keys, nesting limits and containers that would read as empty.
 - [x] Accept [plain JavaScript unions](examples/unions.blood) and [reject ambiguous variants](test/unions.test.mjs) before compilation.
 - [x] Expose enums with positional or named data as tagged unions in Node, WebAssembly and TypeScript.
-- [x] Convert `Result<T, str>` and a single declared failure type into recoverable JS errors.
+- [x] Convert `Result<T, E>` and a single declared failure type into recoverable JS errors.
+- [x] Give an [error](examples/errors.blood) the name of its Blood variant as `code` and the data as `value`. [Check](test/errors.test.mjs) every kind of result and data, instances, loops, workers and TypeScript.
 - [x] Generate classes with private Blood state, [fallible constructors and factories](examples/constructors.blood), methods, properties and explicit disposal.
 - [x] Return [instances of other classes](examples/instances.blood) from functions, methods, iterators and workers. [Check](test/instances.test.mjs) missing values, failures, separate environments and released state.
 - [x] Pass [instances](examples/instances.blood) to functions, methods, constructors and workers. [Check](test/instance-arguments.test.mjs) shared and changed instances, wrong values, overlapping calls, traps and garbage collection.

@@ -301,6 +301,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
   const portable = new Set<string>()
   const classNames = new Set<string>()
   const unions = new Map<string, number>()
+  const errors = new Map<string, number>()
   const enumExports = new Map<string, { start: number; numeric: boolean }>()
   const definitions = new Map<string, { kind: "record" | "enum"; body: Token }>()
   const unused = new Set(comments.filter(directive))
@@ -342,6 +343,10 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         if (kind !== "enum" || marker !== "union")
           fail(body.start, "Use `@js union` on a public enum with distinct JavaScript types.")
         unions.set(id, body.start)
+      } else if (marker === "error" || marker.startsWith("error ")) {
+        if (kind !== "enum" || marker !== "error")
+          fail(body.start, "Use `@js error` on a public enum that implements Show.")
+        errors.set(id, body.start)
       } else if (marker === "enum" || marker.startsWith("enum ")) {
         if (kind !== "enum" || (marker !== "enum" && marker !== "enum number"))
           fail(body.start, "Use `@js enum` or `@js enum number` on a public fieldless enum.")
@@ -377,7 +382,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         fail(
           lines[0]!.start,
           kind === "enum"
-            ? `Replace ${given} on an enum. Use \`@js union\`, \`@js enum\` or \`@js enum number\`.`
+            ? `Replace ${given} on an enum. Use \`@js union\`, \`@js enum\`, \`@js enum number\` or \`@js error\`.`
             : `Replace ${given} on a struct. Use \`@js class\`, \`@js portable\`, \`@js external\` or \`@js external portable\` for a class, or the setting of a wrapper such as \`@js date\`.`,
         )
       }
@@ -471,11 +476,18 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     )
       classNames.add(tokens[i + 2]!.text)
   }
-  function named(id: string, start: number): NamedType {
+  function named(id: string, start: number): NamedType
+  function named(id: string, start: number, thrown: true): TaggedType
+  function named(id: string, start: number, thrown = false): NamedType {
     if (classNames.has(id))
       fail(
         start,
         `'${id}' is a class. Use it as a whole parameter or result, alone or in an Option. Use a separate record for plain data.`,
+      )
+    if (errors.has(id) && !thrown)
+      fail(
+        start,
+        `'${id}' is an error. Use it only in \`Result<T, ${id}>\` or \`fails { ${id} }\`. Use a separate enum for plain data.`,
       )
     const known = cache.get(id)
     if (known) return known
@@ -552,7 +564,8 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         }
         return { kind: "tagged", name: id, variants, union }
       }
-      if (variants.some((v) => v.fields.length)) return { kind: "tagged", name: id, variants }
+      if (thrown || variants.some((v) => v.fields.length))
+        return { kind: "tagged", name: id, variants }
       return def.kind === "enum"
         ? {
             kind: "enum",
@@ -1048,11 +1061,14 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         "Keep constructors and properties synchronous. Mark each class that a worker uses or returns with `@js portable`.",
       )
     let failure: BloodFunction["error"]
+    let fault: string | undefined
     if (resultType) {
       expect(",")
-      if (type("return") !== "str") error("Use `str` for the error type in `Result<T, str>`.")
+      if (definitions.has(peek() ?? "")) fault = tokens[cursor++]!.text
+      else if (type("return") !== "str")
+        error("Use `str` or a public type with Show as the error of this Result.")
       expect(">")
-      failure = "result"
+      failure = fault ? "typed" : "result"
     }
     if (tasks) {
       const hint = "Declare only `needs { std.tasks.Tasks }` on an `@js async tasks` export."
@@ -1069,7 +1085,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       const row = tokens[cursor]
       if (failure || row?.text !== "{") error("Use one declared fails type or a Result, not both.")
       expect("{")
-      const fault = inside(row!, () => {
+      fault = inside(row!, () => {
         const id = peek()
         cursor++
         return peek() === undefined ? id : undefined
@@ -1118,6 +1134,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       params,
       result,
       ...(failure && { error: failure }),
+      ...(fault && errors.has(fault) && { fault: named(fault, start, true) }),
       ...(member && { member }),
     })
   }
@@ -1151,6 +1168,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       )
   }
   for (const [id, start] of unions) named(id, start)
+  for (const [id, start] of errors) named(id, start, true)
   const enums: EnumType[] = []
   for (const [id, { start }] of enumExports) {
     if (

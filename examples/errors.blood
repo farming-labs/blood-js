@@ -1,0 +1,32 @@
+namespace errors
+
+/// Why an order is refused.
+/// @js error
+pub enum OrderError {
+    /// The order has no items.
+    Empty,
+    /// The order has more items than the stock.
+    OutOfStock { left: u32 },
+}
+
+impl Show for OrderError {
+    fn show(error: OrderError, mut out: str) {
+        match error {
+            .Empty => out.push("Order at least one item."),
+            .OutOfStock { left: n } => out.push("Only $n items are left."),
+        }
+    }
+}
+
+/// Take items from the stock and return how many are left.
+pub fn reserve(stock: u32, count: u32) -> u32 fails { OrderError } {
+    if count == 0 { fail .Empty }
+    if count > stock { fail .OutOfStock { left: stock } }
+    stock - count
+}
+
+/// Return the price of an order in cents.
+pub fn total(price: u32, count: u32) -> Result<u32, OrderError> {
+    if count == 0 { return .Err(.Empty) }
+    .Ok(price * count)
+}

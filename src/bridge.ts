@@ -369,11 +369,12 @@ ${emit(fn.result, result)}
   if (fn.error) {
     const ctx = context()
     imports.set("failure", "context: u64, data: [u8]")
-    const message = fn.error === "fails" ? '"$problem"' : "problem"
+    const message = fn.error === "result" ? "problem" : '"$problem"'
+    const details = fn.fault ? "\n" + emit(fn.fault, "problem") : ""
     body = `match ${branches ? `(${call})` : call} {
     .Ok(${unit ? "_" : result}) => { ${success} },
     .Err(problem) => {
-        provide { BloodJsOutput } { BloodJsOutput.failure(${ctx}, ${message}) }
+        provide { BloodJsOutput } { BloodJsOutput.failure(${ctx}, ${message})${details} }
         ${nativeReturn ? zero(nativeReturn) : "()"}
     }
 }`

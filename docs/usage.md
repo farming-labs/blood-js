@@ -166,7 +166,7 @@ Use one namespace per standalone file. The binding generator exposes explicit to
 | Enum with data                         | Union                | Tagged by default. Use `@js union` for distinct JavaScript types         |
 | Tuple                                  | Tuple                | Array with matching length, order and types                              |
 | [Class](#keep-state-in-blood)          | Instance             | A whole parameter or result. `Option<T>` adds `null`                     |
-| `Result<T, str>`                       | `T`                  | An error throws or rejects with `ERR_BLOOD_RESULT`                       |
+| `Result<T, E>`, `fails { E }`          | `T`                  | A failure throws or rejects. [Give it a code](#give-each-failure-a-code) |
 | `()`                                   | `undefined`          | Return only                                                              |
 
 Wrong arity or type throws a `TypeError`. Out-of-range values throw a `RangeError`. Native traps surface as `ERR_BLOOD_TRAP`. Async functions reject the Promise for these failures. The next call can still succeed.
@@ -359,7 +359,43 @@ console.log(summarize({ tag: "Update", value: reading })) // { tag: "Message", v
 
 By default, if any variant carries data, pass an object with its exact `tag`. For `Message(str)`, pass a string as `value`. For `Sample(u64, f64)`, pass a tuple such as `[1n, 24.5]`. Named fields use an object, as in `{ tag: "Batch", value: { label: "A", values: Int16Array.of(1, 2) } }`. Omit `value` for `{ tag: "Idle" }`. TypeScript narrows `value` when you check `tag`. Recursive declarations and borrowed payloads are unsupported.
 
-Both `Result<T, str>` and a single `fails { Fault }` declaration propagate a JavaScript error. Declare `Fault` as a public struct or enum implementing `Show`. A declared error leaves a WebAssembly instance usable. A trap closes that instance.
+### Give each failure a code
+
+Return `Result<T, str>` to throw the text as the message of an error. Its `code` is always `ERR_BLOOD_RESULT`. To let JavaScript tell failures apart, put `/// @js error` above a public enum and fail with one of its variants, as in [errors.blood](../examples/errors.blood).
+
+```blood
+/// Why an order is refused.
+/// @js error
+pub enum OrderError {
+    /// The order has no items.
+    Empty,
+    /// The order has more items than the stock.
+    OutOfStock { left: u32 },
+}
+
+pub fn reserve(stock: u32, count: u32) -> u32 fails { OrderError } {
+    if count == 0 { fail .Empty }
+    if count > stock { fail .OutOfStock { left: stock } }
+    stock - count
+}
+```
+
+```js
+import { reserve } from "./examples/errors.blood"
+
+try {
+  reserve(3, 5)
+} catch (error) {
+  console.log(error.code, error.value) // OutOfStock { left: 3 }
+  console.log(error.message) // Only 3 items are left.
+}
+```
+
+The `code` is the name of the variant. The `value` holds its data, in the same form as the `value` of a tagged union. Blood's `Show` writes the message, so implement it for your own words or derive it. `Result<T, OrderError>` throws the same error as `fails { OrderError }`. Functions, methods, constructors and iterators can fail this way, and an async call rejects.
+
+TypeScript does not know what a function throws. The declarations export `OrderError` and name it in a `@throws` tag. Write `const { code, value } = error as OrderError` in the `catch` block, and a check of `code` narrows `value`.
+
+Without the marker, a public struct or enum with `Show` is still a valid error type and keeps the code `ERR_BLOOD_RESULT`. With it, an enum cannot be a parameter or part of a result. Either failure leaves a WebAssembly instance usable. A trap closes that instance.
 
 ### Call JavaScript from Blood
 
