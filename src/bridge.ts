@@ -23,6 +23,7 @@ import {
 } from "./types.js"
 import { listHelper, listType, open, variant, type ListContext, type Names } from "./lists.js"
 import { addState, keyOf, storeHelpers } from "./stores.js"
+import { systemHelper, systemHelpers } from "./errors.js"
 
 type Imports = Map<string, string>
 
@@ -390,8 +391,17 @@ ${emit(fn.result, result)}
   if (fn.error) {
     const ctx = context()
     imports.set("failure", "context: u64, data: [u8]")
-    const message = fn.error === "result" ? "problem" : '"$problem"'
-    const details = fn.fault ? "\n" + emit(fn.fault, "problem") : ""
+    const message =
+      fn.error === "result"
+        ? "problem"
+        : fn.system === "std.os.Errno"
+          ? "problem.message()"
+          : '"$problem"'
+    let details = ""
+    if (fn.system) {
+      const known = local("known")
+      details = `\nlet ${known} = ${systemHelper(fn.system)}(problem)\n${emit(fn.fault!, known)}`
+    } else if (fn.fault) details = "\n" + emit(fn.fault, "problem")
     body = `match ${branches ? `(${call})` : call} {
     .Ok(${unit ? "_" : result}) => { ${success} },
     .Err(problem) => {
@@ -492,6 +502,7 @@ export function renderBridge(
     symbols.push("bj_pause")
     sections.push('priv extern service BloodJsThread {\n    fn pause() = "bj_pause"\n}')
   }
+  sections.push(...systemHelpers(new Set(mod.functions.flatMap((fn) => fn.system ?? []))))
   if (owners.length) sections.push(storeHelpers(shared))
   for (const type of owners) {
     const state = path(nameOf(type, true))

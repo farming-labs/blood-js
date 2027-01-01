@@ -648,6 +648,8 @@ TypeScript does not know what a function throws. The declarations export `OrderE
 
 Without the marker, a public struct or enum with `Show` is still a valid error type and keeps the code `ERR_BLOOD_RESULT`. So are the errors of Blood's library and of other packages, such as `std.json.Bad`. An enum with the marker cannot be a parameter or part of a result. Either failure leaves a WebAssembly instance usable. A trap closes that instance.
 
+The errors of the system have the code that Node uses for the same failure. A `std.sys.IoError` for a missing file arrives with the `code` `ENOENT` and its `path`, as from `node:fs`. A `std.sys.DnsError` has a `hostname`, and a `std.os.Errno` only the code. A failure that Blood cannot name keeps `ERR_BLOOD_RESULT`. In TypeScript, use `error as NodeJS.ErrnoException`.
+
 ### Call JavaScript from Blood
 
 [callbacks.blood](../examples/callbacks.blood) takes a borrowed function such as `transform: i32 -> i32`.
@@ -743,7 +745,11 @@ pub fn count_lines(file: FilePath) -> u32 needs { std.sys.Fs } fails { std.sys.I
 import { countLines } from "./examples/files.blood"
 
 console.log(await countLines("LICENSE")) // 21
-await countLines("none.txt") // throws "none.txt: No such file or directory"
+try {
+  await countLines("none.txt")
+} catch (error) {
+  console.log(error.code, error.path) // ENOENT none.txt
+}
 ```
 
 | Service                       | Use it for                                             | Capability   |
@@ -765,6 +771,7 @@ A file on its own needs nothing else. A [package](projects.md#resolution-and-per
 
 - A call occupies its thread while it reads, sleeps or waits. Use `@js async` for everything that can take long, so that JavaScript keeps running.
 - `std.sys.Stdio` uses the streams of the process. Its output does not pass through `process.stdout`.
+- A failure has [the code that Node gives it](#give-each-failure-a-code).
 - Provide your own services inside the function. Their layers can use the services from this table.
 - Node handles the signals of the process, so the builder refuses `std.sys.Signals`.
 - WebAssembly has none of these services, and `buildWasm` refuses such a function.

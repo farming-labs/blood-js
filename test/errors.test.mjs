@@ -2,10 +2,11 @@ import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { createRequire } from "node:module"
-import { tmpdir } from "node:os"
+import { constants, tmpdir } from "node:os"
 import { join } from "node:path"
 import test, { after, before } from "node:test"
 import { pathToFileURL } from "node:url"
+import { getSystemErrorName } from "node:util"
 import { build, buildWasm, generateTypes } from "@farming-labs/blood-js"
 import { parseModule } from "../dist/signatures.js"
 
@@ -119,6 +120,32 @@ pub fn reasoned(ok: bool) -> Result<bool, Reason> { if ok { .Ok(true) } else { .
 pub fn decoded(text: str) -> i64 fails { std.json.Bad } { std.json.decode<i64>(text)? }
 pub fn added(a: u32, b: u32) -> u32 fails { std.Overflow, } { a.checked_add(b)? }
 pub fn found(at: u64) -> Result<u64, Malformed> { if at > 3 { .Err(Malformed { at }) } else { .Ok(at) } }
+// The errors of the system get the codes of Node.
+pub fn read(kind: u32) -> Result<u32, std.sys.IoError> {
+    let kinds: Vec<std.sys.IoKind> = [
+        .NotFound, .Denied, .NotPermitted, .Exists, .NotDir, .IsDir, .NotEmpty, .Invalid, .TimedOut,
+        .WouldBlock, .BrokenPipe, .UnexpectedEof, .Other { code: std.os.ENOSPC }, .Other { code: 9999 },
+    ]
+    if kind.to_u64() == kinds.len() { return .Ok(kind) }
+    .Err(std.sys.io(kinds[kind.to_u64()], "ሰላም.txt"))
+}
+pub fn resolve(kind: u32) -> u32 fails { std.sys.DnsError } {
+    let host = "a.example"
+    match kind {
+        0 => fail .NotFound { host },
+        1 => fail .InvalidHost { host },
+        2 => fail .TemporaryFailure { host },
+        3 => fail .ServerFailure { host },
+        4 => fail .OutOfMemory { host },
+        5 => fail .Platform { host, code: 7 },
+        _ => kind,
+    }
+}
+pub fn listen(kind: u32) -> u32 fails { std.os.Errno } {
+    let codes = [std.os.EADDRINUSE, std.os.ECONNREFUSED, 9999]
+    if kind == 3 { return kind }
+    fail std.os.Errno { code: codes[kind.to_u64()] }
+}
 pub fn texted(ok: bool) -> Result<bool, str> { if ok { .Ok(true) } else { .Err(r#""$x" \${y} $$ ሰላም"#) } }
 
 /// @js await
@@ -128,6 +155,7 @@ pub fn visit(kind: u32, f: u32 -> u32) -> u32 fails { Problem } {
     if seen == 2 { fail .Rows([["later"]]) }
     seen
 }
+pub fn failed(code: i32) -> u32 fails { std.sys.IoError } { fail std.sys.io_of(code, "a") }
 /// @js async
 pub fn later(kind: u32, value: JSValue) -> Result<Vec<u8>, Problem> { unit(kind, value)?; .Ok([1]) }
 /// @js async tasks
@@ -289,7 +317,43 @@ for (const runtime of ["native", "web"]) {
       assert.deepEqual([error.code, error.message, Object.keys(error)], [code, message, ["code"]])
     }
   })
+
+  test(runtime + " an error of the system has the code and the property of Node", () => {
+    const { listen, read, resolve } = api()
+    const path = "ሰላም.txt"
+    for (const [call, rest, codes] of [
+      [
+        read,
+        { path },
+        "ENOENT EACCES EPERM EEXIST ENOTDIR EISDIR ENOTEMPTY EINVAL ETIMEDOUT EAGAIN EPIPE EOF ENOSPC ERR_BLOOD_RESULT",
+      ],
+      [
+        resolve,
+        { hostname: "a.example" },
+        "ENOTFOUND EINVAL EAI_AGAIN EAI_FAIL EAI_MEMORY ERR_BLOOD_RESULT",
+      ],
+      [listen, {}, "EADDRINUSE ECONNREFUSED ERR_BLOOD_RESULT"],
+    ]) {
+      const expected = codes.split(" ")
+      for (const [kind, code] of expected.entries()) {
+        const error = thrown(() => call(kind))
+        assert.deepEqual({ ...error }, { code, ...rest })
+        assert.equal(Object.getPrototypeOf(error), Error.prototype)
+      }
+      assert.equal(call(expected.length), expected.length)
+    }
+    assert.equal(thrown(() => read(0)).message, path + ": No such file or directory")
+    assert.equal(thrown(() => listen(2)).message, "Unknown error: 9999")
+  })
 }
+
+test("the number of a system error stands for the same code in Node", () => {
+  for (const name of ["EMFILE", "ENAMETOOLONG", "ECONNRESET", "EXDEV", "ENOSPC"]) {
+    const error = thrown(() => native.failed(constants.errno[name]))
+    assert.deepEqual({ ...error }, { code: name, path: "a" })
+    assert.equal(getSystemErrorName(-constants.errno[name]), name)
+  }
+})
 
 test("workers, schedulers and awaited callbacks reject with the same errors", async () => {
   const { later, split, visit } = native

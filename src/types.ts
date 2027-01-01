@@ -244,6 +244,14 @@ export const services = {
 } as const
 export type Service = keyof typeof services
 
+// The errors of the system, with the properties that Node gives its own.
+export const systemErrors = {
+  "std.sys.IoError": ["code", "path"],
+  "std.sys.DnsError": ["code", "hostname"],
+  "std.os.Errno": ["code"],
+} as const
+export type SystemError = keyof typeof systemErrors
+
 export interface BloodFunction {
   name: string
   bloodName?: string
@@ -260,6 +268,7 @@ export interface BloodFunction {
   error?: "result" | "typed" | "fails"
   // An enum with `@js error`, which names its variant in the `code` of the thrown error.
   fault?: TaggedType
+  system?: SystemError
   member?: Member
   // TypeScript from the source: type parameters and the type of the result.
   template?: string
@@ -334,6 +343,7 @@ export interface Binding {
   constant?: boolean
   // Only for the bridge.
   needs?: Service[]
+  system?: SystemError
   params: {
     name: string
     value: Shape
@@ -343,6 +353,7 @@ export interface Binding {
   }[]
   result: Shape
   error?: BloodFunction["error"]
+  // An enum supplies the `code` and the `value` of the error. A record lists its properties.
   fault?: Shape
   member?: Member
   // The classes whose instances a call uses or creates. Their stores are its first arguments.
@@ -602,6 +613,11 @@ function storesOf(fn: BloodFunction, blood: boolean) {
   return [...new Set(names)]
 }
 
+function systemFault(error: SystemError): Shape {
+  const value: Shape = { kind: "leaf", type: "str", optional: false }
+  return { kind: "record", fields: systemErrors[error].map((name) => ({ name, value })) }
+}
+
 // The bridge calls Blood, so it needs the names that the source uses.
 export function binding(fn: BloodFunction, blood = false): Binding {
   const stores = storesOf(fn, blood)
@@ -610,6 +626,8 @@ export function binding(fn: BloodFunction, blood = false): Binding {
     ...(fn.member && { member: fn.member }),
     ...(fn.error && { error: fn.error }),
     ...(fn.fault && { fault: shape(fn.fault, false, blood) }),
+    ...(fn.system && { fault: systemFault(fn.system) }),
+    ...(blood && fn.system && { system: fn.system }),
     ...(fn.bloodName && { bloodName: fn.bloodName }),
     ...(fn.typeArgs && { typeArgs: fn.typeArgs }),
     ...(fn.constant && { constant: true }),

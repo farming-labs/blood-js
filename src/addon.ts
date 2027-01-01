@@ -547,10 +547,14 @@ function renderFunction(
   if (iterator) convert = `bj_step_result(env, ${convert})`
   if (fn.error) {
     const error = slot(true)
-    const thrown =
-      fn.fault?.kind === "tagged"
-        ? `bj_throw_fault(env, ${error}.bytes, ${tagged(fn.fault)})`
-        : `bj_throw_result(env, ${error}.bytes)`
+    let thrown = `bj_throw_result(env, ${error}.bytes)`
+    if (fn.fault?.kind === "tagged")
+      thrown = `bj_throw_fault(env, ${error}.bytes, ${tagged(fn.fault)})`
+    else if (fn.fault?.kind === "record") {
+      const keys = strings(fn.fault.fields.map((f) => f.name))
+      const values = fn.fault.fields.map((f) => output(f.value))
+      thrown = `bj_throw_system(env, ${error}.bytes, ${values.length}, ${keys}, (napi_value[]){${values.join(", ")}})`
+    }
     convert = `${error}.missing ? ${thrown} : ${convert}`
   }
   const invoke = `${directResult ? directResult + " = " : ""}bj_fn_${index}(${args.join(", ")});`

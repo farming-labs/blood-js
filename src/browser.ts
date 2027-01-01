@@ -986,7 +986,8 @@ export async function instantiateModule(
       try {
         for (const claim of claims) claim()
         if (failure !== undefined) {
-          const { tag: code, ...rest } = problem() as { tag: string; value?: unknown }
+          // An enum gives its variant as the tag. A system error has its own code.
+          const { tag: code, ...rest } = problem() as { tag?: string }
           throw Object.assign(new Error(failure), { code, ...rest })
         }
         const value = read()

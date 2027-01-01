@@ -629,6 +629,17 @@ static inline napi_value bj_throw_result(napi_env env, bj_bytes x) {
     return bj_throw_coded(env, x, code, NULL);
 }
 
+// A system error has the properties that Node gives its own, such as `code` and `path`.
+static inline napi_value bj_throw_system(napi_env env, bj_bytes x, uint32_t count, const char *const *keys,
+                                         const napi_value *values) {
+    napi_value message = bj_make_str(env, x), error;
+    if (!message || !bj_ok(env, napi_create_error(env, NULL, message, &error))) return NULL;
+    for (uint32_t i = 0; i < count; i++)
+        if (!values[i] || !bj_ok(env, napi_set_named_property(env, error, keys[i], values[i]))) return NULL;
+    napi_throw(env, error);
+    return NULL;
+}
+
 // The name of the variant is the code, and its data is the value of the error.
 static inline napi_value bj_throw_fault(napi_env env, bj_bytes x, uint32_t index, const char *const *names,
                                         uint32_t count, const bool *has_value, napi_value value) {

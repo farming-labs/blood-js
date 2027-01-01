@@ -66,6 +66,7 @@ See the [Vite](test/vite.test.mjs), [optional value](test/option.test.mjs), [Web
 - [x] Accept [boxed values](examples/causes.blood), and leave the `Box` in Blood. [Check](test/boxes.test.mjs) 19 types, options, trees, callbacks, instances, workers, refusals and TypeScript.
 - [x] Convert `Result<T, E>` and a single declared failure type into recoverable JS errors. The type can also come from Blood's library, such as `std.json.Bad`.
 - [x] Give an [error](examples/errors.blood) the name of its Blood variant as `code` and the data as `value`. [Check](test/errors.test.mjs) every kind of result and data, instances, loops, workers and TypeScript.
+- [x] Give an [error of the system](examples/files.blood) the code that Node has for the same failure, such as `ENOENT`, and its path. [Check](test/errors.test.mjs) every kind in Node and WebAssembly.
 - [x] Choose the [JavaScript name](examples/names.blood) of a type, a field or a variant. [Check](test/names.test.mjs) records, unions, enums, errors, classes, names such as `content-type`, collisions and TypeScript.
 - [x] Convert the [variants of an enum](examples/drawing.blood) to one of six spellings, such as `kebab-case`. [Check](test/spelling.test.mjs) words, numbers, tags, error codes, collisions and TypeScript.
 - [x] Accept [reserved words](examples/router.blood) as names of fields, variants and methods. [Check](test/reserved-names.test.mjs) keywords of both languages, `r#match`, messages, refusals and TypeScript.

@@ -113,7 +113,7 @@ writeFileSync(entry, source)
 const file = join(dir, "notes.txt")
 const missing = join(dir, "missing.txt")
 const text = "one\ntwo ሰላም\n"
-const absent = { code: "ERR_BLOOD_RESULT", message: missing + ": No such file or directory" }
+const absent = { code: "ENOENT", path: missing, message: missing + ": No such file or directory" }
 let output, api
 before(() => {
   output = build({ entry, outDir: join(dir, "native"), release: true })
@@ -150,8 +150,8 @@ test("a failure arrives as an error and the function still works", async () => {
   assert.throws(() => read(missing), absent)
   await assert.rejects(countLines(missing), absent)
   assert.throws(() => matching(missing, () => true), absent)
-  assert.throws(() => read(dir), { message: dir + ": Is a directory" })
-  assert.throws(() => write(join(missing, "a"), ""), { code: "ERR_BLOOD_RESULT" })
+  assert.throws(() => read(dir), { code: "EISDIR", path: dir })
+  assert.throws(() => write(join(missing, "a"), ""), { code: "ENOENT" })
   assert.equal(await countLines(file), 2)
 })
 
@@ -161,7 +161,7 @@ test("classes use services in constructors, methods, properties and iterators", 
   const times = [...log]
   assert.equal(times.length, 2)
   assert.ok(times[0] <= times[1])
-  assert.throws(() => new api.Log(join(missing, "log.txt")), { code: "ERR_BLOOD_RESULT" })
+  assert.throws(() => new api.Log(join(missing, "log.txt")), { code: "ENOENT" })
   assert.equal(log.size, 4n)
 })
 
@@ -207,6 +207,7 @@ test("functions connect to a server and resolve names", async (t) => {
   assert.ok(
     (await api.resolve("localhost")).some((address) => /^(127\.0\.0\.1|::1)$/.test(address)),
   )
+  await assert.rejects(api.resolve("a b"), { code: "EINVAL", hostname: "a b" })
 })
 
 test("the bridge provides each service only where a function needs it", () => {
