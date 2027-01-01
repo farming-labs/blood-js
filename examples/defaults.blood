@@ -4,8 +4,11 @@ const WIDTH: u32 = 40
 
 /// How to lay out a paragraph. JavaScript can leave out each setting.
 pub struct Layout {
+    /// The longest line, including the indent.
     pub width: u32 = WIDTH,
+    /// The text in front of each line.
     pub indent: str = "",
+    /// The number of lines to keep.
     pub limit: Option<u32> = .None,
 }
 

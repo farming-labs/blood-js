@@ -194,16 +194,19 @@ function directive({ text }: Token) {
   return match ? (match[1] ?? "").trim().split(/\s+/) : undefined
 }
 
+// The other documentation lines go into the declarations.
+function prose(comments: Token[] = []) {
+  return comments
+    .filter((comment) => !directive(comment))
+    .map(({ text }) => text.slice(3).replace(/^\s/, "").trimEnd())
+}
+
 function annotation(comments: Token[], start: number, fail: Fail) {
-  const docs: string[] = []
   const ordinary: Settings = {}
   const bindings: Settings[] = []
   for (const comment of comments) {
     const words = directive(comment)
-    if (!words) {
-      docs.push(comment.text.slice(3).replace(/^\s/, "").trimEnd())
-      continue
-    }
+    if (!words) continue
     const settings: Settings = words.some((word) => word.startsWith("types=")) ? {} : ordinary
     for (const word of words) {
       if (word === "async" && !settings.async) settings.async = true
@@ -232,7 +235,7 @@ function annotation(comments: Token[], start: number, fail: Fail) {
   }
   if (bindings.length && Object.keys(ordinary).length)
     fail(start, "Put every setting for each specialization on its own `@js types=` line.")
-  return { docs, bindings: bindings.length ? bindings : [ordinary] }
+  return { docs: prose(comments), bindings: bindings.length ? bindings : [ordinary] }
 }
 
 export function parseModule(source: string, filename = "entry.blood"): BloodModule {
@@ -301,6 +304,11 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
   const enumExports = new Map<string, { start: number; numeric: boolean }>()
   const definitions = new Map<string, { kind: "record" | "enum"; body: Token }>()
   const unused = new Set(comments.filter(directive))
+  const docs = new Map<string, string[]>()
+  function describe(path: string, above: Token[] | undefined) {
+    const lines = prose(above)
+    if (lines.length) docs.set(path, lines)
+  }
 
   // Attributes and documentation can stand in any order above a declaration.
   function docsAbove(index: number) {
@@ -374,6 +382,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         )
       }
       if (definitions.has(id)) fail(body.start, `Duplicate type '${id}'.`)
+      describe(id, token.docs)
       definitions.set(id, { kind: kind === "enum" ? "enum" : "record", body })
     }
   }
@@ -478,6 +487,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       const fields: Parameter[] = []
       const names = new Set<string>()
       while (peek() !== undefined) {
+        const above = tokens[cursor]!.docs
         if (def.kind === "record" && !take("pub"))
           error(
             `Expose every field of '${id}' with pub, or keep its state in Blood with \`@js class\` above the struct.`,
@@ -486,6 +496,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         if (field === "__proto__" || names.has(field))
           error(`Invalid or duplicate field '${field}' in '${id}'.`)
         names.add(field)
+        describe(`${id}.${field}`, above)
         if (def.kind === "enum") {
           const named = peek() === "{"
           const payload: Parameter[] = []
@@ -493,9 +504,11 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
             const body = tokens[cursor++]!
             inside(body, () => {
               while (peek() !== undefined) {
+                const above = tokens[cursor]!.docs
                 const key = name("parameter")
                 if (key === "__proto__" || payload.some((p) => p.name === key))
                   error(`Invalid or duplicate field '${key}' in '${id}.${field}'.`)
+                describe(`${id}.${field}.${key}`, above)
                 expect(":")
                 payload.push({ name: key, type: type("field") })
                 // Blood can only leave out a field while it constructs the variant.
@@ -1156,6 +1169,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     functions,
     ...(classNames.size && { classes: [...classNames].map(classType) }),
     ...(enums.length && { enums }),
+    ...(docs.size && { docs }),
     ...(marked.has("JSReference") && { references: true }),
   }
 }

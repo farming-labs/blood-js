@@ -34,7 +34,31 @@ import { applyTwice } from "./examples/tasks.blood"
 console.log(await applyTwice(40, (n) => n + 1)) // 42
 ```
 
-Both settings are optional. Attributes such as `@inline` can stand above or below them. A misspelled `@js` line, or one without an exported declaration directly below it, stops the build. `name=` also works on methods and [exported constants](#export-a-constant). The other documentation lines appear in the generated types. Use the JS name in `--async` and the build API. `@js async` applies to free functions, stateless static methods and [portable class methods](#run-class-methods-on-a-worker). It requires Node and prevents building that source for WebAssembly.
+Both settings are optional. Attributes such as `@inline` can stand above or below them. A misspelled `@js` line, or one without an exported declaration directly below it, stops the build. `name=` also works on methods and [exported constants](#export-a-constant). The other documentation lines appear in [the generated types](#show-documentation-in-an-editor). Use the JS name in `--async` and the build API. `@js async` applies to free functions, stateless static methods and [portable class methods](#run-class-methods-on-a-worker). It requires Node and prevents building that source for WebAssembly.
+
+### Show documentation in an editor
+
+The generated types contain the documentation comments of functions, methods, constants, classes, structs, fields, enums and variants. Tags such as `@deprecated` work as in TypeScript. This comes from the [example with an options object](../examples/defaults.blood).
+
+```blood
+/// How to lay out a paragraph. JavaScript can leave out each setting.
+pub struct Layout {
+    /// The longest line, including the indent.
+    pub width: u32 = WIDTH,
+```
+
+```ts
+/**
+ * How to lay out a paragraph. JavaScript can leave out each setting.
+ */
+export interface Layout {
+  /**
+   * The longest line, including the indent.
+   */
+  width?: number | undefined
+```
+
+TypeScript has no place for a comment on one member of a union. The comment of an enum lists its documented variants instead. Lines that start with `//` stay in Blood.
 
 ### Build a native package
 

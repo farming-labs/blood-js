@@ -237,16 +237,60 @@ function completeResults(mod: BloodModule): BloodModule {
   }
 }
 
+// A result type such as `$Layout` has the same documentation as its source.
+function docsOf(mod: BloodModule, path: string) {
+  return mod.docs?.get(path.replace("$", "")) ?? []
+}
+
+function comment(lines: string[], indent = "") {
+  if (!lines.length) return ""
+  const text = lines.map((line) => `${indent} * ${line.replaceAll("*/", "*\\/")}`.trimEnd())
+  return [indent + "/**", ...text, indent + " */\n"].join("\n")
+}
+
+// Editors only show a comment that starts on its own line.
+function objectType(members: { docs: string[]; text: string }[], indent = "") {
+  if (!members.some((member) => member.docs.length))
+    return `{ ${members.map((member) => member.text).join("; ")} }`
+  const pad = indent + "  "
+  const lines = members.map(({ docs, text }) => `${comment(docs, pad)}${pad}${text}\n`)
+  return `{\n${lines.join("")}${indent}}`
+}
+
+// A tag such as `@deprecated` takes every line that follows it.
+function insertBeforeTags(docs: string[], lines: string[]) {
+  const tag = docs.findIndex((line) => line.startsWith("@"))
+  const end = tag < 0 ? docs.length : tag
+  return [...docs.slice(0, end), ...lines, ...docs.slice(end)]
+}
+
+// The documentation of a named type. Editors show no comment on a variant, so list the variants.
+function typeComment(
+  mod: BloodModule,
+  name: string,
+  variants: { name: string; label: string }[] = [],
+  indent?: string,
+) {
+  const docs = [...docsOf(mod, name)]
+  if (name.startsWith("$"))
+    docs.unshift(`\`${name.slice(1)}\` as Blood returns it, with every field.`)
+  const items = variants.flatMap((variant) =>
+    docsOf(mod, `${name}.${variant.name}`)
+      // A tag would apply to the whole type.
+      .map((line) => line.replace(/(^|\s)@(?=\S)/g, "$1\\@"))
+      .map((line, i) => (i ? "  " : `- \`${variant.label}\`: `) + line),
+  )
+  return comment(insertBeforeTags(docs, items), indent)
+}
+
 function documentation(fn: BloodFunction, indent = "") {
-  const docs = [...(fn.docs ?? [])]
+  const notes: string[] = []
   if (fn.externalElement)
-    docs.push("In Node, copy a nonempty result before transferring its backing store.")
+    notes.push("In Node, copy a nonempty result before transferring its backing store.")
   for (const { name, type, mutable } of fn.params)
     if (mutable || (typeof type === "object" && type.kind === "class" && type.mutable))
-      docs.push(`Mutates ${name} in place.`)
-  if (!docs.length) return ""
-  const lines = docs.map((line) => indent + " * " + line.replaceAll("*/", "*\\/"))
-  return indent + "/**\n" + lines.join("\n") + "\n" + indent + " */\n"
+      notes.push(`Mutates ${name} in place.`)
+  return comment(insertBeforeTags(fn.docs ?? [], notes), indent)
 }
 
 function signature(fn: BloodFunction, async = false) {
@@ -323,34 +367,56 @@ function declarations(mod: BloodModule, wasm = false, asyncNames?: ReadonlySet<s
     }
     if (type.kind === "tagged") {
       const cases = type.variants.map(({ name, named, fields }) => {
-        const tag = "tag: " + JSON.stringify(name)
-        if (!fields.length) return type.union ? "null" : `{ ${tag}; value?: never }`
+        const label = JSON.stringify(name)
+        if (!fields.length) {
+          const text = type.union ? "null" : `{ tag: ${label}; value?: never }`
+          return { name, label: type.union ? "null" : label, text }
+        }
         for (const field of fields) collect(field.type)
         const values = fields.map((f) => declaration(f.type))
         const data = named
-          ? "{ " + fields.map((f, i) => f.name + ": " + values[i]).join("; ") + " }"
+          ? objectType(
+              fields.map((f, i) => ({
+                docs: docsOf(mod, `${type.name}.${name}.${f.name}`),
+                text: `${f.name}: ${values[i]}`,
+              })),
+            )
           : fields.length === 1
-            ? values[0]
+            ? values[0]!
             : "[" + values.join(", ") + "]"
-        return type.union ? data : `{ ${tag}; value: ${data} }`
+        return type.union
+          ? { name, label: data, text: data }
+          : { name, label, text: `{ tag: ${label}; value: ${data} }` }
       })
-      types.set(type.name, `export type ${type.name} = ${cases.join(" | ")}\n`)
+      types.set(
+        type.name,
+        `${typeComment(mod, type.name, cases)}export type ${type.name} = ${cases.map((c) => c.text).join(" | ")}\n`,
+      )
       return
     }
     if (type.kind === "enum") {
+      const exported = mod.enums?.some(({ name }) => name === type.name)
+      const values = Object.entries(enumTable(type)).map(([name, value]) => ({
+        name,
+        label: exported ? `${type.name}.${name}` : JSON.stringify(value),
+        text: JSON.stringify(value),
+      }))
       types.set(
         type.name,
-        `export type ${type.name} = ${Object.values(enumTable(type))
-          .map((v) => JSON.stringify(v))
-          .join(" | ")}\n`,
+        `${typeComment(mod, type.name, values)}export type ${type.name} = ${values.map((v) => v.text).join(" | ")}\n`,
       )
       return
     }
     for (const field of type.fields) collect(field.type)
     if (type.kind === "record") {
+      const fields = type.fields.map((f) => {
+        const docs = comment(docsOf(mod, `${type.name}.${f.name}`), "  ")
+        const [mark, missing] = f.fallback ? ["?", " | undefined"] : ["", ""]
+        return `${docs}  ${f.name}${mark}: ${declaration(f.type)}${missing}\n`
+      })
       types.set(
         type.name,
-        `export interface ${type.name} {\n${type.fields.map((f) => `  ${f.name}${f.fallback ? "?" : ""}: ${declaration(f.type)}${f.fallback ? " | undefined" : ""}\n`).join("")}}\n`,
+        `${typeComment(mod, type.name)}export interface ${type.name} {\n${fields.join("")}}\n`,
       )
     }
   }
@@ -366,7 +432,7 @@ function declarations(mod: BloodModule, wasm = false, asyncNames?: ReadonlySet<s
       const brand = `$external${owner}`
       types.set(
         owner,
-        `declare const ${brand}: unique symbol\nexport interface ${owner} { readonly [${brand}]: true }\n` +
+        `declare const ${brand}: unique symbol\n${typeComment(mod, owner)}export interface ${owner} { readonly [${brand}]: true }\n` +
           (wasm
             ? ""
             : `export declare const ${owner}: ${externalFactory(group, owner, "", asyncNames)}`),
@@ -396,9 +462,9 @@ function declarations(mod: BloodModule, wasm = false, asyncNames?: ReadonlySet<s
     types.set(
       owner,
       wasm
-        ? `export interface ${owner}${base} {\n${methods.join("\n")}\n}\n`
+        ? `${typeComment(mod, owner)}export interface ${owner}${base} {\n${methods.join("\n")}\n}\n`
         : (base && `export interface ${owner}${base} {}\n`) +
-            `export declare class ${owner} {\n${methods.join("\n")}\n}\n`,
+            `${typeComment(mod, owner)}export declare class ${owner} {\n${methods.join("\n")}\n}\n`,
     )
   }
   const disposable = classes(mod).some((type) => !type.external)
@@ -416,7 +482,8 @@ export function renderDeclarations(
   const constructors = classes(mod).map((type) => {
     const { name: owner } = type
     const group = members(mod, owner)
-    if (type.external) return `  readonly ${owner}: ${externalFactory(group, owner, "  ")}`
+    const open = `${typeComment(mod, owner, [], "  ")}  readonly ${owner}: `
+    if (type.external) return open + externalFactory(group, owner, "  ")
     const statics = group.flatMap((fn) => {
       const member = fn.member!
       if (member.kind === "method") return []
@@ -427,10 +494,10 @@ export function renderDeclarations(
       ]
     })
     const body = `{\n${statics.join("\n")}\n  }`
-    if (constructorOf(mod, type) >= 0) return `  readonly ${owner}: ${body}\n`
+    if (constructorOf(mod, type) >= 0) return `${open}${body}\n`
     // An abstract signature allows instanceof but no new.
     const sealed = `abstract new (...args: never) => ${owner}`
-    return `  readonly ${owner}: ${statics.length ? `(${sealed}) & ${body}` : sealed}\n`
+    return `${open}${statics.length ? `(${sealed}) & ${body}` : sealed}\n`
   })
   const declared = prefix.startsWith("export") ? declarations(mod, false, asyncNames) : undefined
   const promise = declared?.types.has("Promise") ? "globalThis.Promise" : "Promise"
@@ -439,10 +506,12 @@ export function renderDeclarations(
     (declared?.text ?? constructors.join("")) +
     (mod.enums ?? [])
       .map((type) => {
-        const fields = Object.entries(enumTable(type)).map(
-          ([key, value]) => `readonly ${key}: ${JSON.stringify(value)}`,
-        )
-        return `${constant}${type.name}: { ${fields.join("; ")} }\n`
+        const fields = Object.entries(enumTable(type)).map(([key, value]) => ({
+          docs: docsOf(mod, `${type.name}.${key}`),
+          text: `readonly ${key}: ${JSON.stringify(value)}`,
+        }))
+        const docs = declared ? "" : typeComment(mod, type.name, [], "  ")
+        return `${docs}${constant}${type.name}: ${objectType(fields, declared ? "" : "  ")}\n`
       })
       .join("") +
     (mod.references

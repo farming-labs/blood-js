@@ -192,6 +192,8 @@ export interface BloodModule {
   functions: BloodFunction[]
   classes?: ClassType[]
   enums?: EnumType[]
+  // Documentation of types and their members, such as `Layout`, `Layout.width` or `Event.Batch.label`.
+  docs?: Map<string, string[]>
   references?: boolean
 }
 
