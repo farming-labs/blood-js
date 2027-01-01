@@ -343,7 +343,7 @@ console.log(rule(undefined, "=").length) // 40
 
 A missing argument, a missing property and `undefined` all select the default, in functions, methods and constructors. `null` does not, so a wrong value still throws. An inherited property throws too, because the binding reads only own properties. TypeScript marks these parameters and properties as optional. Pass `undefined` for a parameter in front of a callback or an `AbortSignal`.
 
-Blood evaluates the defaults, including those that use a private constant. There is one exception. If another parameter follows, a constant in the default cannot be `priv`, and the build names the one to change. A callback, a mutable slice or an opaque value cannot have a default, and an instance can only default to `.None`. JavaScript still has to pass every field of an enum payload.
+Blood evaluates the defaults, so they can use private constants and functions of the file. A callback, a mutable slice or an opaque value cannot have a default, and an instance can only default to `.None`. JavaScript still has to pass every field of an enum payload.
 
 A record that Blood returns always has all of its fields. If the same struct is also a parameter, the declarations contain a second type for the result, such as `$Layout` beside `Layout`.
 

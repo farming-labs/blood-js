@@ -684,11 +684,7 @@ export function renderWasmLoaders(mod: BloodModule, binary: string): Record<stri
     files: ["index.js", "index.d.ts", "runtime.js", binary],
     bloodJs: { binary },
   }
-  // Blood evaluates every default, so the runtime only needs to know which values have one.
-  const functions = JSON.stringify(
-    mod.functions.map((fn) => binding(fn)),
-    (key, value) => (key === "fallback" ? true : value),
-  )
+  const functions = JSON.stringify(mod.functions.map((fn) => binding(fn)))
   const known = layouts(mod)
   const recursive = Object.keys(known).length ? ", " + JSON.stringify(known) : ""
   const declared = declarations(mod, true)

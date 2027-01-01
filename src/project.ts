@@ -13,6 +13,8 @@ import type { SourceFile } from "./signatures.js"
 
 export interface Project {
   cwd: string
+  // The copy of the entry that Blood compiles.
+  entry: string
   adapter: string
   name: string
   // The package of the entry and those of the types that it uses.
@@ -282,6 +284,14 @@ export function stageProject(
   }
   writeFileSync(join(cwd, "workspace.blood"), addAdapter(original, name))
   const sourceHash = digest(JSON.stringify([relative(root, entry).split(sep).join("/"), inputs]))
-  const { caps } = pkg
-  return { name, cwd, adapter, dependencies: [...dependencies], caps, sources, sourceHash }
+  return {
+    name,
+    cwd,
+    entry: join(cwd, relative(root, entry)),
+    adapter,
+    dependencies: [...dependencies],
+    caps: pkg.caps,
+    sources,
+    sourceHash,
+  }
 }

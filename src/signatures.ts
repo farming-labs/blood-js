@@ -382,6 +382,7 @@ export function parseModule(
   let tokens = scan(source, fail, comments)
   let unused = new Set(comments.filter(directive).map((line) => line.start))
   const functions: BloodFunction[] = []
+  const helpers: string[] = []
   // The namespace of the entry, and that of the declaration being read.
   let home = ""
   let namespace = ""
@@ -788,35 +789,16 @@ export function parseModule(
   }
 
   // JavaScript can leave out a value that has a default.
-  function fallback(id: string, type: BloodType, mutable = false): true | string | undefined {
+  function fallback(id: string, type: BloodType, mutable = false) {
     const start = tokens[cursor]?.start ?? limit
     if (!take("=")) return
     const text = defaultValue()
     const kind = typeof type === "object" && type.kind
     if (mutable || isOpaque(type) || type === "JSReference" || kind === "callback")
       fail(start, `Remove the default of '${id}'. Only JavaScript can supply this value.`)
-    if (kind !== "class") return text
-    if (!/^(?:Option)?\.None$/.test(text)) fail(start, `Use \`.None\` as the default of '${id}'.`)
-    return true
-  }
-
-  // The bridge repeats this default outside the namespace, so names of the file need a prefix.
-  function spell(text: string) {
-    const word =
-      /r(#*)"[^]*?"\1|[bc]?"(?:[^"\\]|\\[^])*"|'(?:[^'\\]|\\[^])*'|\/\/.*|(?:\.\s*)?\b(?:r#)?[A-Za-z_]\w*\b(?!\s*:)/g
-    return text.replace(word, (id, _, at: number) => {
-      if (!/^(?:r#)?\w+$/.test(id) || isScalar(id) || /^(?:true|false|str|move|mut)$/.test(id))
-        return id
-      // Another file of the namespace can declare a constant, but other bare names can be Blood's own.
-      const local =
-        !/^\s*[.<({]/.test(text.slice(at + id.length)) ||
-        tokens.some(
-          (token, i) =>
-            token.text === id && /^(?:const|fn|struct|enum|type)$/.test(tokens[i - 1]?.text ?? ""),
-        ) ||
-        !!find(`${namespace}.${id}`)
-      return local ? namespace + "." + id : id
-    })
+    if (kind === "class" && !/^(?:Option)?\.None$/.test(text))
+      fail(start, `Use \`.None\` as the default of '${id}'.`)
+    return text
   }
 
   // The names of a field or a variant, from the `@js` line above it.
@@ -1531,7 +1513,9 @@ export function parseModule(
       })
       return
     }
+    const begin = tokens[cursor]?.start ?? limit
     const typeArgs = specialization(types, member)
+    const generics = source.slice(begin, tokens[cursor]?.start ?? limit)
     expect("(")
     const params: Parameter[] = []
     if (member?.kind === "static") {
@@ -1557,6 +1541,7 @@ export function parseModule(
       if (params.some((p) => p.name === param))
         fail(paramStart, `Duplicate parameter '${param}'. Rename it.`)
       expect(":")
+      const typeStart = tokens[cursor]?.start ?? limit
       // Parentheses list the arguments of a callback. A tuple is one argument.
       const listed = peek() === "("
       let input = type("parameter", 0, params)
@@ -1592,13 +1577,19 @@ export function parseModule(
           paramStart,
           "Use `move` on a numeric vector of a free function, such as `move bytes: Vec<u8>`.",
         )
+      const typeText = source.slice(typeStart, tokens[cursor - 1]!.end)
       const missing = fallback(param, input, mutable)
+      // A missing instance has no handle, which already means `.None`.
+      if (missing && !(typeof input === "object" && input.kind === "class"))
+        helpers.push(
+          `pub fn blood_js_default_${functions.length}_${params.length}${generics}() -> ${typeText} {\n${missing}\n}`,
+        )
       params.push({
         name: param,
         type: instance && mutable ? { ...instance, mutable } : input,
         ...(move && { move }),
         ...(mutable && !instance && { mutable }),
-        ...(missing && { fallback: missing === true || spell(missing) }),
+        ...(missing && { fallback: true }),
         ...(declared && { declared }),
       })
       inputs?.delete(word)
@@ -1607,9 +1598,6 @@ export function parseModule(
         break
       }
     }
-    // Blood itself fills in the last parameter.
-    const last = params.at(-1)
-    if (last?.fallback) last.fallback = true
     if (params.some((p) => p.mutable)) {
       if (member || async || awaited || tasks)
         fail(start, "Use mutable slices only on synchronous free functions.")
@@ -1725,7 +1713,7 @@ export function parseModule(
       if (access === "get" && (params.length || result === "()"))
         fail(start, "A getter must take only the receiver and return a value.")
       if (access === "set") {
-        if (!member?.mutable || params.length !== 1 || last!.fallback || result !== "()")
+        if (!member?.mutable || params.length !== 1 || params[0]!.fallback || result !== "()")
           fail(start, "A setter needs a mutable receiver and one value and must return unit.")
         setters.set(publicName, start)
       }
@@ -1856,6 +1844,7 @@ export function parseModule(
   return {
     namespace,
     functions,
+    ...(helpers.length && { helpers }),
     ...(classNames.size && { classes: [...classNames].map(classType) }),
     ...(enums.length && { enums }),
     ...(docs.size && { docs }),

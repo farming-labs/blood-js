@@ -166,7 +166,8 @@ function prepare(
   const { manifest, bridge } = renderBridge(mod, wasm, project, asyncNames)
   const dir = project?.adapter ?? cwd
   writeFileSync(join(dir, "package.blood"), manifest)
-  if (!project) writeFileSync(join(dir, "entry.blood"), source)
+  const helpers = (mod.helpers ?? []).map((helper) => `\n${helper}\n`)
+  writeFileSync(project?.entry ?? join(dir, "entry.blood"), source + helpers.join(""))
   writeFileSync(join(dir, "bridge.blood"), bridge)
 }
 

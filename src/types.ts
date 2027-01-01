@@ -162,8 +162,8 @@ export interface Parameter extends Named {
   type: BloodType
   move?: boolean
   mutable?: boolean
-  // Blood has a default for this value. The bridge needs its text if another parameter follows.
-  fallback?: true | string
+  // Blood has a default for this value.
+  fallback?: true
   // The TypeScript type from the source, which the declarations show instead of their own.
   declared?: string
 }
@@ -311,6 +311,9 @@ export interface BloodFunction {
 export interface BloodModule {
   namespace: string
   functions: BloodFunction[]
+  // Functions that the bridge calls. They join the source of the entry, because only its own
+  // namespace can use private names, and the names in a default mean the same there.
+  helpers?: string[]
   classes?: ClassType[]
   enums?: EnumType[]
   // Documentation of types and their members, such as `Layout`, `Layout.width` or `Event.Batch.label`.
@@ -382,7 +385,7 @@ export interface Binding {
     value: Shape
     move?: boolean
     mutable?: boolean
-    fallback?: true | string
+    fallback?: true
   }[]
   result: Shape
   error?: BloodFunction["error"]

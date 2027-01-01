@@ -523,19 +523,84 @@ test("a default that JavaScript has to supply is refused at its source line", ()
       ),
     /A setter needs a mutable receiver and one value/,
   )
-  // Blood refuses a default that it cannot evaluate, and names the constant that the bridge cannot read.
-  const secret = join(dir, "secret.blood")
-  writeFileSync(
-    secret,
-    "namespace secret\npriv const SIZE: u32 = 3\npub fn first(a: u32 = SIZE, b: u32 = 1) -> u32 { a + b }\n",
-  )
-  assert.throws(() => build({ entry: secret, outDir: join(dir, "secret") }), {
+  // Blood checks the other defaults and names the place in the source.
+  const wrong = join(dir, "wrong.blood")
+  writeFileSync(wrong, 'namespace wrong\n\npub fn f(a: u32 = "3", b: u32 = 1) -> u32 { a + b }\n')
+  assert.throws(() => build({ entry: wrong, outDir: join(dir, "wrong") }), {
     code: "ERR_BLOOD_BUILD",
-    message: /`secret\.SIZE` is `priv`.*make it `pub`/,
+    message: /expected `u32`, found `str`.* at entry\.blood:3:19/,
   })
-  writeFileSync(
-    secret,
-    "namespace secret\npriv const SIZE: u32 = 3\npub fn last(a: u32, b: u32 = SIZE) -> u32 { a + b }\n",
-  )
-  assert.equal(require(build({ entry: secret, outDir: join(dir, "secret") }).binary).last(1), 4)
+})
+
+test("a default can use private names in every position", async () => {
+  const source = `namespace secret
+
+priv const SIZE: u32 = 3
+priv const TABLE: [u8] = [1, 2, 3]
+priv fn twice<T: Clone>(value: T) -> Vec<T> { [value.clone(), value.clone()] }
+priv fn next(value: u32) -> u32 { value + 1 }
+priv fn table(key: str) -> Map<str, u32> {
+    let values = Map.new<str, u32>()
+    values.insert(key.clone(), SIZE)
+    values
+}
+
+pub struct Edge { pub size: u32 = SIZE, pub at: Option<u32> = .None }
+
+pub fn sizes(
+    a: u32 = next(SIZE), // The first of several.
+    b: Vec<u32> = twice(
+        SIZE, // A comment inside a default.
+    ),
+    c: Map<
+        str, // A comment inside a type.
+        u32
+    > = table("a"),
+    d: Edge = .{ at: .Some(SIZE) },
+    e: u32 = SIZE,
+) -> str { "$a \${b.len()} \${c.get("a") catch { _ => 0u32 }} \${d.size} \${d.at ?? 0} $e" }
+pub fn part(data: [u8] = TABLE, start: u64 = 1) -> [u8] { data[start..] }
+/// @js types=i32 name=countInts
+/// @js types=str name=countTexts
+pub fn count<T: Clone>(first: Vec<T> = Vec.new<T>(), second: Option<T> = .None) -> u64 {
+    first.len() + if second is .Some(_) { 1u64 } else { 0 }
+}
+pub struct Meter { priv total: u32 }
+pub fn Meter.new(total: u32 = SIZE, other: Option<Meter> = .None, more: u32 = SIZE) -> Meter {
+    Meter { total: total + more + match other { .Some(meter) => meter.total, .None => 0 } }
+}
+pub fn Meter.add(mut meter: Meter, amount: u32 = SIZE, times: u32 = next(1)) -> u32 {
+    meter.total += amount * times
+    meter.total
+}`
+  const root = join(dir, "private")
+  mkdirSync(join(root, "src"), { recursive: true })
+  const alone = join(dir, "secret.blood")
+  writeFileSync(alone, source)
+  // The bridge of a package is a package of its own.
+  const member = join(root, "src/secret.blood")
+  writeFileSync(join(root, "package.blood"), 'Package { name: "private", src: "src", caps: [] }\n')
+  writeFileSync(member, source)
+  const wasm = buildWasm({ entry: alone, outDir: join(dir, "secret-web") })
+  const { instantiate } = await import(pathToFileURL(wasm.esm))
+  for (const api of [
+    require(build({ entry: alone, outDir: join(dir, "secret") }).binary),
+    require(build({ entry: member, outDir: join(root, "dist") }).binary),
+    await instantiate(readFileSync(wasm.binary)),
+  ]) {
+    assert.equal(api.sizes(), "4 2 3 3 3 3")
+    assert.equal(api.sizes(1, Uint32Array.of(1), { a: 9 }, {}, 0), "1 1 9 3 0 0")
+    assert.equal(api.sizes(none, none, {}, { size: 1 }), "4 2 0 1 0 3")
+    assert.deepEqual([...api.part()], [2, 3])
+    assert.deepEqual([...api.part(none, 0n)], [1, 2, 3])
+    assert.deepEqual([...api.part(Uint8Array.of(7, 8))], [8])
+    assert.equal(api.countInts(), 0n)
+    assert.equal(api.countInts(none, 1), 1n)
+    assert.equal(api.countTexts(["a", "b"], "c"), 3n)
+    const meter = new api.Meter()
+    assert.equal(meter.add(), 12)
+    assert.equal(meter.add(none, 1), 15)
+    assert.equal(new api.Meter(none, meter, 0).add(0), 18)
+  }
+  assert.equal(readFileSync(member, "utf8"), source)
 })

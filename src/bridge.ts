@@ -345,41 +345,31 @@ function wrapper(
   const typeArgs = fn.typeArgs ? `<${fn.typeArgs.join(", ")}>` : ""
   const { errors = [] } = fn
   const several = errors.length > 1 && problemType("BloodJsProblem" + index, errors, path)
-  const invoke = () => {
-    const call = `${name}${typeArgs}(${args.join(", ")})`
-    return several ? call + "?" : fn.error === "fails" ? "try " + call : call
-  }
   if (member?.kind === "method")
     args.push(borrow({ kind: "class", name: source.split(".")[0]!, mutable: !!member.mutable }))
-  let call = ""
-  for (const { value, mutable, move, fallback } of fn.params) {
-    const argument = () => {
-      const arg = input(value, mutable)
-      if (!move) return arg
-      const owned = local("owned")
-      prelude.push(`let ${owned} = ${arg}`)
-      return "move " + owned
-    }
+  for (const [i, { value, mutable, move, fallback }] of fn.params.entries()) {
+    let arg: string
     // A missing instance has no handle, which already means `.None`.
-    if (!fallback || (value.kind === "leaf" && value.instance)) args.push(argument())
-    else if (fallback === true) {
-      const shorter = invoke()
-      const { present, body } = given(() => {
-        args.push(argument())
-        return invoke()
-      })
-      call = `if ${present} {\n${body}\n} else { ${shorter} }`
+    if (!fallback || (value.kind === "leaf" && value.instance)) {
+      arg = input(value, mutable)
+      if (move) {
+        const owned = local("owned")
+        prelude.push(`let ${owned} = ${arg}`)
+        arg = owned
+      }
     } else {
       const { present, body } = given(() => input(value))
-      const id = local("value")
+      const standard = `${namespace}.blood_js_default_${index}_${i}${typeArgs}()`
+      arg = local("value")
       prelude.push(
-        `let ${id}: ${listType(value, path)} = if ${present} {\n${body}\n} else { ${fallback} }`,
+        `let ${arg}: ${listType(value, path)} = if ${present} {\n${body}\n} else { ${standard} }`,
       )
-      args.push((move ? "move " : "") + id)
     }
+    args.push((move ? "move " : "") + arg)
   }
-  const branches = !!call
-  call ||= fn.constant ? name : invoke()
+  let call = fn.constant ? name : `${name}${typeArgs}(${args.join(", ")})`
+  if (several) call += "?"
+  else if (fn.error === "fails") call = "try " + call
   const layers = fn.needs?.map((name) => services[name].layer)
   if (layers) call = `provide { ${layers.join(", ")} } { ${call} }`
   if (several) call = several.wrap(call)
@@ -418,7 +408,7 @@ ${emit(fn.result, result)}
       )
       failure = `match problem {\n${arms.join(",\n")},\n}`
     } else if (errors[0]) failure = report(errors[0], 0)
-    body = `match ${branches && !several ? `(${call})` : call} {
+    body = `match ${call} {
     .Ok(${unit ? "_" : result}) => { ${success} },
     .Err(problem) => {
         provide { BloodJsOutput } { ${failure} }
