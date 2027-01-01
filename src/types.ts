@@ -78,9 +78,14 @@ export interface CallbackType {
   result: CallbackScalar | "()" | "str" | "Vec<u8>"
 }
 
-export interface RecordType {
-  kind: "record"
+// A type, a field or a variant can have another name in JavaScript.
+interface Named {
   name: string
+  bloodName?: string
+}
+
+export interface RecordType extends Named {
+  kind: "record"
   fields: Parameter[]
 }
 // Maps have `str` keys. Hash collections keep insertion order and trees sort.
@@ -92,10 +97,11 @@ export interface ListType {
   optional?: boolean
   collection?: Collection
 }
-export interface EnumType {
+export interface EnumType extends Named {
   kind: "enum"
-  name: string
   variants: string[]
+  // The names in Blood, which are also the properties of an exported enum.
+  keys?: string[]
   numeric?: boolean
 }
 export type UnionKind =
@@ -108,19 +114,17 @@ export type UnionKind =
   | "symbol"
   | "object"
 
-export interface TaggedType {
+export interface TaggedType extends Named {
   kind: "tagged"
-  name: string
   union?: UnionKind[]
-  variants: { name: string; named: boolean; fields: Parameter[] }[]
+  variants: (Named & { named: boolean; fields: Parameter[] })[]
 }
 export interface TupleType {
   kind: "tuple"
   fields: Parameter[]
 }
-export interface ClassType {
+export interface ClassType extends Named {
   kind: "class"
-  name: string
   optional?: boolean
   external?: boolean
   portable?: boolean
@@ -135,8 +139,7 @@ export function isScalar(type: unknown): type is ScalarType {
   return type === "bool" || isNumeric(type)
 }
 
-export interface Parameter {
-  name: string
+export interface Parameter extends Named {
   type: BloodType
   move?: boolean
   mutable?: boolean
@@ -253,8 +256,13 @@ export interface Binding {
   member?: Member
 }
 
+// The name on one side of the bridge.
+export function nameOf({ name, bloodName }: Named, blood: boolean) {
+  return (blood && bloodName) || name
+}
+
 // An argument can leave out fields with a default. Blood always returns every field.
-export function shape(type: BloodType, argument = false): Shape {
+export function shape(type: BloodType, argument = false, blood = false): Shape {
   if (typeof type === "object") {
     if (type.kind === "option") {
       const inner = type.inner
@@ -266,7 +274,7 @@ export function shape(type: BloodType, argument = false): Shape {
         union: ["null", kind],
         variants: [
           { name: "None", payload: null, grouped: false },
-          { name: "Some", payload: shape(inner, argument), grouped: false },
+          { name: "Some", payload: shape(inner, argument, blood), grouped: false },
         ],
       }
     }
@@ -274,7 +282,7 @@ export function shape(type: BloodType, argument = false): Shape {
       return {
         kind: "leaf",
         type: "str",
-        list: shape(type.element, argument),
+        list: shape(type.element, argument, blood),
         ...(type.collection && { collection: type.collection }),
         optional: !!type.optional,
       }
@@ -296,37 +304,43 @@ export function shape(type: BloodType, argument = false): Shape {
     if (type.kind === "tagged") {
       return {
         kind: "tagged",
-        name: type.name,
+        name: nameOf(type, blood),
         ...(type.union && { union: type.union }),
-        variants: type.variants.map(({ name, named, fields }) => {
+        variants: type.variants.map(({ named, fields, ...variant }) => {
           const grouped = named || fields.length > 1
           const payload: Shape | null = grouped
             ? {
                 kind: named ? "record" : "tuple",
                 fields: fields.map((field) => ({
-                  name: field.name,
-                  value: shape(field.type, argument),
+                  name: nameOf(field, blood),
+                  value: shape(field.type, argument, blood),
                 })),
               }
             : fields.length
-              ? shape(fields[0]!.type, argument)
+              ? shape(fields[0]!.type, argument, blood)
               : null
-          return { name, payload, grouped }
+          return { name: nameOf(variant, blood), payload, grouped }
         }),
       }
     }
-    if (type.kind === "enum")
-      return { kind: "leaf", type: "u32", optional: false, enumeration: type }
+    if (type.kind === "enum") {
+      const variants = (blood && type.keys) || type.variants
+      const enumeration = { ...type, name: nameOf(type, blood), variants }
+      return { kind: "leaf", type: "u32", optional: false, enumeration }
+    }
     // Zero is never a valid handle, so it also stands for a missing instance.
-    if (type.kind === "class") return { kind: "leaf", type: "u64", optional: false, instance: type }
+    if (type.kind === "class") {
+      const instance = { ...type, name: nameOf(type, blood) }
+      return { kind: "leaf", type: "u64", optional: false, instance }
+    }
     const fields = type.fields.map((field) => ({
-      name: field.name,
-      value: shape(field.type, argument),
+      name: nameOf(field, blood),
+      value: shape(field.type, argument, blood),
       ...(argument && field.fallback && { fallback: true as const }),
     }))
     return {
       kind: type.kind,
-      ...(type.kind === "record" && { name: type.name }),
+      ...(type.kind === "record" && { name: nameOf(type, blood) }),
       // The bridge builds the record from its required fields before it sets the others.
       fields: [...fields.filter((f) => !f.fallback), ...fields.filter((f) => f.fallback)],
     }
@@ -356,12 +370,13 @@ export function shape(type: BloodType, argument = false): Shape {
   return { kind: "leaf", type: "array", element, optional, owned: plain.startsWith("Vec") }
 }
 
-export function binding(fn: BloodFunction): Binding {
+// The bridge calls Blood, so it needs the names that the source uses.
+export function binding(fn: BloodFunction, blood = false): Binding {
   return {
     name: fn.name,
     ...(fn.member && { member: fn.member }),
     ...(fn.error && { error: fn.error }),
-    ...(fn.fault && { fault: shape(fn.fault) }),
+    ...(fn.fault && { fault: shape(fn.fault, false, blood) }),
     ...(fn.bloodName && { bloodName: fn.bloodName }),
     ...(fn.typeArgs && { typeArgs: fn.typeArgs }),
     ...(fn.constant && { constant: true }),
@@ -370,12 +385,12 @@ export function binding(fn: BloodFunction): Binding {
     ...(fn.eager && { eager: true }),
     params: fn.params.map(({ name, type, move, mutable, fallback }) => ({
       name,
-      value: shape(type, true),
+      value: shape(type, true, blood),
       ...(move && { move }),
       ...(mutable && { mutable }),
       ...(fallback && { fallback }),
     })),
-    result: shape(fn.result),
+    result: shape(fn.result, false, blood),
   }
 }
 

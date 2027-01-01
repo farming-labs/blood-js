@@ -34,7 +34,42 @@ import { applyTwice } from "./examples/tasks.blood"
 console.log(await applyTwice(40, (n) => n + 1)) // 42
 ```
 
-Both settings are optional. Attributes such as `@inline` can stand above or below them. A misspelled `@js` line, or one without an exported declaration directly below it, stops the build. `name=` also works on methods and [exported constants](#export-a-constant). The other documentation lines appear in [the generated types](#show-documentation-in-an-editor). Use the JS name in `--async` and the build API. `@js async` applies to free functions, stateless static methods and [portable class methods](#run-class-methods-on-a-worker). It requires Node and prevents building that source for WebAssembly.
+Both settings are optional. Attributes such as `@inline` can stand above or below them. A misspelled `@js` line, or one without an exported declaration directly below it, stops the build. `name=` also works on methods, [exported constants](#export-a-constant), [types, fields and variants](#rename-a-type-a-field-or-a-variant). The other documentation lines appear in [the generated types](#show-documentation-in-an-editor). Use the JS name in `--async` and the build API. `@js async` applies to free functions, stateless static methods and [portable class methods](#run-class-methods-on-a-worker). It requires Node and prevents building that source for WebAssembly.
+
+### Rename a type, a field or a variant
+
+Put `/// @js name=publicName` above a public struct, an enum, a field or a variant to give it another name in JavaScript. The [example](../examples/names.blood) keeps `max_age` in Blood and uses `maxAge` in JavaScript.
+
+```blood
+/// @js name=CacheOptions
+pub struct Cache {
+    /// The time in seconds.
+    /// @js name=maxAge
+    pub max_age: u32,
+    pub scope: Scope = .Public,
+}
+
+/// Who can keep a response.
+/// @js enum
+pub enum Scope {
+    /// @js name=public
+    Public,
+    /// @js name=private
+    Private,
+}
+```
+
+```js
+import { Scope, cacheControl } from "./examples/names.blood"
+
+console.log(cacheControl({ maxAge: 60 })) // public, max-age=60
+console.log(cacheControl({ maxAge: 60, scope: "private" })) // private, max-age=60
+console.log(Scope.Private) // private
+```
+
+Arguments, results, error messages and the generated types use the new name. The name from Blood no longer works, so `{ max_age: 60 }` throws. Renaming a variant changes its string, its `tag` in a union or its `code` in an [error](#give-each-failure-a-code). An object exported with `@js enum` keeps its keys from Blood and changes the values.
+
+Combine the name with another setting on the same line, such as `/// @js class name=Reader`. A type needs a valid identifier. A field or a variant can also contain any of `@ # : . / + -`, as in `content-type` or `text/html`. The build stops if two names collide, or if no export uses the renamed declaration.
 
 ### Show documentation in an editor
 
@@ -308,7 +343,7 @@ console.log(advance(Status.Waiting)) // "Ready"
 console.log(Priority.High, high(Priority.High)) // 2 true
 ```
 
-The generated TypeScript declarations use the same name for the object and its union of values. WebAssembly exposes the objects on the result of `instantiate()`. Values outside the declared choices throw. Reordering numeric variants changes their values. Unmarked fieldless enums still accept their exact names as strings. Each module also needs a public function or an [exported constant](#export-a-constant).
+The generated TypeScript declarations use the same name for the object and its union of values. WebAssembly exposes the objects on the result of `instantiate()`. Values outside the declared choices throw. Reordering numeric variants changes their values. [Rename a variant](#rename-a-type-a-field-or-a-variant) to choose another string. Unmarked fieldless enums still accept their exact names as strings. Each module also needs a public function or an [exported constant](#export-a-constant).
 
 ### Export a constant
 
@@ -391,7 +426,7 @@ try {
 }
 ```
 
-The `code` is the name of the variant. The `value` holds its data, in the same form as the `value` of a tagged union. Blood's `Show` writes the message, so implement it for your own words or derive it. `Result<T, OrderError>` throws the same error as `fails { OrderError }`. Functions, methods, constructors and iterators can fail this way, and an async call rejects.
+The `code` is the name of the variant. [Rename the variant](#rename-a-type-a-field-or-a-variant) for a code such as `ERR_OUT_OF_STOCK`. The `value` holds its data, in the same form as the `value` of a tagged union. Blood's `Show` writes the message, so implement it for your own words or derive it. `Result<T, OrderError>` throws the same error as `fails { OrderError }`. Functions, methods, constructors and iterators can fail this way, and an async call rejects.
 
 TypeScript does not know what a function throws. The declarations export `OrderError` and name it in a `@throws` tag. Write `const { code, value } = error as OrderError` in the `catch` block, and a check of `code` narrows `value`.
 

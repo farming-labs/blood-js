@@ -674,7 +674,7 @@ NAPI_MODULE_INIT() {
         : ""
     }
     ${[...objects, ...constants].join("\n    ")}
-    ${(mod.enums ?? []).map((e) => `if (!bj_export_enum(env, exports, "${e.name}", ${strings(e.variants)}, ${e.variants.length}, ${!!e.numeric})) return NULL;`).join("\n    ")}
+    ${(mod.enums ?? []).map((e) => `if (!bj_export_enum(env, exports, "${e.name}", ${strings(e.keys ?? e.variants)}, ${e.numeric ? "NULL" : strings(e.variants)}, ${e.variants.length})) return NULL;`).join("\n    ")}
     return exports;
 }
 `

@@ -4,7 +4,7 @@ import { join } from "node:path"
 import { BuildError } from "./compiler.js"
 import { renderNativePackage, type EnumTables } from "./loaders.js"
 import { isNativeTarget, targetOf } from "./targets.js"
-import { isExportName } from "./signatures.js"
+import { isExportName, isMemberName } from "./signatures.js"
 
 function isEnumTables(value: unknown, names: string[]): value is EnumTables {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false
@@ -14,15 +14,12 @@ function isEnumTables(value: unknown, names: string[]): value is EnumTables {
     entries.every(([name, table]) => {
       if (!names.includes(name) || !table || typeof table !== "object" || Array.isArray(table))
         return false
-      const members = Object.entries(table)
+      const values = Object.values(table)
       return (
-        members.length > 0 &&
-        members.every(
-          ([key, member], i) =>
-            key !== "__proto__" &&
-            /^[A-Za-z_]\w*$/.test(key) &&
-            member === (typeof members[0]![1] === "number" ? i : key),
-        )
+        values.length > 0 &&
+        new Set(values).size === values.length &&
+        Object.keys(table).every((key) => key !== "__proto__" && /^[A-Za-z_]\w*$/.test(key)) &&
+        (values.every(isMemberName) || values.every((member, i) => member === i))
       )
     })
   )

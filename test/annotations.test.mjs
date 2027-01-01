@@ -230,8 +230,6 @@ test("a setting without a declaration or with a misspelled name fails at its sou
     ["/// @js async\n// A note.\n \t\n@inline\npub fn apart() {}", 2],
     ["/// @js async\r\n\r\npub fn apart() {}", 2],
     ["pub fn first() {} /// @js async\npub fn second() {}", 2],
-    ["pub struct Point {\n    /// @js name=left\n    pub x: i32,\n}", 3],
-    ["pub enum Shape {\n    Dot,\n    /// @js name=box\n    Square(i32),\n}", 4],
     ["pub fn work() {\n    /// @js async\n    ready()\n}", 3],
     ["/// @js class\n@derive(Copy)\npub struct Pair<T> { priv a: T }", 2],
     ["pub fn first() {}\n/// Documentation.\n/// @js async", 4, ""],
@@ -250,7 +248,12 @@ test("a setting without a declaration or with a misspelled name fails at its sou
     )
   for (const [marker, declaration, message] of [
     ["portabel", "struct A { priv n: i32 }", /`@js portabel` on a struct.*`@js portable`/],
-    ["name=B", "struct A { pub n: i32 }", /`@js name=B` on a struct/],
+    [
+      "name=B",
+      "struct A { pub n: i32 }",
+      /Nothing uses this `@js` line\. It can only rename a type/,
+    ],
+    ["name=B get", "struct A { pub n: i32 }", /`@js get` on a struct/],
     ["", "struct A { pub n: i32 }", /`@js` on a struct/],
     ["toString", "struct A { pub n: i32 }", /`@js toString` on a struct/],
     ["unoin", "enum A { Text(str), Count(i32) }", /`@js unoin` on an enum.*`@js union`/],

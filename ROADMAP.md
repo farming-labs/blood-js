@@ -62,6 +62,7 @@ See the [Vite](test/vite.test.mjs), [optional value](test/option.test.mjs), [Web
 - [x] Expose enums with positional or named data as tagged unions in Node, WebAssembly and TypeScript.
 - [x] Convert `Result<T, E>` and a single declared failure type into recoverable JS errors.
 - [x] Give an [error](examples/errors.blood) the name of its Blood variant as `code` and the data as `value`. [Check](test/errors.test.mjs) every kind of result and data, instances, loops, workers and TypeScript.
+- [x] Choose the [JavaScript name](examples/names.blood) of a type, a field or a variant. [Check](test/names.test.mjs) records, unions, enums, errors, classes, names such as `content-type`, collisions and TypeScript.
 - [x] Generate classes with private Blood state, [fallible constructors and factories](examples/constructors.blood), methods, properties and explicit disposal.
 - [x] Return [instances of other classes](examples/instances.blood) from functions, methods, iterators and workers. [Check](test/instances.test.mjs) missing values, failures, separate environments and released state.
 - [x] Pass [instances](examples/instances.blood) to functions, methods, constructors and workers. [Check](test/instance-arguments.test.mjs) shared and changed instances, wrong values, overlapping calls, traps and garbage collection.

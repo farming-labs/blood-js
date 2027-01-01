@@ -1,0 +1,26 @@
+namespace names
+
+/// How long a browser can keep a response.
+/// @js name=CacheOptions
+pub struct Cache {
+    /// The time in seconds.
+    /// @js name=maxAge
+    pub max_age: u32,
+    pub scope: Scope = .Public,
+}
+
+/// Who can keep a response.
+/// @js enum
+pub enum Scope {
+    /// @js name=public
+    Public,
+    /// @js name=private
+    Private,
+}
+
+/// Write the value of a Cache-Control header.
+/// @js name=cacheControl
+pub fn cache_control(cache: Cache) -> str {
+    let scope = match cache.scope { .Public => "public", .Private => "private" }
+    "$scope, max-age=${cache.max_age}"
+}

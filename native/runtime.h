@@ -439,14 +439,14 @@ static inline napi_value bj_make_enum(napi_env env, uint32_t index, const char *
 }
 
 static inline bool bj_export_enum(napi_env env, napi_value exports, const char *name,
-                                  const char *const *choices, uint32_t count, bool numeric) {
+                                  const char *const *keys, const char *const *choices, uint32_t count) {
     napi_value object;
     if (!bj_ok(env, napi_create_object(env, &object))) return false;
     for (uint32_t i = 0; i < count; ++i) {
         napi_property_descriptor member = {
-            .utf8name = choices[i],
+            .utf8name = keys[i],
             .attributes = napi_enumerable,
-            .value = bj_make_enum(env, i, numeric ? NULL : choices, count)
+            .value = bj_make_enum(env, i, choices, count)
         };
         if (!member.value || !bj_ok(env, napi_define_properties(env, object, 1, &member))) return false;
     }

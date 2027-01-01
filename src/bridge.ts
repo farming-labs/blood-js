@@ -1,5 +1,6 @@
 import {
   binding,
+  nameOf,
   callbackScalar,
   canBorrowInputs,
   direct,
@@ -315,11 +316,12 @@ function wrapper(
 
   const member = fn.member
   const args: string[] = []
-  const name = `${namespace}.${fn.bloodName ?? fn.name}`
+  const source = nameOf(fn, true)
+  const name = `${namespace}.${source}`
   const typeArgs = fn.typeArgs ? `<${fn.typeArgs.join(", ")}>` : ""
   const invoke = () => `${fn.error === "fails" ? "try " : ""}${name}${typeArgs}(${args.join(", ")})`
   if (member?.kind === "method")
-    args.push(borrow({ kind: "class", name: member.owner, mutable: !!member.mutable }))
+    args.push(borrow({ kind: "class", name: source.split(".")[0]!, mutable: !!member.mutable }))
   let call = ""
   for (const { value, mutable, move, fallback } of fn.params) {
     const argument = () => {
@@ -418,7 +420,7 @@ export function renderBridge(
   const lists = new Map<string, { name: string; source: string }>()
   const snapshots = new Set<Numeric>()
   const wrappers = mod.functions.map((fn, i) => {
-    const bound = binding(fn)
+    const bound = binding(fn, true)
     const async = asyncNames?.has(fn.name) ?? !!fn.async
     return wrapper(
       bound,
@@ -433,13 +435,14 @@ export function renderBridge(
   })
   const symbols = mod.functions.map((_, i) => `bj_fn_${i}`)
   const sections = [`namespace ${mod.namespace}.blood_js_bridge`]
-  for (const { name: owner } of classes(mod)) {
-    symbols.push("bj_drop_" + owner)
+  for (const type of classes(mod)) {
+    const state = `Option<${mod.namespace}.${nameOf(type, true)}>`
+    symbols.push("bj_drop_" + type.name)
     wrappers.push(
-      `@export("bj_drop_${owner}")\npub fn drop_${owner}(handle: u64) -> bool {
-    if std.hot.try_box_drop<Option<${mod.namespace}.${owner}>>(handle) { return true }
-    if std.hot.try_box_put<Option<${mod.namespace}.${owner}>>(handle, .None) is .None {
-        return std.hot.try_box_drop<Option<${mod.namespace}.${owner}>>(handle)
+      `@export("bj_drop_${type.name}")\npub fn drop_${type.name}(handle: u64) -> bool {
+    if std.hot.try_box_drop<${state}>(handle) { return true }
+    if std.hot.try_box_put<${state}>(handle, .None) is .None {
+        return std.hot.try_box_drop<${state}>(handle)
     }
     false
 }`,

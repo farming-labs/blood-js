@@ -234,7 +234,7 @@ test("a class that nothing returns fails at the source line", () => {
     () => parse(plain + "pub fn make() -> Plain { Plain { n: 1 } }"),
     /Expose every field of 'Plain'.*@js class/,
   )
-  for (const marker of ["class async", "class portable", "class name=Other"])
+  for (const marker of ["class async", "class portable", "class name=Other async"])
     assert.throws(
       () => parse(`/// @js ${marker}\n${plain}pub fn make() -> Plain { Plain { n: 1 } }`),
       /Use `@js class`/,

@@ -4,6 +4,7 @@ import {
   isOpaque,
   isScalar,
   iteratorNames,
+  nameOf,
   referenceNames,
   jsonVector,
   type RecordType,
@@ -64,6 +65,10 @@ const reserved = new Set(
   ).split(" "),
 )
 
+const builtinTypes = new Set(
+  "any bigint boolean never number object string symbol undefined unknown".split(" "),
+)
+
 const reservedExports = new Set(["then", "__proto__", "__esModule"])
 export function isExportName(value: unknown): value is string {
   return (
@@ -72,6 +77,13 @@ export function isExportName(value: unknown): value is string {
     value !== "_" &&
     !reserved.has(value) &&
     !reservedExports.has(value)
+  )
+}
+
+// JavaScript can read a property or a variant by a name that is no identifier, such as `content-type`.
+export function isMemberName(value: unknown): value is string {
+  return (
+    typeof value === "string" && /^[\p{L}\p{N}_$@#:./+-]+$/u.test(value) && value !== "__proto__"
   )
 }
 
@@ -304,12 +316,17 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
   const errors = new Map<string, number>()
   const enumExports = new Map<string, { start: number; numeric: boolean }>()
   const definitions = new Map<string, { kind: "record" | "enum"; body: Token }>()
-  const unused = new Set(comments.filter(directive))
+  const aliases = new Map<string, { name: string; start: number }>()
+  const unused = new Set(comments.filter(directive).map((line) => line.start))
   const docs = new Map<string, string[]>()
   function describe(path: string, above: Token[] | undefined) {
     const lines = prose(above)
     if (lines.length) docs.set(path, lines)
   }
+
+  const publicType = (id: string) => aliases.get(id)?.name ?? id
+  // Keep the name from the source only if JavaScript uses another one.
+  const label = (id: string, name = id) => ({ name, ...(name !== id && { bloodName: id }) })
 
   // Attributes and documentation can stand in any order above a declaration.
   function docsAbove(index: number) {
@@ -335,10 +352,18 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     const type = (kind === "struct" || kind === "enum") && id && body?.text === "{"
     if (!type && kind !== "fn" && kind !== "const") continue
     token.docs = docsAbove(i)
-    for (const line of token.docs) unused.delete(line)
+    for (const line of token.docs) unused.delete(line.start)
     if (type) {
       const lines = token.docs.filter(directive)
-      const marker = lines.flatMap((line) => directive(line)!).join(" ")
+      const words = lines.flatMap((line) => directive(line)!)
+      const renames = words.filter((word) => word.startsWith("name="))
+      const marker = words.filter((word) => !word.startsWith("name=")).join(" ")
+      if (renames.length) {
+        const alias = renames[0]!.slice(5)
+        if (renames.length > 1 || !isExportName(alias) || builtinTypes.has(alias))
+          fail(lines[0]!.start, "Use `/// @js name=PublicName` once, with a valid TypeScript name.")
+        aliases.set(id, { name: alias, start: lines[0]!.start })
+      }
       if (marker === "union" || marker.startsWith("union ")) {
         if (kind !== "enum" || marker !== "union")
           fail(body.start, "Use `@js union` on a public enum with distinct JavaScript types.")
@@ -350,7 +375,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       } else if (marker === "enum" || marker.startsWith("enum ")) {
         if (kind !== "enum" || (marker !== "enum" && marker !== "enum number"))
           fail(body.start, "Use `@js enum` or `@js enum number` on a public fieldless enum.")
-        if (!isExportName(id))
+        if (!isExportName(publicType(id)))
           fail(body.start, `Rename '${id}'. This enum needs a valid JS export name.`)
         enumExports.set(id, { start: body.start, numeric: marker === "enum number" })
       } else if (/^(class|portable|external)(?: |$)/.test(marker)) {
@@ -376,8 +401,10 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
             .replace(/,$/, "") !== field.replace(/\s/g, "")
         )
           fail(body.start, `Use \`pub struct ${wrapper} { ${field} }\` with \`@js ${marker}\`.`)
+        if (renames.length)
+          fail(lines[0]!.start, `Remove \`name=\`. ${wrapper} has a type in JavaScript already.`)
         marked.add(id)
-      } else if (lines.length) {
+      } else if (marker || (lines.length && !renames.length)) {
         const given = `\`${`@js ${marker}`.trim()}\``
         fail(
           lines[0]!.start,
@@ -391,11 +418,20 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       definitions.set(id, { kind: kind === "enum" ? "enum" : "record", body })
     }
   }
-  for (const { start } of unused)
-    fail(
-      start,
-      "Nothing uses this `@js` line. Put it directly above a public function, constant, or concrete struct or enum.",
-    )
+  const publicTypes = new Map<string, string>()
+  for (const [id, { body }] of definitions) {
+    const name = publicType(id)
+    const other = publicTypes.get(name)
+    if (other) fail(body.start, `Rename '${id}'. '${other}' is also '${name}' in JavaScript.`)
+    publicTypes.set(name, id)
+  }
+  const bodies = [...definitions.values()].map(({ body }) => body)
+  for (const start of unused)
+    if (!bodies.some((body) => body.start < start && start < body.end!))
+      fail(
+        start,
+        "Nothing uses this `@js` line. Put it directly above a public function, constant, or concrete struct or enum.",
+      )
 
   function inside<T>(body: Token, parse: () => T): T {
     const offset = body.start + (body.text === "{" ? 1 : 0)
@@ -407,6 +443,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     for (const t of tokens) {
       t.start += offset
       if (t.end !== undefined) t.end += offset
+      for (const line of t.docs ?? []) line.start += offset
     }
     cursor = 0
     const value = parse()
@@ -464,6 +501,24 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     })
   }
 
+  // The names of a field or a variant, from the `@js` line above it.
+  function memberLabel(id: string, above: Token[] = [], hidden?: string) {
+    const lines = above.filter(directive)
+    if (!lines.length) return label(id)
+    const { start } = lines[0]!
+    if (hidden)
+      fail(start, `Remove this line. JavaScript never sees the variant names of ${hidden}.`)
+    for (const line of lines) unused.delete(line.start)
+    const words = lines.flatMap((line) => directive(line)!)
+    const alias = words[0]?.startsWith("name=") ? words[0].slice(5) : ""
+    if (words.length !== 1 || !isMemberName(alias))
+      fail(
+        start,
+        `Use \`/// @js name=publicName\` above '${id}', with letters, digits or any of \`_ $ @ # : . / + -\`.`,
+      )
+    return label(id, alias)
+  }
+
   const visiting = new Set<string>()
   type NamedType = RecordType | EnumType | TaggedType
   const cache = new Map<string, NamedType>()
@@ -498,6 +553,8 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       const variants: TaggedType["variants"] = []
       const fields: Parameter[] = []
       const names = new Set<string>()
+      const numeric = enumExports.get(id)?.numeric
+      const hidden = numeric ? "a numeric enum" : unions.has(id) ? "a union" : undefined
       while (peek() !== undefined) {
         const above = tokens[cursor]!.docs
         if (def.kind === "record" && !take("pub"))
@@ -505,9 +562,10 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
             `Expose every field of '${id}' with pub, or keep its state in Blood with \`@js class\` above the struct.`,
           )
         const field = name("parameter")
-        if (field === "__proto__" || names.has(field))
-          error(`Invalid or duplicate field '${field}' in '${id}'.`)
-        names.add(field)
+        const member = memberLabel(field, above, hidden)
+        if (member.name === "__proto__" || names.has(member.name))
+          error(`Invalid or duplicate field '${member.name}' in '${id}'.`)
+        names.add(member.name)
         describe(`${id}.${field}`, above)
         if (def.kind === "enum") {
           const named = peek() === "{"
@@ -518,11 +576,12 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
               while (peek() !== undefined) {
                 const above = tokens[cursor]!.docs
                 const key = name("parameter")
-                if (key === "__proto__" || payload.some((p) => p.name === key))
-                  error(`Invalid or duplicate field '${key}' in '${id}.${field}'.`)
+                const member = memberLabel(key, above)
+                if (member.name === "__proto__" || payload.some((p) => p.name === member.name))
+                  error(`Invalid or duplicate field '${member.name}' in '${id}.${field}'.`)
                 describe(`${id}.${field}.${key}`, above)
                 expect(":")
-                payload.push({ name: key, type: type("field") })
+                payload.push({ ...member, type: type("field") })
                 // Blood can only leave out a field while it constructs the variant.
                 if (take("=")) defaultValue()
                 take(",")
@@ -536,12 +595,12 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
             } while (take(",") && peek() !== ")")
             expect(")")
           }
-          variants.push({ name: field, named, fields: payload })
+          variants.push({ ...member, named, fields: payload })
         } else {
           expect(":")
           const value = type("field")
           fields.push({
-            name: field,
+            ...member,
             type: value,
             ...(fallback(field, value) && { fallback: true }),
           })
@@ -549,6 +608,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         take(",")
       }
       if (!names.size) fail(start, `Use a nonempty type for '${id}'.`)
+      const own = label(id, publicType(id))
       if (unions.has(id)) {
         if (variants.length < 2)
           fail(def.body.start, `Declare at least two variants for union '${id}'.`)
@@ -562,18 +622,21 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
             )
           union.push(kind)
         }
-        return { kind: "tagged", name: id, variants, union }
+        return { kind: "tagged", ...own, variants, union }
       }
       if (thrown || variants.some((v) => v.fields.length))
-        return { kind: "tagged", name: id, variants }
+        return { kind: "tagged", ...own, variants }
       return def.kind === "enum"
         ? {
             kind: "enum",
-            name: id,
+            ...own,
             variants: [...names],
-            ...(enumExports.get(id)?.numeric && { numeric: true }),
+            ...(variants.some((variant) => variant.bloodName) && {
+              keys: variants.map((variant) => nameOf(variant, true)),
+            }),
+            ...(numeric && { numeric }),
           }
-        : { kind: "record", name: id, fields }
+        : { kind: "record", ...own, fields }
     })
     visiting.delete(id)
     cache.set(id, parsed)
@@ -623,7 +686,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
   function classType(name: string): ClassType {
     return {
       kind: "class",
-      name,
+      ...label(name, publicType(name)),
       ...(externals.has(name) && { external: true }),
       ...(portable.has(name) && { portable: true }),
     }
@@ -912,7 +975,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       if (["prototype", "constructor", "dispose", "caller"].includes(key))
         error(`Rename the reserved class member '${key}'.`)
       member = {
-        owner,
+        owner: publicType(owner),
         name: key,
         kind: prop === "new" ? "new" : "static",
         ...(external && { external }),
@@ -921,9 +984,9 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         ...(iterator && { iterator }),
       }
       id += "." + prop
-    } else if (classNames.has(alias ?? owner))
+    } else if (classNames.has(publicTypes.get(alias ?? owner) ?? ""))
       fail(start, `Rename '${alias ?? owner}'. A class already uses this export.`)
-    const publicName = member ? owner + "." + member.name : (alias ?? id)
+    const publicName = member ? member.owner + "." + member.name : (alias ?? id)
     const exported = member?.owner ?? publicName
     if (marked.has("JSReference") && referenceNames.includes(exported))
       fail(start, `Rename '${exported}'. The JSReference binding already exports this function.`)
@@ -937,8 +1000,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       fail(start, `Duplicate export '${publicName}'. Rename one of them.`)
     if (constant) {
       functions.push({
-        name: publicName,
-        ...(publicName !== id && { bloodName: id }),
+        ...label(id, publicName),
         ...(docs.length && { docs }),
         constant,
         params: [],
@@ -1123,10 +1185,9 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         "Use `@js external` on a free function returning a numeric vector or input-backed slice, such as `Vec<u8>` or `[f64]`.",
       )
     functions.push({
-      name: publicName,
+      ...label(id, publicName),
       ...(externalElement && { externalElement }),
       ...(eager && { eager }),
-      ...(publicName !== id && { bloodName: id }),
       ...(docs.length && { docs }),
       ...(typeArgs && { typeArgs }),
       ...((async || awaited) && { async: true }),
@@ -1156,12 +1217,12 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     )
     if (clash)
       fail(
-        definitions.get(member.owner)!.body.start,
+        definitions.get(publicTypes.get(member.owner)!)!.body.start,
         `Rename '${clash.name}' with \`name=\`. JavaScript iterators already have this method.`,
       )
   }
   for (const id of classNames) {
-    if (!made.has(id))
+    if (!made.has(publicType(id)))
       fail(
         definitions.get(id)!.body.start,
         `Nothing creates '${id}'. Return ${id} from a public function or add a public ${id}.new constructor.`,
@@ -1171,16 +1232,24 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
   for (const [id, start] of errors) named(id, start, true)
   const enums: EnumType[] = []
   for (const [id, { start }] of enumExports) {
+    const name = publicType(id)
     if (
-      functions.some((fn) => (fn.member?.owner ?? fn.name) === id) ||
-      (marked.has("JSReference") && referenceNames.includes(id))
+      functions.some((fn) => (fn.member?.owner ?? fn.name) === name) ||
+      (marked.has("JSReference") && referenceNames.includes(name))
     )
-      fail(start, `Rename '${id}'. Another binding already uses this enum export.`)
+      fail(start, `Rename '${name}'. Another binding already uses this enum export.`)
     const value = named(id, start)
     if (value.kind !== "enum")
       return fail(start, "Remove the `@js enum` marker from an enum with data.")
     enums.push(value)
   }
+  for (const [id, { start }] of aliases)
+    if (!cache.has(id) && !classNames.has(id)) unused.add(start)
+  for (const start of unused)
+    fail(
+      start,
+      "Nothing uses this `@js` line. It can only rename a type, field or variant that an exported function or constant uses.",
+    )
   if (!functions.length) fail(0, "Add at least one 'pub fn' to the entry file.")
   return {
     namespace,
