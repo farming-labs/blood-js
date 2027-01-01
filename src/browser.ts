@@ -266,6 +266,8 @@ function pathText(value: unknown, name: string) {
 }
 
 type Group = Extract<Shape, { kind: "tuple" | "record" }>
+type Tagged = Extract<Shape, { kind: "tagged" }>
+type Variant = Tagged["variants"][number]
 // A missing field that has a default arrives as undefined. An inherited one is not missing.
 function fields(
   value: unknown,
@@ -287,25 +289,36 @@ function fields(
   }
 }
 
-function selectVariant(value: unknown, spec: Extract<Shape, { kind: "tagged" }>, name: string) {
+// Find the variant and its data. An enum with tags can keep the data in an object of its own.
+function selectVariant(value: unknown, spec: Tagged, name: string) {
   if (spec.union) {
     const kind = value === null ? "null" : typeof value
     const index = spec.union.findIndex((type) => type === kind)
     if (index < 0) invalid(name, "a declared union member")
-    return { index, payload: spec.variants[index]!.payload, value }
+    return { index, payload: spec.variants[index]!.payload, value, path: name, levels: 0 }
   }
   if (!value || typeof value !== "object" || Array.isArray(value)) invalid(name, "an object")
   const data = value as Record<string, unknown>
-  if (!Object.hasOwn(data, "tag")) invalid(name + ".tag", "an own property")
-  const tag = data.tag
-  if (typeof tag !== "string") invalid(name + ".tag", "a string")
+  const key = spec.tag ?? "tag"
+  const path = name + "." + key
+  if (!Object.hasOwn(data, key)) invalid(path, "an own property")
+  const tag = data[key]
+  if (typeof tag !== "string") invalid(path, "a string")
   const index = spec.variants.findIndex((v) => v.name === tag)
-  if (index < 0) invalid(name + ".tag", "a declared enum variant", true)
-  const payload = spec.variants[index]!.payload
+  if (index < 0) invalid(path, "a declared enum variant", true)
+  const { payload, flat } = spec.variants[index]!
+  if (flat) return { index, payload, value, path: name, levels: 0 }
   const hasValue = Object.hasOwn(data, "value")
   if (payload && !hasValue) invalid(name + ".value", "an own property")
   if (!payload && hasValue) invalid(name, "a variant without a value")
-  return { index, payload, value: payload ? data.value : undefined }
+  const inner = payload ? data.value : undefined
+  return { index, payload, value: inner, path: name + ".value", levels: 1 }
+}
+
+// The object for a variant, in the same form as `selectVariant` reads it.
+function makeVariant({ tag = "tag" }: Tagged, { name, payload, flat }: Variant, value: unknown) {
+  if (flat) return { [tag]: name, ...(value as object | undefined) }
+  return payload ? { [tag]: name, value } : { [tag]: name }
 }
 
 function input(value: unknown, spec: Shape, name: string, args: Input[], refs: Handles): void {
@@ -314,8 +327,7 @@ function input(value: unknown, spec: Shape, name: string, args: Input[], refs: H
     args.push(selected.index)
     for (const [i, arm] of spec.variants.entries()) {
       if (!arm.payload) continue
-      if (i === selected.index)
-        input(selected.value, arm.payload, spec.union ? name : name + ".value", args, refs)
+      if (i === selected.index) input(selected.value, arm.payload, selected.path, args, refs)
       else empty(arm.payload, args)
     }
     return
@@ -481,12 +493,9 @@ function encodeList(value: unknown, list: Shape, name: string, refs: Handles): B
       return write(value, refs.layouts[spec.recursive.layout]!, path, level)
     }
     if (spec.kind === "tagged") {
-      const selected = selectVariant(value, spec, path)
-      number("u32", selected.index)
-      if (selected.payload) {
-        const [inner, next] = spec.union ? [path, level] : [path + ".value", level + 1]
-        write(selected.value, selected.payload, inner, next)
-      }
+      const { index, payload, value: inner, path: field, levels } = selectVariant(value, spec, path)
+      number("u32", index)
+      if (payload) write(inner, payload, field, level + levels)
       return
     }
     if (spec.kind !== "leaf") {
@@ -573,9 +582,9 @@ function decodeList(
         throw Object.assign(new Error("Blood returned an unknown enum variant."), {
           code: "ERR_BLOOD_RESULT",
         })
-      if (spec.union) return arm.payload ? read(arm.payload, level) : null
-      if (!arm.payload) return { tag: arm.name }
-      return { tag: arm.name, value: read(arm.payload, level + 1) }
+      const inner = spec.union || arm.flat ? level : level + 1
+      const value = arm.payload && read(arm.payload, inner)
+      return spec.union ? value : makeVariant(spec, arm, value)
     }
     if (spec.kind !== "leaf")
       return spec.kind === "tuple"
@@ -789,9 +798,9 @@ export async function instantiateModule(
       if (spec.kind === "tagged") {
         const i = contexts.length
         contexts.push(BigInt(i))
-        const cases = spec.variants.map((v) => ({
-          tag: v.name,
-          read: v.payload ? reader(v.payload) : undefined,
+        const cases = spec.variants.map((arm) => ({
+          arm,
+          read: arm.payload ? reader(arm.payload) : () => null,
         }))
         return () => {
           const selected = cases[outputs[i] as number]
@@ -799,10 +808,8 @@ export async function instantiateModule(
             throw Object.assign(new Error("Blood returned an unknown enum variant."), {
               code: "ERR_BLOOD_RESULT",
             })
-          if (spec.union) return selected.read ? selected.read() : null
-          return selected.read
-            ? { tag: selected.tag, value: selected.read() }
-            : { tag: selected.tag }
+          const value = selected.read()
+          return spec.union ? value : makeVariant(spec, selected.arm, value)
         }
       }
       if (spec.kind !== "leaf") {

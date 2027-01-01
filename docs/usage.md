@@ -296,7 +296,7 @@ Use one namespace per standalone file. The binding generator exposes explicit to
 | `Set<T>`, `std.BTreeSet<T>`            | `Set`                | Scalars, strings and fieldless enums                                     |
 | Public struct                          | Object               | Public fields as own properties. A field with a default can be missing   |
 | Fieldless enum                         | `string` or `number` | Exact names by default. [Numbers](#use-an-enum-at-runtime) on request    |
-| Enum with data                         | Union                | Tagged by default. Use `@js union` for distinct JavaScript types         |
+| Enum with data                         | Union                | Tagged by default. Change it with `@js tag=type` or `@js union`          |
 | Tuple                                  | Tuple                | Array with matching length, order and types                              |
 | [Class](#keep-state-in-blood)          | Instance             | A whole parameter, or any part of a result. `Option<T>` adds `null`      |
 | `T -> R`, `(A, B) -> R`                | Function             | A parameter that [Blood calls](#call-javascript-from-blood)              |
@@ -508,6 +508,31 @@ console.log(summarize({ tag: "Update", value: reading })) // { tag: "Message", v
 ```
 
 By default, if any variant carries data, pass an object with its exact `tag`. For `Message(str)`, pass a string as `value`. For `Sample(u64, f64)`, pass a tuple such as `[1n, 24.5]`. Named fields use an object, as in `{ tag: "Batch", value: { label: "A", values: Int16Array.of(1, 2) } }`. Omit `value` for `{ tag: "Idle" }`. TypeScript narrows `value` when you check `tag`. Borrowed payloads are unsupported.
+
+### Put the tag beside the fields
+
+Put `/// @js tag=type` above an enum to keep the tag and the fields in one object. The [example](../examples/drawing.blood) uses this form for the shapes of a drawing.
+
+```blood
+/// A shape on a drawing.
+/// @js tag=type
+pub enum Shape {
+    /// @js name=circle
+    Circle { x: f64, y: f64, radius: f64 },
+    /// @js name=rect
+    Rect { x: f64, y: f64, width: f64, height: f64 },
+}
+```
+
+```js
+import { bounds, svg } from "./examples/drawing.blood"
+
+const circle = { type: "circle", x: 10, y: 10, radius: 4 }
+console.log(bounds(circle)) // { type: "rect", x: 6, y: 6, width: 8, height: 8 }
+console.log(svg([circle])) // An image with one circle
+```
+
+TypeScript narrows the object when you check `type`. The tag can have any name that [a field](#rename-a-type-a-field-or-a-variant) can have. A variant without data becomes an object with only the tag. Data in parentheses has no names, so it stays in `value`. For example, `Message(str)` becomes `{ type: "Message", value: "hi" }`. The build stops if a field has the same name as the tag.
 
 ### Pass a tree
 

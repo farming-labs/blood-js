@@ -240,7 +240,7 @@ export function listHelper(
         })
         lines.push(`.${pattern} => {`)
         put("u32", i + "u32")
-        const inner = depth + (v.union ? 0 : 1) + (arm.grouped ? 1 : 0)
+        const inner = depth + (v.union || arm.flat ? 0 : 1) + (arm.grouped ? 1 : 0)
         for (const [child, id] of children) write(child, id, inner)
         lines.push("},")
       }

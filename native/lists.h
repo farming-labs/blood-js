@@ -22,6 +22,9 @@ typedef struct bj_list_spec {
     const double *numbers;
     const napi_valuetype *kinds;
     const struct bj_list_spec *fields;
+    // The property that names a variant. One with a name has its fields beside this property.
+    const char *tag;
+    const char *variant;
     napi_typedarray_type view;
     size_t width;
     const char *description;
@@ -176,13 +179,15 @@ static BJ_OUTLINE bool bj_list_select(napi_env env, napi_value *value, bj_list_w
         return bj_list_append(env, writer, &index, sizeof(index));
     }
     napi_value tag;
+    const char *key = from->tag ? from->tag : "tag";
     if (!bj_group(env, *value, path, -1)) return false;
-    size_t end = bj_path_enter(writer, "tag", 3);
-    if (!bj_get(env, *value, "tag", path, &tag) ||
+    size_t end = bj_path_enter(writer, key, strlen(key));
+    if (!bj_get(env, *value, key, path, &tag) ||
         !bj_read_enum(env, tag, path, &index, from->names, NULL, from->count) ||
         !bj_list_append(env, writer, &index, sizeof(index))) return false;
     bj_path_leave(writer, end);
     *spec = &from->fields[index];
+    if ((*spec)->variant) return true;
     if ((*spec)->kind == BJ_L_empty) return bj_no_payload(env, *value, path);
     bj_path_enter(writer, "value", 5);
     return bj_get(env, *value, "value", path, value);
@@ -286,9 +291,10 @@ static bool bj_list_write(napi_env env, napi_value value, bj_list_writer *writer
         }
         if (spec->kind != BJ_L_tagged) break;
         // The value inside a variant comes last, so it can take the place of the variant.
-        if (!spec->kinds) ++level;
+        bool tagged = !spec->kinds;
         if (!bj_list_select(env, &value, writer, &spec)) return false;
         if (spec->kind == BJ_L_empty) return true;
+        if (tagged && !spec->variant) ++level;
     }
     size_t end = writer->end;
     switch (spec->kind) {
@@ -438,8 +444,12 @@ static BJ_OUTLINE napi_value bj_list_begin(napi_env env, bj_list_reader *in, con
          !bj_list_check(env, length <= UINT32_MAX && length <= in->input.len))) return NULL;
     *count = (uint32_t)length;
     bool object = spec->kind == BJ_L_record || spec->kind == BJ_L_map;
-    return bj_ok(env, object ? napi_create_object(env, &result)
-                             : napi_create_array_with_length(env, length, &result)) ? result : NULL;
+    if (!bj_ok(env, object ? napi_create_object(env, &result)
+                           : napi_create_array_with_length(env, length, &result))) return NULL;
+    if (!spec->variant) return result;
+    napi_property_descriptor tag = { .utf8name = spec->tag, .attributes = napi_default_jsproperty };
+    return bj_ok(env, napi_create_string_utf8(env, spec->variant, NAPI_AUTO_LENGTH, &tag.value)) &&
+           bj_ok(env, napi_define_properties(env, result, 1, &tag)) ? result : NULL;
 }
 
 // Defining a property keeps a key such as __proto__ from changing the object.
@@ -462,7 +472,7 @@ static BJ_OUTLINE napi_value bj_list_make_set(napi_env env, napi_value items) {
 
 static BJ_OUTLINE napi_value bj_list_make_tagged(napi_env env, const bj_list_spec *spec, uint32_t index, napi_value value) {
     napi_value tag = bj_make_enum(env, index, spec->names, NULL, spec->count);
-    return tag ? bj_group_result(env, false, value ? 2 : 1, (const char *[]){"tag", "value"},
+    return tag ? bj_group_result(env, false, value ? 2 : 1, (const char *[]){spec->tag ? spec->tag : "tag", "value"},
                                  (napi_value[]){tag, value}) : NULL;
 }
 
@@ -486,8 +496,8 @@ static napi_value bj_list_read(napi_env env, bj_list_reader *in, const bj_list_s
         if (spec->kind != BJ_L_tagged) break;
         if (!bj_list_take(env, in, &index, sizeof(index)) ||
             !bj_list_check(env, index < spec->count)) return NULL;
-        if (!spec->kinds) break;
-        // A union has no object around the value of its variant.
+        // A union has no object around the value of its variant. A record can hold the tag itself.
+        if (!spec->kinds && !spec->fields[index].variant) break;
         spec = &spec->fields[index];
         if (spec->kind == BJ_L_empty) return bj_make_null(env);
     }

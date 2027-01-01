@@ -39,19 +39,24 @@ function jsonKind(element: string) {
   return element === "str" ? "BJ_STRINGS" : element === "bool" ? "BJ_BOOLEANS" : "BJ_JSON"
 }
 
-function listSpec(value: Shape, fallback = false): string {
-  const open = fallback ? "{ .fallback = true, " : "{ "
+function listSpec(value: Shape, settings = ""): string {
+  const open = "{ " + settings
   if (value.kind === "tagged") {
+    const tag = value.tag ? `.tag = ${JSON.stringify(value.tag)}, ` : ""
     const selector = value.union
       ? ".kinds = " + unionKinds(value.union)
-      : ".names = " + strings(value.variants.map((v) => v.name))
-    const variants = value.variants.map((v) =>
-      v.payload ? listSpec(v.payload) : "{ .kind = BJ_L_empty }",
-    )
+      : tag + ".names = " + strings(value.variants.map((v) => v.name))
+    const variants = value.variants.map(({ name, payload, flat }) => {
+      const own = flat ? `${tag}.variant = ${JSON.stringify(name)}, ` : ""
+      if (payload) return listSpec(payload, own)
+      return `{ ${own}.kind = BJ_L_${flat ? "record" : "empty"} }`
+    })
     return `${open}.kind = BJ_L_tagged, .count = ${variants.length}, ${selector}, .fields = (const bj_list_spec[]){${variants.join(", ")}} }`
   }
   if (value.kind !== "leaf") {
-    const fields = value.fields.map((f) => listSpec(f.value, f.fallback)).join(", ")
+    const fields = value.fields
+      .map((f) => listSpec(f.value, f.fallback && ".fallback = true, "))
+      .join(", ")
     const names = strings(value.fields.map((f) => f.name))
     return `${open}.kind = BJ_L_${value.kind}, .count = ${value.fields.length}, .names = ${names}, .fields = (const bj_list_spec[]){${fields}} }`
   }
@@ -296,15 +301,16 @@ function renderFunction(
         )
       } else {
         checks.push(`bj_group(env, ${source}, "${path}", -1)`)
-        const tag = property(source, "tag", path)
+        const key = value.tag ?? "tag"
+        const tag = property(source, key, path)
         const names = strings(value.variants.map((v) => v.name))
         checks.push(
-          `bj_read_enum(env, ${tag}, "${path}.tag", &${ref}, ${names}, NULL, ${value.variants.length})`,
+          `bj_read_enum(env, ${tag}, "${path}.${key}", &${ref}, ${names}, NULL, ${value.variants.length})`,
         )
       }
       for (const [i, arm] of value.variants.entries()) {
         const start = checks.length
-        if (value.union) {
+        if (value.union || arm.flat) {
           if (!arm.payload) continue
           input(arm.payload, source, path)
         } else if (arm.payload) input(arm.payload, property(source, "value", path), path + ".value")
@@ -449,6 +455,19 @@ function renderFunction(
           )
           .join("")
         return selected + "bj_bad_variant(env)"
+      }
+      if (value.tag) {
+        const index = slot(false) + ".u32"
+        const names = strings(value.variants.map((v) => v.name))
+        const name = `bj_make_enum(env, ${index}, ${names}, NULL, ${value.variants.length})`
+        const selected = value.variants.map(({ payload, flat }, i) => {
+          let fields = payload ? [{ name: "value", value: payload }] : []
+          if (flat && payload?.kind === "record") fields = payload.fields
+          const keys = strings([value.tag!, ...fields.map((f) => f.name)])
+          const values = [name, ...fields.map((f) => output(f.value))]
+          return `${index} == ${i} ? bj_group_result(env, false, ${values.length}, ${keys}, (napi_value[]){${values.join(", ")}}) : `
+        })
+        return selected.join("") + "bj_bad_variant(env)"
       }
       return `bj_tagged_result(env, ${tagged(value)})`
     }

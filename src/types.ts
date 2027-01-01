@@ -117,7 +117,10 @@ export type UnionKind =
 export interface TaggedType extends Named {
   kind: "tagged"
   union?: UnionKind[]
-  variants: (Named & { named: boolean; fields: Parameter[] })[]
+  // The property that names the variant, if the source chooses one. A flat variant has its fields
+  // beside this property instead of in `value`.
+  tag?: string
+  variants: (Named & { named: boolean; fields: Parameter[]; flat?: true })[]
 }
 export interface TupleType {
   kind: "tuple"
@@ -275,7 +278,8 @@ export type Shape =
       name: string
       union?: UnionKind[]
       option?: true
-      variants: { name: string; payload: Shape | null; grouped: boolean }[]
+      tag?: string
+      variants: { name: string; payload: Shape | null; grouped: boolean; flat?: true }[]
     }
   | {
       kind: "record" | "tuple"
@@ -400,7 +404,8 @@ export function shape(type: BloodType, argument = false, blood = false): Shape {
         kind: "tagged",
         name: nameOf(type, blood),
         ...(type.union && { union: type.union }),
-        variants: type.variants.map(({ named, fields, ...variant }) => {
+        ...(type.tag && { tag: type.tag }),
+        variants: type.variants.map(({ named, fields, flat, ...variant }) => {
           const grouped = named || fields.length > 1
           const payload: Shape | null = grouped
             ? {
@@ -413,7 +418,7 @@ export function shape(type: BloodType, argument = false, blood = false): Shape {
             : fields.length
               ? shape(fields[0]!.type, argument, blood)
               : null
-          return { name: nameOf(variant, blood), payload, grouped }
+          return { name: nameOf(variant, blood), payload, grouped, ...(flat && { flat }) }
         }),
       }
     }

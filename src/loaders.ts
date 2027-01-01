@@ -437,28 +437,29 @@ function declarations(mod: BloodModule, wasm = false, asyncNames?: ReadonlySet<s
     }
     if (type.kind === "tagged") {
       const cases = type.variants.map((variant) => {
-        const { named, fields } = variant
+        const { named, fields, flat } = variant
         const name = nameOf(variant, true)
         const label = JSON.stringify(variant.name)
+        const tag = `${propertyName(type.tag ?? key)}: ${label}`
         if (!fields.length) {
-          const text = type.union ? "null" : `{ ${key}: ${label}; value?: never }`
+          const text = type.union ? "null" : `{ ${tag}${flat ? "" : "; value?: never"} }`
           return { name, label: type.union ? "null" : label, text }
         }
         for (const field of fields) collect(field.type)
         const values = fields.map((f) => f.declared ?? declaration(f.type))
+        const properties = fields.map((f, i) => ({
+          docs: docsOf(mod, type, variant, f),
+          text: `${propertyName(f.name)}: ${values[i]}`,
+        }))
+        if (flat) return { name, label, text: objectType([{ docs: [], text: tag }, ...properties]) }
         const data = named
-          ? objectType(
-              fields.map((f, i) => ({
-                docs: docsOf(mod, type, variant, f),
-                text: `${propertyName(f.name)}: ${values[i]}`,
-              })),
-            )
+          ? objectType(properties)
           : fields.length === 1
             ? values[0]!
             : "[" + values.join(", ") + "]"
         return type.union
           ? { name, label: data, text: data }
-          : { name, label, text: `{ ${key}: ${label}; value: ${data} }` }
+          : { name, label, text: `{ ${tag}; value: ${data} }` }
       })
       const union = cases.map((c) => c.text).join(" | ")
       types.set(

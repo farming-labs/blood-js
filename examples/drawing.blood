@@ -1,0 +1,38 @@
+namespace drawing
+
+/// A shape on a drawing.
+/// @js tag=type
+pub enum Shape {
+    /// A circle around its center.
+    /// @js name=circle
+    Circle { x: f64, y: f64, radius: f64 },
+    /// A rectangle, measured from its top left corner.
+    /// @js name=rect
+    Rect { x: f64, y: f64, width: f64, height: f64 },
+}
+
+/// Find the smallest rectangle around a shape.
+pub fn bounds(shape: Shape) -> Shape {
+    match shape {
+        .Circle { x, y, radius } => .Rect {
+            x: x - radius,
+            y: y - radius,
+            width: radius * 2.0,
+            height: radius * 2.0,
+        },
+        .Rect { .. } => shape.clone(),
+    }
+}
+
+/// Write the shapes as an SVG image.
+pub fn svg(shapes: Vec<Shape>) -> str {
+    let text = "<svg xmlns=\"http://www.w3.org/2000/svg\">"
+    for shape in shapes {
+        text.push(match shape {
+            .Circle { x, y, radius } => "<circle cx=\"$x\" cy=\"$y\" r=\"$radius\"/>",
+            .Rect { x, y, width, height } =>
+                "<rect x=\"$x\" y=\"$y\" width=\"$width\" height=\"$height\"/>",
+        })
+    }
+    "$text</svg>"
+}

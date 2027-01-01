@@ -69,6 +69,7 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
     "table",
     "router",
     "outline",
+    "drawing",
   ].map((name) =>
     readFileSync(new URL(`../examples/${name}.blood`, import.meta.url), "utf8")
       .replace(/^(\/\/\/ @js camelCase\n)?namespace \w+\s*/, "")
@@ -138,6 +139,7 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
       table: new api.Table(["a"]).row(["b"]).row(["c"]).toString(),
       router: new api.Router().add({ match: "/", to: "a", default: true }).find("x"),
       outline: api.contents(api.outline("# a\n## b\n# c")),
+      drawing: [api.bounds({ type: "circle", x: 1, y: 2, radius: 1 })].map((shape) => shape.type),
       nullable: [api.display(api.lookup(false)), api.lookup(true)],
       union: [api.toggle(true), api.toggle(null), api.describeInput("ሰላም")],
       choices: [
@@ -184,6 +186,7 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
     table: "| a |\n| --- |\n| b |\n| c |",
     router: "a",
     outline: "- a\n  - b\n- c\n",
+    drawing: ["rect"],
     nullable: ["Guest", { name: "Ada", level: "Writer" }],
     union: [false, 0, "ሰላም"],
     choices: ["Ready", true, true, 202],

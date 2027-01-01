@@ -60,6 +60,7 @@ See the [Vite](test/vite.test.mjs), [optional value](test/option.test.mjs), [Web
 - [x] Convert [maps and sets](examples/collections.blood) to plain objects and `Set` values. [Check](test/collections.test.mjs) special keys, nesting limits and containers that would read as empty.
 - [x] Accept [plain JavaScript unions](examples/unions.blood) and [reject ambiguous variants](test/unions.test.mjs) before compilation.
 - [x] Expose enums with positional or named data as tagged unions in Node, WebAssembly and TypeScript.
+- [x] Put the [tag of an enum beside its fields](examples/drawing.blood), as in `{ type: "circle", radius: 4 }`. [Check](test/tags.test.mjs) every container, data in parentheses, callbacks, errors, messages, refusals and TypeScript.
 - [x] Pass [trees](examples/outline.blood), which are records and enums that contain their own type. [Check](test/recursive.test.mjs) every container, defaults, instances, callbacks, the greatest depth, objects that contain themselves and TypeScript.
 - [x] Convert `Result<T, E>` and a single declared failure type into recoverable JS errors.
 - [x] Give an [error](examples/errors.blood) the name of its Blood variant as `code` and the data as `value`. [Check](test/errors.test.mjs) every kind of result and data, instances, loops, workers and TypeScript.

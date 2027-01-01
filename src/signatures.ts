@@ -372,6 +372,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
   const portable = new Set<string>()
   const classNames = new Set<string>()
   const unions = new Map<string, number>()
+  const tags = new Map<string, { name: string; start: number }>()
   const errors = new Map<string, number>()
   const enumExports = new Map<string, { start: number; numeric: boolean }>()
   const definitions = new Map<string, { kind: "record" | "enum"; body: Token }>()
@@ -429,12 +430,22 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       const lines = token.docs.filter(directive)
       const words = lines.flatMap((line) => directive(line)!)
       const renames = words.filter((word) => word.startsWith("name="))
-      const marker = words.filter((word) => !word.startsWith("name=")).join(" ")
+      const [tag, ...others] = words.filter((word) => word.startsWith("tag="))
+      const marker = words.filter((word) => !/^(?:name|tag)=/.test(word)).join(" ")
       if (renames.length) {
         const alias = renames[0]!.slice(5)
         if (renames.length > 1 || !isExportName(alias) || builtinTypes.has(alias))
           fail(lines[0]!.start, "Use `/// @js name=PublicName` once, with a valid TypeScript name.")
         aliases.set(id, { name: alias, start: lines[0]!.start })
+      }
+      if (tag) {
+        const name = tag.slice(4)
+        if (kind !== "enum" || marker || others.length || !isMemberName(name))
+          fail(
+            lines[0]!.start,
+            "Use `/// @js tag=type` once, on a public enum with data. Only `name=` can stand beside it.",
+          )
+        tags.set(id, { name, start: body.start })
       }
       if (marker === "union" || marker.startsWith("union ")) {
         if (kind !== "enum" || marker !== "union")
@@ -476,12 +487,12 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         if (renames.length)
           fail(lines[0]!.start, `Remove \`name=\`. ${wrapper} has a type in JavaScript already.`)
         marked.add(id)
-      } else if (marker || (lines.length && !renames.length)) {
+      } else if (marker || (lines.length && !renames.length && !tag)) {
         const given = `\`${`@js ${marker}`.trim()}\``
         fail(
           lines[0]!.start,
           kind === "enum"
-            ? `Replace ${given} on an enum. Use \`@js union\`, \`@js enum\`, \`@js enum number\` or \`@js error\`.`
+            ? `Replace ${given} on an enum. Use \`@js union\`, \`@js tag=type\`, \`@js enum\`, \`@js enum number\` or \`@js error\`.`
             : `Replace ${given} on a struct. Use \`@js class\`, \`@js portable\`, \`@js external\` or \`@js external portable\` for a class, or the setting of a wrapper such as \`@js date\`.`,
         )
       }
@@ -677,6 +688,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       const fields: Parameter[] = []
       const names = new Set<string>()
       const numbers: number[] | undefined = enumExports.get(id)?.numeric ? [] : undefined
+      const tag = tags.get(id)?.name
       while (peek() !== undefined) {
         const first = tokens[cursor]!
         const above = first.docs
@@ -708,6 +720,10 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
                 const member = fieldLabel(key, above)
                 if (member.name === "__proto__" || payload.some((p) => p.name === member.name))
                   error(`Invalid or duplicate field '${member.name}' in '${id}.${field}'.`)
+                if (member.name === tag)
+                  error(
+                    `Rename '${tag}' in '${id}.${field}'. The tag of this enum is the same property.`,
+                  )
                 describe(`${path}.${plainName(key)}`, above)
                 expect(":")
                 payload.push({ ...member, type: type("field") })
@@ -719,6 +735,10 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
             })
           } else if (take("(")) {
             if (peek() === ")") error(`Remove empty parentheses from '${id}.${field}'.`)
+            if (tag === "value")
+              error(
+                `Choose another tag for '${id}'. Data in parentheses already uses the property 'value'.`,
+              )
             do {
               payload.push({ name: String(payload.length), type: type("field") })
             } while (take(",") && peek() !== ")")
@@ -751,6 +771,16 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
           union.push(kind)
         }
         return { kind: "tagged", ...own, variants, union }
+      }
+      if (tag) {
+        const data = variants.filter((v) => v.fields.length)
+        if (!data.length)
+          fail(def.body.start, `Remove \`tag=\`. JavaScript uses the names of '${id}' as text.`)
+        // Only data in parentheses needs a property of its own.
+        const flat = data.every((v) => v.named)
+        for (const variant of variants)
+          if (variant.named || (flat && !variant.fields.length)) variant.flat = true
+        return { kind: "tagged", ...own, tag, variants }
       }
       if (thrown || variants.some((v) => v.fields.length))
         return { kind: "tagged", ...own, variants }
@@ -1411,6 +1441,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
   }
   inResult = true
   for (const [id, start] of unions) named(id, start)
+  for (const [id, { start }] of tags) named(id, start)
   inResult = false
   for (const [id, start] of errors) named(id, start, true)
   const enums: EnumType[] = []
