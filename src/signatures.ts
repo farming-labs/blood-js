@@ -130,7 +130,7 @@ function wordsOf(name: string) {
 function scan(source: string, fail: Fail, comments: Token[] = []): Token[] {
   const tokens: Token[] = []
   let docs: Token[] = []
-  const token = /\s+|\/\/[^\r\n]*|\/\*|r(#*)"|[bc]"|"""|(?:r#)?[A-Za-z_]\w*|->|./sy
+  const token = /\s+|\/\/[^\r\n]*|\/\*|r(#*)"|[bc]"|"""|(?:r#)?[A-Za-z_]\w*|\d\w*|->|./sy
   let cursor = 0
 
   function skipString(open: string, start: number) {
@@ -325,7 +325,7 @@ function annotation(comments: Token[], start: number, fail: Fail) {
       else if (word.startsWith("types=") && !settings.types) {
         const text = word.slice(6)
         const offset = comment.start + comment.text.indexOf(word) + 6
-        if (!/^[\w<>()[\],.]+$/.test(text))
+        if (!/^[\w<>()[\],.;]+$/.test(text))
           fail(offset, "Use concrete Blood types in `types=`, separated by commas without spaces.")
         settings.types = { text, start: offset, end: offset + text.length }
       } else
@@ -1076,6 +1076,12 @@ export function parseModule(
           def.body.start,
           `Recursive type '${id}' has no end. Put it in an Option, a collection or one of several variants.`,
         )
+      const bytes = arrayBytes(parsed)
+      if (bytes > maxNestedBytes)
+        fail(
+          def.body.start,
+          `Use a Vec for the arrays in '${id}'. They can take ${bytes} bytes on the stack for every level of this type, and ${maxNestedBytes} bytes is the limit.`,
+        )
     }
     const result = recursive ?? parsed
     cache.set(id, result)
@@ -1090,7 +1096,10 @@ export function parseModule(
     if (type.kind === "tagged")
       return type.variants.some(({ fields }) => fields.every((f) => ends(f.type, above)))
     return (
-      (type.kind !== "record" && type.kind !== "tuple" && type.kind !== "box") ||
+      (type.kind !== "record" &&
+        type.kind !== "tuple" &&
+        type.kind !== "box" &&
+        !(type.kind === "list" && type.size)) ||
       partsOf(type).every((part) => ends(part, above))
     )
   }
@@ -1137,6 +1146,62 @@ export function parseModule(
     const levels = Math.max(listDepth(element), rows ? rows + 1 : 0, tree ? 2 : 1)
     if (levels > maxVectorDepth) fail(start, limit)
     return { kind: "list", collection: name, element, depth: levels }
+  }
+  // Blood keeps an array on the stack. A WebAssembly module has one megabyte of it, which has to hold
+  // several copies of each argument, and all levels of a type that contains itself.
+  const maxArrayBytes = 32 * 1024
+  const maxNestedBytes = 512
+  // The bytes that a value can take on the stack.
+  function bytesOf(type: BloodType, above: BloodType[] = []): number {
+    if (type === "bool") return 1
+    if (isNumeric(type)) return Number(type.slice(1)) / 8
+    if (type === "std.json.Value") return 56
+    if (isOpaque(type) || type === "JSDate" || type === "JSReference") return 8
+    // A text or a vector. The type of an option around a number is a string, too.
+    if (typeof type === "string") return 24
+    const sum = (fields: Parameter[]) =>
+      fields.reduce((n, field) => n + Math.max(8, bytesOf(field.type, above)), 0)
+    if (type.kind === "option") return 8 + bytesOf(type.inner, above)
+    if (type.kind === "list" && type.size)
+      return (type.optional ? 8 : 0) + type.size * itemBytes(type.element, above)
+    if (type.kind === "list") return type.collection ? 176 : 24
+    if (type.kind === "record" || type.kind === "tuple") return sum(type.fields)
+    if (type.kind === "tagged") return 8 + Math.max(...type.variants.map((v) => sum(v.fields)))
+    // Blood keeps a value of a type that is directly inside the same type elsewhere.
+    if (type.kind === "recursive" && type.definition && !above.includes(type))
+      return bytesOf(type.definition, [...above, type])
+    // The parser does not know the private fields of a class.
+    return type.kind === "class" ? 64 : 8
+  }
+  // The bridge has to write out a call for each item, unless the items are numbers or booleans. So
+  // any other item counts as 8 bytes or more, which limits the number of calls.
+  function itemBytes(type: BloodType, above?: BloodType[]) {
+    return isScalar(type) ? bytesOf(type) : Math.max(8, bytesOf(type, above))
+  }
+  // The bytes of all arrays in one level of a type that contains itself.
+  function arrayBytes(type: BloodType): number {
+    if (typeof type === "string" || type.kind === "recursive") return 0
+    if (type.kind === "list" && type.size) return bytesOf(type)
+    const sum = (parts: BloodType[]) => parts.reduce((n, part) => n + arrayBytes(part), 0)
+    if (type.kind !== "tagged") return sum(partsOf(type))
+    return Math.max(...type.variants.map((v) => sum(v.fields.map((field) => field.type))))
+  }
+  // Blood only accepts a written-out number.
+  function arrayLength(element: BloodType, start: number) {
+    const text = tokens[cursor]?.text ?? ""
+    const digits = /^(0x[\da-f_]+|0o[0-7_]+|0b[01_]+|\d[\d_]*)(?:[iu]\d+)?$/i.exec(text)?.[1]
+    if (!digits) return error("Write the length of this array as a number, as in `[u8; 32]`.")
+    cursor++
+    const size = Number(digits.replaceAll("_", ""))
+    if (!size) fail(start, "Give this array at least one item.")
+    if (element === "()") fail(start, "Store a value in each item of this array.")
+    const bytes = size * itemBytes(element)
+    if (bytes > maxArrayBytes)
+      fail(
+        start,
+        `Use a Vec here. This array can take ${Math.ceil(bytes / 1024)} KB on the stack, and ${maxArrayBytes / 1024} KB is the limit.`,
+      )
+    return size
   }
   function classType(name: string): ClassType {
     return {
@@ -1245,8 +1310,9 @@ export function parseModule(
       case "std.Option": {
         expect("<")
         const hint =
-          "Use Option<T> with a scalar, string, Date, owned vector, map, set, record, tuple, tagged enum or fieldless enum."
-        if (peek() === "[") fail(start, hint)
+          "Use Option<T> with a scalar, string, Date, owned vector, array, map, set, record, tuple, tagged enum or fieldless enum."
+        // A slice, which has no length behind its element.
+        if (peek() === "[" && tokens[cursor + 2]?.text === "]") fail(start, hint)
         const given = type(position, depth, inputs)
         const inner = unboxed(given)
         if (typeof inner === "object" && "union" in inner && inner.union)
@@ -1279,46 +1345,42 @@ export function parseModule(
       case "[":
       case "Vec":
       case "std.Vec": {
-        const slice = word === "["
-        if (!slice) expect("<")
-        if (depth >= maxVectorDepth) fail(start, `Use at most ${maxVectorDepth} vector dimensions.`)
-        const name = peek()
-        const parameter = position !== "field" && name ? substitutions.get(name) : undefined
-        const plain = parameter ?? (isScalar(name) || name === "str" ? name : undefined)
-        const element = plain || slice ? plain : type(position, depth + 1)
-        if (plain || slice) cursor++
-        if (!slice && typeof element === "string") {
-          const vector = jsonVector(`Vec<${element}>`)
-          if (vector) {
-            if (vector.depth > maxVectorDepth)
-              fail(start, `Use at most ${maxVectorDepth} vector dimensions.`)
-            expect(">")
-            return vector.type as BloodType
-          }
+        const vector = word !== "["
+        if (vector) expect("<")
+        const limit = `Use at most ${maxVectorDepth} vector dimensions.`
+        if (depth >= maxVectorDepth) fail(start, limit)
+        const element = type(position, depth + 1)
+        const size = vector || !take(";") ? undefined : arrayLength(element, start)
+        const text =
+          typeof element === "string" && (vector || size) && jsonVector(`Vec<${element}>`)
+        const levels = Math.max(
+          text ? text.depth : 0,
+          vector || size ? listDepth(element) : 0,
+          size ? 1 : 0,
+        )
+        if (levels > maxVectorDepth) fail(start, limit)
+        if (size) {
+          expect("]")
+          return { kind: "list", element, depth: levels, size }
         }
-        const levels = !slice && element ? listDepth(element) : 0
-        if (levels && element) {
-          if (levels > maxVectorDepth)
-            fail(start, `Use at most ${maxVectorDepth} vector dimensions.`)
-          expect(">")
-          return { kind: "list", element, depth: levels }
-        }
-        if (!isNumeric(element))
+        if (!levels && !isNumeric(element))
           return fail(
             start,
             "Use a numeric element type in a slice. Vectors also accept text, booleans, JSON, typed values, tuples, enums, records and nested vectors.",
           )
-        expect(slice ? "]" : ">")
+        expect(vector ? ">" : "]")
+        if (text) return text.type as BloodType
+        if (levels) return { kind: "list", element, depth: levels }
+        if (vector) return `Vec<${element}>` as BloodType
         if (
-          slice &&
-          (depth > 0 ||
-            (position !== "parameter" && !inputs?.some((p) => p.type === `[${element}]`)))
+          depth > 0 ||
+          (position !== "parameter" && !inputs?.some((p) => p.type === `[${element}]`))
         )
           fail(
             start,
             `Use Vec<${element}> for owned data. A borrowed [${element}] result needs a matching input slice.`,
           )
-        return slice ? `[${element}]` : `Vec<${element}>`
+        return `[${element}]` as BloodType
       }
       case "(": {
         if (take(")")) {
@@ -1640,7 +1702,8 @@ export function parseModule(
         !params.every(({ type }) =>
           typeof type === "string"
             ? isScalar(type) || type.startsWith("[")
-            : type.kind === "refined",
+            : type.kind === "refined" ||
+              (type.kind === "list" && type.size && isNumeric(type.element) && !type.optional),
         )
       )
         fail(start, "Use only scalar and slice arguments alongside a mutable slice.")

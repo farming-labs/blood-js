@@ -136,6 +136,8 @@ test("rejects unsupported or ambiguous entry points", () => {
     ["pub fn f(n: Option<Option<i32>>) {}", /Option/],
     ["pub fn f() -> Option<Option<Vec<u8>>> {}", /Option/],
     ["pub fn f() -> Option<[u8]> {}", /Option/],
+    ["pub fn f(x: [u8]) -> Option<[u8]> {}", /Option/],
+    ["pub fn f(x: Option<[u8]>) {}", /Option/],
     ["pub fn f(mut x: i32) {}", /mut/],
     ["pub fn f(move x: str) {}", /move/],
     ["pub fn f(mut x: [u8] = [0]) {}", /default of 'x'/],

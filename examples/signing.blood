@@ -1,0 +1,25 @@
+namespace signing
+
+/// The public half of a key, which everyone can have.
+pub fn publicKey(seed: [u8; 32]) -> [u8; 32] { std.crypto.ed25519_public(seed) }
+
+/// Sign a message with the secret half.
+pub fn sign(seed: [u8; 32], message: [u8]) -> [u8; 64] {
+    std.crypto.ed25519_sign_bytes(seed, message)
+}
+
+/// Whether the owner of a key has signed exactly this message.
+pub fn verify(key: [u8; 32], message: [u8], signature: [u8; 64]) -> bool {
+    std.crypto.ed25519_verify_bytes(key, message, signature) is .Valid
+}
+
+/// The start of a key in four groups, which people can read to each other.
+pub fn fingerprint(key: [u8; 32]) -> [str; 4] {
+    let digest = std.crypto.sha256(key)
+    [
+        std.enc.hex_str(digest[0..2]),
+        std.enc.hex_str(digest[2..4]),
+        std.enc.hex_str(digest[4..6]),
+        std.enc.hex_str(digest[6..8]),
+    ]
+}

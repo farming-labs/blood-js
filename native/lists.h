@@ -17,6 +17,8 @@ typedef struct bj_list_spec {
     } kind;
     bool optional;
     bool fallback;
+    // The length of an array, which is in `count`, is part of its type.
+    bool fixed;
     uint32_t count;
     napi_typedarray_type view;
     const char *const *names;
@@ -198,7 +200,9 @@ static BJ_OUTLINE bool bj_list_open(napi_env env, napi_value *value, bj_list_wri
         if (!array) return bj_invalid(env, path, "an array", false);
         *keys = *value;
     }
-    return bj_ok(env, napi_get_array_length(env, *keys, count)) && bj_list_length(env, writer, *count);
+    return bj_ok(env, napi_get_array_length(env, *keys, count)) &&
+           (!spec->fixed || bj_sized(env, *count, spec->count, path, "an array")) &&
+           bj_list_length(env, writer, *count);
 }
 
 // Read a part of an object or array, and add its name to the path.
@@ -295,6 +299,7 @@ static BJ_OUTLINE bool bj_list_write_part(napi_env env, napi_value value, bj_lis
         else if (spec->kind == BJ_L_Uint8ClampedArray)
             ok = bj_borrow_array(env, value, path, &view, napi_uint8_clamped_array, 1, "a Uint8ClampedArray");
         else ok = bj_borrow_buffer(env, value, path, &view, spec->kind == BJ_L_DataView);
+        ok = ok && (!spec->fixed || bj_sized(env, view.len, spec->count, path, spec->description));
         return ok && bj_list_length(env, writer, view.len) &&
                bj_list_append(env, writer, view.data, view.len * width);
     }

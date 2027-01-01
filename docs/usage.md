@@ -293,11 +293,12 @@ Use one namespace per standalone file. The binding generator exposes explicit to
 | `JSBigInt`                             | `bigint`             | Pass any size through Blood. JavaScript handles arithmetic               |
 | `bool`                                 | `boolean`            | No coercion                                                              |
 | Type with a `where` rule               | Its base type        | Blood [checks the rule](#check-a-number-with-a-rule) before the call     |
-| `Option<T>`                            | `T \| null`          | Scalars, strings, dates, vectors, maps, sets, records, tuples and enums  |
+| `Option<T>`                            | `T \| null`          | Scalars, strings, dates, arrays, maps, sets, records, tuples and enums   |
 | `Box<T>`                               | Same as `T`          | JavaScript only sees [what is inside](#pass-a-tree)                      |
 | `str`                                  | `string`             | UTF-8, including embedded NULs                                           |
 | `[T]`                                  | Matching typed array | Numeric input or input-backed result. JS owns a copy of the result       |
 | `Vec<T>`                               | Typed array or array | Numeric elements use typed arrays. Node returns a `Buffer` for `Vec<u8>` |
+| `[T; N]`                               | Typed array or array | Exactly [N items](#fix-the-length-of-an-array), such as the 32 of a key  |
 | `Map<str, T>`, `std.BTreeMap<str, T>`  | Plain object         | Own enumerable string keys. A tree returns them sorted                   |
 | `Set<T>`, `std.BTreeSet<T>`            | `Set`                | Scalars, strings and fieldless enums                                     |
 | Public struct                          | Object               | Public fields as own properties. A field with a default can be missing   |
@@ -501,6 +502,32 @@ console.log([...output]) // [9, 20, 22, 9]
 ```
 
 Use synchronous free functions with only scalar and numeric slice arguments. The adapter rejects overlapping ranges if either range is mutable. Empty ranges and disjoint views of the same buffer are valid. Validation happens before any write. If Blood writes a value and then throws or traps, that write remains visible. See the [ownership decision](decisions.md#d027-let-a-synchronous-function-write-to-a-callers-typed-array).
+
+### Fix the length of an array
+
+Use `[T; N]` for data that always has the same length, such as a key, a point or a matrix. The [signing example](../examples/signing.blood) reads keys of 32 bytes and returns a signature of 64.
+
+```blood
+/// The public half of a key, which everyone can have.
+pub fn publicKey(seed: [u8; 32]) -> [u8; 32] { std.crypto.ed25519_public(seed) }
+```
+
+```js
+import { randomBytes } from "node:crypto"
+import { fingerprint, publicKey, sign, verify } from "./examples/signing.blood"
+
+const seed = randomBytes(32)
+const message = Buffer.from("42 apples")
+const signature = sign(seed, message)
+
+console.log(signature.length, verify(publicKey(seed), message, signature)) // 64 true
+console.log(fingerprint(publicKey(Buffer.alloc(32)))) // ["139e", "3940", "e64b", "5491"]
+publicKey(Buffer.alloc(31)) // RangeError: Pass a Uint8Array with 32 elements for argument `seed`.
+```
+
+Another length throws before Blood runs, with the code `ERR_OUT_OF_RANGE`. Numbers use the same typed arrays as in a `Vec`, and other items an ordinary array. TypeScript declares a tuple such as `[string, string, string, string]` for up to 8 of them, and `string[]` beyond that. It cannot see the length of a typed array.
+
+An array fits into options, records, maps, callbacks and workers like a `Vec`. Only `move` and [`@js external`](#buffers-and-typed-arrays) need a vector. Blood keeps an array on the stack, so the build refuses one that can take more than 32 KB, such as `[f64; 5000]`. All arrays in one level of a [tree](#pass-a-tree) can take 512 bytes. Use a `Vec` for more.
 
 ### Use an enum at runtime
 

@@ -57,8 +57,8 @@ export function open(content: Shape, box: string, path: Path) {
   const type = listType(content, path)
   if (owning(content)) return `std.Box.into_inner<${type}>(move ${box})`
   if (direct(content) && !content.boxes) return `std.Box.get<${type}>(${box})`
-  // Only a range turns the view of a vector into a slice.
-  const range = type.startsWith("Vec<") && content.kind === "leaf" && content.type === "array"
+  // Only a range turns the view of a vector or an array into a slice.
+  const range = /^(?:Vec<|\[)/.test(type) && content.kind === "leaf" && content.type === "array"
   return `std.Box.view<${type}>(${box})${range ? "[..]" : ""}`
 }
 
@@ -76,6 +76,8 @@ export function listType(value: Shape, path: Path): string {
   if (value.recursive) return path(value.recursive.name)
   const name = wrapper(value)
   if (name) return path(name)
+  if (value.size)
+    return `[${value.list ? listType(value.list, path) : value.element}; ${value.size}]`
   if (value.collection) return `std.${value.collection}<${typeArguments(value, path)}>`
   if (value.list) return `Vec<${listType(value.list, path)}>`
   if (value.element) return value.owned === false ? `[${value.element}]` : `Vec<${value.element}>`
@@ -133,6 +135,16 @@ export function listHelper(
     )
     lines.push(`${cursor} += ${width}u64`)
     return id
+  }
+  // An array needs all of its items at once, so each call of this function reads the next one.
+  function item(v: Shape) {
+    const start = lines.length
+    const out = read(v)
+    const body = [...lines.splice(start), out]
+    const part = `item${parts.length}_${name}`
+    const head = `priv fn ${part}(${bytes}: [u8], mut ${cursor}: u64) -> ${listType(v, path)} {`
+    parts.push([head, ...body].join("\n    ") + "\n}")
+    return part
   }
   function read(v: Shape): string {
     const content = unboxed(v)
@@ -197,6 +209,22 @@ export function listHelper(
       lines.push(`while ${index} < ${count} {`)
       const fields = entry(v).map((field) => "move " + read(field))
       lines.push(`${out}.insert(${fields.join(", ")})`, `${index} += 1u64`, "}")
+      return out
+    }
+    if (v.size) {
+      const type = listType(v, path)
+      lines.push(`assert ${number("u64")} == ${v.size}u64`)
+      // Blood can only repeat a value that it copies. Write out all items of any other type.
+      const flags = v.list && listType(v.list, path) === "bool"
+      if (v.list && !flags) {
+        const next = `${item(v.list)}(${bytes}, mut ${cursor})`
+        return bind(`[${Array(v.size).fill(next).join(", ")}]`, type)
+      }
+      const out = bind(`[${flags ? "false" : "0" + v.element}; ${v.size}]`, type)
+      const index = bind("0u64")
+      lines.push(`while ${index} < ${v.size}u64 {`)
+      const next = v.list ? read(v.list) : number(v.element!)
+      lines.push(`${out}[${index}] = ${next}`, `${index} += 1u64`, "}")
       return out
     }
     if (v.list || v.element || v.type === "str") {
@@ -318,11 +346,13 @@ export function listHelper(
       for (const [field, id] of fields) write(field, id, depth + 1)
       lines.push("})")
     } else if (v.element || v.list) {
-      put("u64", expr + ".len()")
+      // The view of an array in a box has no length.
+      const count = v.size ? v.size + "u64" : expr + ".len()"
+      put("u64", count)
       if (v.element === "u8") lines.push(`${bytes}.push_bytes(${expr})`)
       else {
         const index = bind("0u64")
-        lines.push(`while ${index} < ${expr}.len() {`)
+        lines.push(`while ${index} < ${count} {`)
         const item = `${expr}[${index}]`
         if (v.list) write(v.list, item, depth + 1)
         else put(v.element!, item)

@@ -98,6 +98,8 @@ export interface ListType {
   depth: number
   optional?: boolean
   collection?: Collection
+  // The length of an array such as `[f64; 3]`, which Blood keeps on the stack.
+  size?: number
 }
 export interface EnumType extends Named {
   kind: "enum"
@@ -334,6 +336,7 @@ export type Leaf = Boxed & {
   type: ScalarType | "str" | "array" | "()"
   element?: Numeric
   owned?: boolean
+  size?: number
   optional: boolean
   // The boxes inside the `Option` of an optional value.
   inner?: number
@@ -426,7 +429,11 @@ function symbolOf(type: BloodType): string {
     case "box":
       return "Box_" + symbolOf(type.inner)
     case "list":
-      return `${type.optional ? "Option_" : ""}${type.collection ?? "Vec"}_${symbolOf(type.element)}`
+      return [
+        ...(type.optional ? ["Option"] : []),
+        type.size ? "array" + type.size : (type.collection ?? "Vec"),
+        symbolOf(type.element),
+      ].join("_")
     case "tuple":
       return [`tuple${type.fields.length}`, ...type.fields.map((f) => symbolOf(f.type))].join("_")
     case "callback":
@@ -444,7 +451,7 @@ function callbackValue(type: BloodType, reply: boolean, blood: boolean): Leaf {
     !(typeof type === "object" && type.kind === "box") &&
     !(value.optional || value.list || value.recursive) &&
     !(value.json || value.encoding || value.view) &&
-    !(reply && value.element && value.element !== "u8")
+    !(reply && value.element && (value.size || value.element !== "u8"))
   return plain ? value : { kind: "leaf", type: "str", optional: false, encoded: value }
 }
 
@@ -493,15 +500,19 @@ export function shape(type: BloodType, argument = false, blood = false): Shape {
     if (type.kind === "list" || type.kind === "recursive") {
       const owning = classNames(type, blood)
       const own = owning.length && { owning }
-      if (type.kind === "list")
+      if (type.kind === "list") {
+        const { element, size, collection } = type
+        const kind = { kind: "leaf", ...(size && { size }), optional: !!type.optional } as const
+        // The numbers of an array are in a typed array, like those of a vector.
+        if (size && isNumeric(element)) return { ...kind, type: "array", element, owned: true }
         return {
-          kind: "leaf",
+          ...kind,
           type: "str",
-          list: shape(type.element, argument, blood),
-          ...(type.collection && { collection: type.collection }),
+          list: shape(element, argument, blood),
+          ...(collection && { collection }),
           ...own,
-          optional: !!type.optional,
         }
+      }
       const recursive = { name: nameOf(type, blood), layout: layoutOf(type, argument) }
       return { kind: "leaf", type: "str", optional: false, recursive, ...own }
     }
@@ -762,8 +773,9 @@ export function canBorrowInputs(fn: Binding, async: boolean) {
   )
 }
 
+// An array is on the stack of the call, so only a vector can take over a copy from the heap.
 export function snapshotElement(value: Leaf) {
-  return value.owned && !value.encoding ? value.element : undefined
+  return value.owned && !value.size && !value.encoding ? value.element : undefined
 }
 
 export function externalElements(mod: BloodModule, kind: "vector" | "slice") {

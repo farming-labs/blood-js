@@ -39,9 +39,20 @@ function invalid(path: string, expected: string, range = false): never {
   throw Object.assign(new TypeError(message), { code: "ERR_INVALID_ARG_TYPE" })
 }
 
+// An array such as `[f64; 3]` has the same length in every call.
+function sized(length: number, size: number | undefined, name: string, kind: string) {
+  if (size && length !== size)
+    invalid(name, `${kind} with ${size} element${size === 1 ? "" : "s"}`, true)
+}
+
 type Bytes = { data: Uint8Array; length: number; mutable?: boolean }
 const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype)
-function viewBytes(value: unknown, name: string, kind: Numeric | "Uint8ClampedArray"): Bytes {
+function viewBytes(
+  value: unknown,
+  name: string,
+  kind: Numeric | "Uint8ClampedArray",
+  size?: number,
+): Bytes {
   const ctor = kind === "Uint8ClampedArray" ? Uint8ClampedArray : views[kind]
   // A view can shadow its offsets or borrow another typed array's prototype.
   if (
@@ -52,12 +63,15 @@ function viewBytes(value: unknown, name: string, kind: Numeric | "Uint8ClampedAr
   const buffer = Reflect.get(typedArrayPrototype, "buffer", value)
   const offset = Reflect.get(typedArrayPrototype, "byteOffset", value)
   const length = Reflect.get(typedArrayPrototype, "length", value)
+  let data: Uint8Array
   try {
     Reflect.get(ArrayBuffer.prototype, "byteLength", buffer)
-    return { data: new Uint8Array(buffer, offset, length * ctor.BYTES_PER_ELEMENT), length }
+    data = new Uint8Array(buffer, offset, length * ctor.BYTES_PER_ELEMENT)
   } catch {
     invalid(name, "an attached, unshared " + ctor.name)
   }
+  sized(length, size, name, "a " + ctor.name)
+  return { data, length }
 }
 
 function copyBuffer(value: unknown, name: string, kind: "ArrayBuffer" | "DataView"): Bytes {
@@ -80,13 +94,14 @@ function copyInput(
   value: unknown,
   name: string,
   kind: Numeric | "str" | "Uint8ClampedArray",
+  size?: number,
 ): Bytes {
   if (kind === "str") {
     if (typeof value !== "string") invalid(name, "a string")
     const data = new TextEncoder().encode(value)
     return { data, length: data.length }
   }
-  const { data, length } = viewBytes(value, name, kind)
+  const { data, length } = viewBytes(value, name, kind, size)
   return { data: data.slice(), length }
 }
 
@@ -383,7 +398,7 @@ function input(value: unknown, spec: Shape, name: string, args: Input[], refs: H
   }
   if (spec.json) value = encodeJson(value, spec.json, name)
   if (spec.type === "str" || spec.type === "array")
-    args.push(copyInput(value, name, spec.type === "str" ? "str" : spec.element!))
+    args.push(copyInput(value, name, spec.type === "str" ? "str" : spec.element!, spec.size))
   else args.push(refinedScalar(value, spec, name, refs))
 }
 
@@ -490,6 +505,7 @@ function encodeList(value: unknown, list: Shape, name: string, refs: Handles): B
     const count = value.length
     if (!Number.isInteger(count) || count < 0 || count > 0xffffffff)
       invalid(path, "a valid array length", true)
+    sized(count, spec.size, path, "an array")
     number("u64", BigInt(count))
     for (let i = 0; i < count; i++) {
       const key = path + "." + i
@@ -533,7 +549,7 @@ function encodeList(value: unknown, list: Shape, name: string, refs: Handles): B
     if (spec.type === "str" || spec.element) {
       if (spec.json) value = encodeJson(value, spec.json, path)
       const { data, length } = spec.element
-        ? viewBytes(value, path, spec.element)
+        ? viewBytes(value, path, spec.element, spec.size)
         : copyInput(value, path, "str")
       number("u64", BigInt(length))
       append(data)
@@ -924,7 +940,7 @@ export async function instantiateModule(
           if (value === undefined) return empty(p.value, checked)
         }
         if (mutates && p.value.kind === "leaf" && p.value.element) {
-          const view = viewBytes(value, p.name, p.value.element)
+          const view = viewBytes(value, p.name, p.value.element, p.value.size)
           const bytes = view.data
           if (bytes.byteLength) {
             for (const other of checked) {

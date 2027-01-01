@@ -68,6 +68,7 @@ function listSpec(value: Shape, settings = ""): string {
   if (value.recursive)
     return `${open}.kind = BJ_L_recursive, .fields = &bj_layout_${value.recursive.layout} }`
   const start = `${open}.optional = ${value.optional}, .kind = BJ_L_`
+  const fixed = value.size ? `.fixed = true, .count = ${value.size}, ` : ""
   if (value.date) return start + "date }"
   if (value.reference) return start + "reference }"
   if (value.view) return start + value.view + " }"
@@ -75,7 +76,7 @@ function listSpec(value: Shape, settings = ""): string {
   if (value.opaque) return start + `opaque, .opaque = BJ_${value.opaque} }`
   if (value.list) {
     const kind = value.collection?.endsWith("Map") ? "map" : value.collection ? "set" : "list"
-    return start + `${kind}, .fields = (const bj_list_spec[]){${listSpec(value.list)}} }`
+    return start + `${kind}, ${fixed}.fields = (const bj_list_spec[]){${listSpec(value.list)}} }`
   }
   if (value.enumeration) {
     const { variants, numbers } = value.enumeration
@@ -86,7 +87,9 @@ function listSpec(value: Shape, settings = ""): string {
   }
   if (value.element) {
     const [type, js, view] = numeric[value.element]
-    return start + `array, .view = ${view}, .width = sizeof(${type}), .description = "a ${js}" }`
+    return (
+      start + `array, ${fixed}.view = ${view}, .width = sizeof(${type}), .description = "a ${js}" }`
+    )
   }
   if (value.json)
     return start + `json, .json = ${jsonKind(value.json.element)}, .count = ${value.json.depth} }`
@@ -397,6 +400,8 @@ function renderFunction(
       else if (value.view === "Uint8ClampedArray")
         check = `bj_${reader}_array(${params}, napi_uint8_clamped_array, 1, "a Uint8ClampedArray")`
       else check = `bj_${reader}_array(${params}, ${kind}, sizeof(${c}), "a ${js}")`
+      if (value.size)
+        check = `(${check} && bj_sized(env, ${ref}.len, ${value.size}, "${path}", "a ${js}"))`
       if (privateSlice) {
         const input = field("bj_slice")
         check = `(${check} && bj_capture_slice(env, &${ref}, sizeof(${c}), &${input}, &${sliceResult}))`

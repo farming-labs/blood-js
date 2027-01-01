@@ -7,6 +7,7 @@ import {
   groups,
   nameOf,
   numeric,
+  isNumeric,
   isOpaque,
   layouts,
   opaqueTypes,
@@ -187,6 +188,9 @@ try {
   }
 }
 
+// A longer array is an ordinary array in TypeScript, because its tuple would be hard to read.
+const maxTupleItems = 8
+
 function declaration(type: BloodType): string {
   if (type === "JSReference") return "JSReference"
   if (isOpaque(type)) return opaqueTypes[type]
@@ -199,12 +203,17 @@ function declaration(type: BloodType): string {
       return `(${type.params.map((t, i) => `arg${i}: ${declaration(t)}`).join(", ")}) => ${reply}`
     }
     if (type.kind === "list") {
-      const item = declaration(type.element)
-      const values = type.collection?.endsWith("Map")
+      const { element, size, collection } = type
+      const item = declaration(element)
+      const values = collection?.endsWith("Map")
         ? `{ [key: string]: ${item} }`
-        : type.collection
+        : collection
           ? `globalThis.Set<${item}>`
-          : (item.endsWith(" | null") ? "(" + item + ")" : item) + "[]"
+          : size && isNumeric(element)
+            ? "globalThis." + numeric[element][1]
+            : size && size <= maxTupleItems
+              ? `[${Array(size).fill(item).join(", ")}]`
+              : (item.endsWith(" | null") ? "(" + item + ")" : item) + "[]"
       return values + (type.optional ? " | null" : "")
     }
     if (type.kind === "tuple")

@@ -114,6 +114,14 @@ static BJ_OUTLINE bool bj_invalid(napi_env env, const char *name, const char *ex
     return false;
 }
 
+// An array such as `[f64; 3]` has the same length in every call.
+static BJ_OUTLINE bool bj_sized(napi_env env, size_t len, uint32_t size, const char *name, const char *kind) {
+    if (len == size) return true;
+    char expected[64];
+    snprintf(expected, sizeof(expected), "%s with %u element%s", kind, size, size == 1 ? "" : "s");
+    return bj_invalid(env, name, expected, true);
+}
+
 static inline bool bj_present(napi_env env, napi_value value, bool *present) {
     napi_valuetype type;
     if (!bj_ok(env, napi_typeof(env, value, &type))) return false;

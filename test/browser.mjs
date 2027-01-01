@@ -72,6 +72,7 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
     "drawing",
     "mixer",
     "causes",
+    "signing",
   ].map((name) =>
     readFileSync(new URL(`../examples/${name}.blood`, import.meta.url), "utf8")
       .replace(/^(\/\/\/ @js camelCase\n)?namespace \w+\s*/, "")
@@ -114,6 +115,8 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
     const events = []
     api.visit(Int16Array.of(-1, 3), (n) => events.push(n))
     const obj = { name: Symbol() }
+    const seed = new Uint8Array(32)
+    const signature = api.sign(seed, Uint8Array.of(1, 2))
     return {
       collections: [
         api.tally(["b", "a", "b"]),
@@ -144,6 +147,11 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
       drawing: [api.bounds({ type: "circle", x: 1, y: 2, radius: 1 })].map((shape) => shape.type),
       mixer: api.fade([{ name: "lead" }], 0.5),
       causes: api.trace("a: b"),
+      signing: [
+        signature.length,
+        api.verify(api.publicKey(seed), Uint8Array.of(1, 2), signature),
+        api.fingerprint(api.publicKey(seed)),
+      ],
       nullable: [api.display(api.lookup(false)), api.lookup(true)],
       union: [api.toggle(true), api.toggle(null), api.describeInput("ሰላም")],
       choices: [
@@ -193,6 +201,7 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
     drawing: ["rect"],
     mixer: [{ name: "lead", volume: 0.5 }],
     causes: { message: "a", cause: { message: "b", cause: null } },
+    signing: [64, true, ["139e", "3940", "e64b", "5491"]],
     nullable: ["Guest", { name: "Ada", level: "Writer" }],
     union: [false, 0, "ሰላም"],
     choices: ["Ready", true, true, 202],

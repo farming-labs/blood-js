@@ -157,6 +157,13 @@ function wrapper(
       prelude.push(
         `let ${expression} = std.bytes.to_str(${arg}) catch { _ => { assert false; "" } }`,
       )
+    } else if (value.size) {
+      // A missing array has no items to copy. The host has checked the length of any other one.
+      expression = local("array")
+      prelude.push(
+        `let ${expression}: ${listType(value, path)} = [0${value.element}; ${value.size}]`,
+        `std.slice.copy_from<${value.element}>(mut ${expression}, ${arg})`,
+      )
     } else if (type === "array" && value.owned) {
       const snapshot = snapshots && snapshotElement(value)
       if (snapshot) {
