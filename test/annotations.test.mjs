@@ -128,11 +128,152 @@ test("misconfigured JS directives give source locations and cannot hide another 
       SyntaxError,
     )
   }
-  const mod = parseModule(
-    "namespace demo\n// @js async\npub fn normal() {}\n/// @js async\n\npub fn apart() {}",
+  const mod = parseModule("namespace demo\n// @js async\npub fn normal() {}")
+  assert.equal(mod.functions[0].async, undefined)
+})
+
+test("settings apply beside attributes and further documentation", async (t) => {
+  const dir = fixture(t)
+  const entry = join(dir, "notes.blood")
+  const shared = `namespace notes
+
+/// @js enum
+@derive(Copy, Show)
+pub enum Level { Quiet, Loud }
+
+/// @js union
+/// Text or a number. Blood receives the matching variant.
+pub enum Input { Text(str), Number(f64) }
+
+/// @js class
+@derive(
+    Show, // also prints the total (for logs
+)
+pub struct Meter { priv total: f64 }
+
+/// Start a meter.
+@inline
+/// @js name=openMeter
+/// It begins at zero.
+pub fn open_meter() -> Meter { Meter { total: 0.0 } }
+
+pub fn Meter.add(mut meter: Meter, input: Input) -> f64 {
+    meter.total += match input {
+        .Text(text) => text.len().to_f64(),
+        .Number(value) => value,
+    }
+    meter.total
+}
+
+/// @js get name=level
+// A plain comment stays out of the types.
+@inline() @overflow(trap) pub fn Meter.read_level(meter: Meter) -> Level {
+    if meter.total > 10.0 { .Loud } else { .Quiet }
+}
+
+/// @js const name=LIMIT
+/// The loudest value.
+pub const TOP: f64 = 11.0
+`
+  writeFileSync(entry, shared)
+  const web = buildWasm({ entry, outDir: join(dir, "web") })
+  writeFileSync(
+    entry,
+    shared +
+      `
+/// Halve a value.
+/// @js async
+@inline
+pub fn half(value: f64) -> f64 { value * 0.5 }
+
+/// @js types=i32 name=sameInt
+/// @js types=f64 name=sameNumber
+@inline
+pub fn same<T: Copy>(value: T) -> T { value }
+`,
   )
-  assert.equal(
-    mod.functions.some((fn) => fn.async),
-    false,
-  )
+  const native = build({ entry, outDir: join(dir, "native") })
+  const node = createRequire(import.meta.url)(native.binary)
+  for (const mod of [
+    node,
+    await (await import(pathToFileURL(web.esm))).instantiate(readFileSync(web.binary)),
+  ]) {
+    const meter = mod.openMeter()
+    assert.ok(meter instanceof mod.Meter)
+    assert.equal(meter.level, mod.Level.Quiet)
+    assert.equal(meter.add("text"), 4)
+    assert.equal(meter.add(7.5), 11.5)
+    assert.equal(meter.level, mod.Level.Loud)
+    assert.equal(mod.LIMIT, 11)
+    meter.dispose()
+  }
+  const half = node.half(5)
+  assert.ok(half instanceof Promise)
+  assert.equal(await half, 2.5)
+  assert.equal(node.sameInt(7), 7)
+  assert.equal(node.sameNumber(0.5), 0.5)
+  const types = readFileSync(native.types, "utf8")
+  assert.match(types, /Start a meter\.\s+\*? ?It begins at zero\./)
+  assert.match(types, /The loudest value\./)
+  assert.match(types, /Halve a value\./)
+  assert.doesNotMatch(types, /@js|plain comment/)
+})
+
+test("a setting without a declaration or with a misspelled name fails at its source line", () => {
+  const parse = (text) =>
+    parseModule("namespace bad\n" + text + "\npub fn ready() {}\n", "bad.blood")
+  const unused = [
+    ["/// @js async\nfn hidden() {}", 2],
+    ["/// @js enum\nenum Hidden { A, B }", 2],
+    ["/// @js const\n@inline\nconst HIDDEN: i32 = 1", 2],
+    ["/// @js async\n\npub fn apart() {}", 2],
+    ["/// @js async\n// A note.\n \t\n@inline\npub fn apart() {}", 2],
+    ["/// @js async\r\n\r\npub fn apart() {}", 2],
+    ["pub fn first() {} /// @js async\npub fn second() {}", 2],
+    ["pub struct Point {\n    /// @js name=left\n    pub x: i32,\n}", 3],
+    ["pub enum Shape {\n    Dot,\n    /// @js name=box\n    Square(i32),\n}", 4],
+    ["pub fn work() {\n    /// @js async\n    ready()\n}", 3],
+    ["/// @js class\n@derive(Copy)\npub struct Pair<T> { priv a: T }", 2],
+    ["pub fn first() {}\n/// Documentation.\n/// @js async", 4, ""],
+  ]
+  for (const [text, line, rest] of unused)
+    assert.throws(
+      () =>
+        rest === undefined
+          ? parse(text)
+          : parseModule("namespace bad\n" + text + rest, "bad.blood"),
+      {
+        name: "SyntaxError",
+        message: new RegExp(`^bad\\.blood:${line}:\\d+: Nothing uses this \`@js\` line\\. Put it`),
+      },
+      text,
+    )
+  for (const [marker, declaration, message] of [
+    ["portabel", "struct A { priv n: i32 }", /`@js portabel` on a struct.*`@js portable`/],
+    ["name=B", "struct A { pub n: i32 }", /`@js name=B` on a struct/],
+    ["", "struct A { pub n: i32 }", /`@js` on a struct/],
+    ["toString", "struct A { pub n: i32 }", /`@js toString` on a struct/],
+    ["unoin", "enum A { Text(str), Count(i32) }", /`@js unoin` on an enum.*`@js union`/],
+    ["async", "enum A { One, Two }", /`@js async` on an enum/],
+  ]) {
+    const text = `/// @js ${marker}\n@derive(Show)\n/// More.\npub ${declaration}`
+    assert.throws(() => parse(text), { name: "SyntaxError", message }, text)
+    assert.throws(() => parse(text), /^SyntaxError: bad\.blood:[25]:\d+: /, text)
+  }
+  assert.throws(() => parse("/// @js enum\n/// @js union\npub enum A { One, Two }"), /@js enum/)
+  const both = "/// @js external\n/// @js portable\npub struct A { priv n: i32 }\n"
+  const { classes } = parse(both + "pub fn make() -> A { A { n: 1 } }")
+  assert.deepEqual(classes, [{ kind: "class", name: "A", external: true, portable: true }])
+  for (const marker of ["///@js async", "///   @js async", "///\t@js  async "])
+    assert.equal(parse(marker + "\npub fn work() {}").functions[0].async, true, marker)
+  for (const text of [
+    "// @js async",
+    "//// @js async",
+    "/// @jsx async",
+    'pub fn a() { "/// @js b" }',
+  ])
+    assert.ok(
+      parse(text + "\npub fn work() {}").functions.every((fn) => !fn.async),
+      text,
+    )
 })

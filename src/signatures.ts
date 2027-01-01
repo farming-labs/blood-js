@@ -52,7 +52,7 @@ function unionKind({ named, fields }: TaggedType["variants"][number]): UnionKind
 
 const collections: readonly string[] = ["Map", "Set", "BTreeMap", "BTreeSet"] satisfies Collection[]
 
-type Token = { text: string; start: number; end?: number }
+type Token = { text: string; start: number; end?: number; docs?: Token[] }
 type Fail = (start: number, message: string) => never
 
 const reserved = new Set(
@@ -76,8 +76,10 @@ export function isExportName(value: unknown): value is string {
 }
 
 // Only the declaration tokens cross into binding generation. The compiler checks the bodies.
-function scan(source: string, fail: Fail): Token[] {
+// Every documentation line also goes into `comments`, attached to a token or not.
+function scan(source: string, fail: Fail, comments: Token[] = []): Token[] {
   const tokens: Token[] = []
+  let docs: Token[] = []
   const token = /\s+|\/\/[^\r\n]*|\/\*|r(#*)"|[bc]"|"""|[A-Za-z_]\w*|->|./sy
   let cursor = 0
 
@@ -110,7 +112,20 @@ function scan(source: string, fail: Fail): Token[] {
       const match = token.exec(source)!
       const text = match[0]
       cursor = token.lastIndex
-      if (/^\s/.test(text) || text.startsWith("//")) continue
+      // Blood attaches documentation on its own line to the next token, unless a blank line follows.
+      if (/^\s/.test(text)) {
+        if (/\n[^\n]*\n/.test(text)) docs = []
+        continue
+      }
+      if (text.startsWith("//")) {
+        if (!/^\/\/\/(?!\/)/.test(text)) continue
+        const line = { text, start }
+        comments.push(line)
+        if (!source.slice(source.lastIndexOf("\n", start) + 1, start).trim()) docs.push(line)
+        continue
+      }
+      const above = docs
+      if (above.length) docs = []
       if (text === "/*") fail(start, "Use // for Blood comments.")
       if (text === "}") {
         if (braces.pop() !== undefined) {
@@ -120,7 +135,8 @@ function scan(source: string, fail: Fail): Token[] {
         if (interpolation !== undefined) return
         fail(start, "Unexpected } at the top level.")
       }
-      if (!braces.length && interpolation === undefined) tokens.push({ text, start })
+      if (!braces.length && interpolation === undefined)
+        tokens.push({ text, start, ...(above.length && { docs: above }) })
       if (text === "{") {
         braces.push(start)
       } else if (match[1] !== undefined) {
@@ -171,50 +187,47 @@ function isOptional(type: BloodType) {
     : type.kind === "option" || ((type.kind === "list" || type.kind === "class") && !!type.optional)
 }
 
-function annotation(source: string, start: number, fail: Fail) {
+// The words of an `@js` line, or undefined for ordinary documentation.
+function directive({ text }: Token) {
+  const match = /^\/\/\/\s*@js(?:\s(.*))?$/.exec(text)
+  return match ? (match[1] ?? "").trim().split(/\s+/) : undefined
+}
+
+function annotation(comments: Token[], start: number, fail: Fail) {
   const docs: string[] = []
   const ordinary: Settings = {}
   const bindings: Settings[] = []
-  let end = source.lastIndexOf("\n", start - 1)
-  if (source.slice(end + 1, start).trim()) return { docs, bindings: [ordinary] }
-  while (end >= 0) {
-    const begin = source.lastIndexOf("\n", end - 1) + 1
-    const match = /^\s*\/\/\/(?!\/)\s?(.*)$/.exec(source.slice(begin, end).trimEnd())
-    if (!match) break
-    const line = match[1]!
-    if (/^@js(?:\s|$)/.test(line)) {
-      const words = line.slice(3).trim().split(/\s+/)
-      const settings: Settings = words.some((word) => word.startsWith("types=")) ? {} : ordinary
-      for (const word of words) {
-        if (word === "async" && !settings.async) settings.async = true
-        else if (word === "await" && !settings.awaited) settings.awaited = true
-        else if (word === "external" && !settings.externalBuffer) settings.externalBuffer = true
-        else if (word === "eager" && !settings.eager) settings.eager = true
-        else if (word === "tasks" && !settings.tasks) settings.tasks = true
-        else if (word === "const" && !settings.constant) settings.constant = true
-        else if (word === "iterator" && !settings.iterator) settings.iterator = true
-        else if ((word === "get" || word === "set") && !settings.access) settings.access = word
-        else if (word.startsWith("name=") && !settings.alias && isExportName(word.slice(5)))
-          settings.alias = word.slice(5)
-        else if (word.startsWith("types=") && !settings.types) {
-          const text = word.slice(6)
-          const offset = begin + source.slice(begin, end).indexOf(word) + 6
-          if (!/^[\w<>()[\],]+$/.test(text))
-            fail(
-              offset,
-              "Use concrete Blood types in `types=`, separated by commas without spaces.",
-            )
-          settings.types = { text, start: offset, end: offset + text.length }
-        } else
-          fail(
-            begin,
-            "Use `/// @js async name=publicName` with a valid JS name. Use `await` for Promise callbacks, `async tasks` for parallel work, `types=` on generics, `get` and `set` on properties, `iterator` on a class method or `const` on a constant. Specify each setting once.",
-          )
-      }
-      if (settings.types) bindings.unshift(settings)
-    } else docs.unshift(line)
-    if (!begin) break
-    end = begin - 1
+  for (const comment of comments) {
+    const words = directive(comment)
+    if (!words) {
+      docs.push(comment.text.slice(3).replace(/^\s/, "").trimEnd())
+      continue
+    }
+    const settings: Settings = words.some((word) => word.startsWith("types=")) ? {} : ordinary
+    for (const word of words) {
+      if (word === "async" && !settings.async) settings.async = true
+      else if (word === "await" && !settings.awaited) settings.awaited = true
+      else if (word === "external" && !settings.externalBuffer) settings.externalBuffer = true
+      else if (word === "eager" && !settings.eager) settings.eager = true
+      else if (word === "tasks" && !settings.tasks) settings.tasks = true
+      else if (word === "const" && !settings.constant) settings.constant = true
+      else if (word === "iterator" && !settings.iterator) settings.iterator = true
+      else if ((word === "get" || word === "set") && !settings.access) settings.access = word
+      else if (word.startsWith("name=") && !settings.alias && isExportName(word.slice(5)))
+        settings.alias = word.slice(5)
+      else if (word.startsWith("types=") && !settings.types) {
+        const text = word.slice(6)
+        const offset = comment.start + comment.text.indexOf(word) + 6
+        if (!/^[\w<>()[\],]+$/.test(text))
+          fail(offset, "Use concrete Blood types in `types=`, separated by commas without spaces.")
+        settings.types = { text, start: offset, end: offset + text.length }
+      } else
+        fail(
+          comment.start,
+          "Use `/// @js async name=publicName` with a valid JS name. Use `await` for Promise callbacks, `async tasks` for parallel work, `types=` on generics, `get` and `set` on properties, `iterator` on a class method or `const` on a constant. Specify each setting once.",
+        )
+    }
+    if (settings.types) bindings.push(settings)
   }
   if (bindings.length && Object.keys(ordinary).length)
     fail(start, "Put every setting for each specialization on its own `@js types=` line.")
@@ -228,7 +241,8 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     const column = start - prefix.lastIndexOf("\n")
     throw new SyntaxError(`${filename}:${line}:${column}: ${message}`)
   }
-  let tokens = scan(source, fail)
+  const comments: Token[] = []
+  let tokens = scan(source, fail, comments)
   const functions: BloodFunction[] = []
   let namespace = ""
   let cursor = 0
@@ -285,27 +299,47 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
   const unions = new Map<string, number>()
   const enumExports = new Map<string, { start: number; numeric: boolean }>()
   const definitions = new Map<string, { kind: "record" | "enum"; body: Token }>()
+  const unused = new Set(comments.filter(directive))
+
+  // Attributes and documentation can stand in any order above a declaration.
+  function docsAbove(index: number) {
+    let first = index
+    for (let at = index - 1, depth = 0; at > 0; at--) {
+      const { text } = tokens[at]!
+      if (text === ")") depth++
+      else if (text === "(") depth--
+      else if (!depth) {
+        if (tokens[at - 1]!.text !== "@") break
+        first = --at
+      }
+    }
+    return tokens.slice(first, index + 1).flatMap((token) => token.docs ?? [])
+  }
+
   for (let i = 0; i < tokens.length; i++) {
-    if (tokens[i]?.text !== "pub") continue
+    const token = tokens[i]!
+    if (token.text !== "pub") continue
     const kind = tokens[i + 1]?.text
     const id = tokens[i + 2]?.text
     const body = tokens[i + 3]
-    if ((kind === "struct" || kind === "enum") && id && body?.text === "{") {
-      const marker = /(?:^|\n)[ \t]*\/\/\/[ \t]*@js[ \t]+([^\r\n]+)\r?\n[ \t]*$/
-        .exec(source.slice(0, tokens[i]!.start))?.[1]
-        ?.trim()
-        .replace(/\s+/g, " ")
-      if (marker === "union" || marker?.startsWith("union ")) {
+    const type = (kind === "struct" || kind === "enum") && id && body?.text === "{"
+    if (!type && kind !== "fn" && kind !== "const") continue
+    token.docs = docsAbove(i)
+    for (const line of token.docs) unused.delete(line)
+    if (type) {
+      const lines = token.docs.filter(directive)
+      const marker = lines.flatMap((line) => directive(line)!).join(" ")
+      if (marker === "union" || marker.startsWith("union ")) {
         if (kind !== "enum" || marker !== "union")
           fail(body.start, "Use `@js union` on a public enum with distinct JavaScript types.")
         unions.set(id, body.start)
-      } else if (marker === "enum" || marker?.startsWith("enum ")) {
+      } else if (marker === "enum" || marker.startsWith("enum ")) {
         if (kind !== "enum" || (marker !== "enum" && marker !== "enum number"))
           fail(body.start, "Use `@js enum` or `@js enum number` on a public fieldless enum.")
         if (!isExportName(id))
           fail(body.start, `Rename '${id}'. This enum needs a valid JS export name.`)
         enumExports.set(id, { start: body.start, numeric: marker === "enum number" })
-      } else if (marker && /^(class|portable|external)(?: |$)/.test(marker)) {
+      } else if (/^(class|portable|external)(?: |$)/.test(marker)) {
         if (
           kind !== "struct" ||
           !["class", "portable", "external", "external portable"].includes(marker)
@@ -317,7 +351,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         classNames.add(id)
         if (marker.startsWith("external")) externals.add(id)
         if (marker.endsWith("portable")) portable.add(id)
-      } else if (marker && Object.hasOwn(wrappers, marker)) {
+      } else if (Object.hasOwn(wrappers, marker)) {
         const [wrapper, field] = wrappers[marker as keyof typeof wrappers]
         if (
           id !== wrapper ||
@@ -329,11 +363,24 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         )
           fail(body.start, `Use \`pub struct ${wrapper} { ${field} }\` with \`@js ${marker}\`.`)
         marked.add(id)
+      } else if (lines.length) {
+        const given = `\`${`@js ${marker}`.trim()}\``
+        fail(
+          lines[0]!.start,
+          kind === "enum"
+            ? `Replace ${given} on an enum. Use \`@js union\`, \`@js enum\` or \`@js enum number\`.`
+            : `Replace ${given} on a struct. Use \`@js class\`, \`@js portable\`, \`@js external\` or \`@js external portable\` for a class, or the setting of a wrapper such as \`@js date\`.`,
+        )
       }
       if (definitions.has(id)) fail(body.start, `Duplicate type '${id}'.`)
       definitions.set(id, { kind: kind === "enum" ? "enum" : "record", body })
     }
   }
+  for (const { start } of unused)
+    fail(
+      start,
+      "Nothing uses this `@js` line. Put it directly above a public function, constant, or concrete struct or enum.",
+    )
 
   function inside<T>(body: Token, parse: () => T): T {
     const offset = body.start + (body.text === "{" ? 1 : 0)
@@ -712,8 +759,8 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       cursor++
       continue
     }
-    const { start } = tokens[cursor]!
-    const { docs, bindings } = annotation(source, start, fail)
+    const { start, docs: above = [] } = tokens[cursor]!
+    const { docs, bindings } = annotation(above, start, fail)
     const keys = bindings.flatMap((settings) => Object.keys(settings))
     if (kind === "const") {
       // A public constant can be meant for other Blood modules, so only a marked one is exported.

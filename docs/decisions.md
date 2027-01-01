@@ -80,9 +80,9 @@
 
 **Problem.** A direct import always runs synchronously, and one Vite async list cannot describe several modules with distinct functions. Renaming a JS binding requires changing the Blood API.
 
-**Design.** Read an optional `/// @js async name=publicName` directive on a public function. Both settings are optional. Use standard documentation comments so the file remains valid standalone Blood. Keep the original name for Blood calls. Copy the remaining documentation into TypeScript. Add explicit CLI or API async names to the selected set. Require JS names in those lists.
+**Design.** Read an optional `/// @js async name=publicName` directive on a public function. Both settings are optional. Use standard documentation comments so the file remains valid standalone Blood. Keep the original name for Blood calls. Copy the remaining documentation into TypeScript. Attach both to a declaration by Blood's own rule for documentation, which allows attributes on either side. Add explicit CLI or API async names to the selected set. Require JS names in those lists.
 
-**Acceptance.** Test direct imports, a raw addon, a mixed Vite project, TypeScript and WebAssembly. Reject invalid directives, duplicate JS names, async methods and async WebAssembly builds. Keep ordinary functions synchronous and named exactly as written.
+**Acceptance.** Test direct imports, a raw addon, a mixed Vite project, TypeScript and WebAssembly. Reject invalid directives, duplicate JS names, async methods and async WebAssembly builds. Reject a directive that no exported declaration uses, because ignoring one silently changes what JavaScript receives. Keep ordinary functions synchronous and named exactly as written.
 
 ## D010. Expose class properties through explicit methods.
 

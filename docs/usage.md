@@ -34,7 +34,7 @@ import { applyTwice } from "./examples/tasks.blood"
 console.log(await applyTwice(40, (n) => n + 1)) // 42
 ```
 
-Both settings are optional. `name=` also works on methods and [exported constants](#export-a-constant). The other documentation lines appear in the generated types. Use the JS name in `--async` and the build API. `@js async` applies to free functions, stateless static methods and [portable class methods](#run-class-methods-on-a-worker). It requires Node and prevents building that source for WebAssembly.
+Both settings are optional. Attributes such as `@inline` can stand above or below them. A misspelled `@js` line, or one without an exported declaration directly below it, stops the build. `name=` also works on methods and [exported constants](#export-a-constant). The other documentation lines appear in the generated types. Use the JS name in `--async` and the build API. `@js async` applies to free functions, stateless static methods and [portable class methods](#run-class-methods-on-a-worker). It requires Node and prevents building that source for WebAssembly.
 
 ### Build a native package
 
