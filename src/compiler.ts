@@ -44,14 +44,12 @@ function tool(
     let detail = [result.stderr, result.stdout].filter(Boolean).join("\n").trim()
     if (args.includes("--json") && result.stdout.startsWith("{")) {
       try {
-        const info: unknown = JSON.parse(result.stdout)
-        if (
-          info &&
-          typeof info === "object" &&
-          "message" in info &&
-          typeof info.message === "string"
-        )
-          detail = info.message
+        const { message, diagnostics } = JSON.parse(result.stdout) as {
+          message?: unknown
+          diagnostics?: unknown
+        }
+        if (typeof message === "string") detail = message
+        else if (Array.isArray(diagnostics) && diagnostics.length) detail = diagnostics.join("\n")
       } catch {
         // Keep diagnostics from a compiler that failed to emit valid metadata.
       }

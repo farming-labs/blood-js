@@ -103,6 +103,23 @@ test("transitive edits change the source hash and failed builds preserve the exi
   assert.equal(require(last.binary).fahrenheit(10), 51)
 })
 
+test("a mistake in a project shows the message of Blood", (t) => {
+  const { entry, dependency, outDir } = fixture(t)
+  const head = "namespace scale\npub fn ratio(value: i32, top: i32, bottom: i32) -> i32 "
+  for (const [body, error] of [
+    ["{ value * }", "syntax_error: expected right operand"],
+    ["{ missing }", "unbound_name: missing"],
+  ]) {
+    writeFileSync(dependency, head + body)
+    assert.throws(() => build({ entry, outDir }), {
+      code: "ERR_BLOOD_BUILD",
+      message: new RegExp(
+        `\\n\\[load\\] rejected ${error}.*\\n --> lib/scale/lib\\.blood:2:\\d+\\n`,
+      ),
+    })
+  }
+})
+
 test("a single package can expose an entry namespace distinct from its package name", (t) => {
   const { dir } = fixture(t)
   const pin = execFileSync(process.env.BLOOD_BIN ?? "blood", ["--version"], {
