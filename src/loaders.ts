@@ -3,10 +3,12 @@ import { readFileSync } from "node:fs"
 import { isBuiltin } from "node:module"
 import {
   binding,
+  enumKeys,
   nameOf,
   numeric,
   isOpaque,
   opaqueTypes,
+  plainName,
   shape,
   classes,
   constantNames,
@@ -39,7 +41,7 @@ export type EnumTables = Record<string, Record<string, string | number>>
 
 function enumTable(type: EnumType): Record<string, string | number> {
   return Object.fromEntries(
-    type.variants.map((name, i) => [type.keys?.[i] ?? name, type.numbers?.[i] ?? name]),
+    enumKeys(type).map((key, i) => [key, type.numbers?.[i] ?? type.variants[i]!]),
   )
 }
 
@@ -263,7 +265,7 @@ function completeResults(mod: BloodModule): BloodModule {
 
 // The documentation of a type or its member, by the names in Blood.
 function docsOf(mod: BloodModule, ...path: Parameters<typeof nameOf>[0][]) {
-  return mod.docs?.get(path.map((part) => nameOf(part, true)).join(".")) ?? []
+  return mod.docs?.get(path.map((part) => plainName(nameOf(part, true))).join(".")) ?? []
 }
 
 function propertyName(name: string) {

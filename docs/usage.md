@@ -71,6 +71,41 @@ Arguments, results, error messages and the generated types use the new name. The
 
 Combine the name with another setting on the same line, such as `/// @js class name=Reader`. A type needs a valid identifier. A field or a variant can also contain any of `@ # : . / + -`, as in `content-type` or `text/html`. The build stops if two names collide, or if no export uses the renamed declaration.
 
+### Use a reserved word as a name
+
+A field, a variant or a method can use any word, such as `default`, `class` or `delete`. Blood needs `r#` in front of its own keywords, and JavaScript gets the name without it. The [example](../examples/router.blood) has a field and a parameter called `match`.
+
+```blood
+/// Where to send the requests for a path.
+pub struct Rule {
+    /// The start of the path.
+    pub r#match: str,
+    pub to: str,
+    /// Use this rule if no other one matches.
+    pub default: bool = false,
+}
+
+/// Remove the rules for a path, and tell if there were any.
+pub fn Router.delete(mut router: Router, r#match: str) -> bool {
+    let before = router.rules.len()
+    router.rules.retain { rule => rule.r#match != r#match }
+    router.rules.len() < before
+}
+```
+
+```js
+import { Router } from "./examples/router.blood"
+
+const router = new Router()
+  .add({ match: "/api/", to: "api.internal" })
+  .add({ match: "/app/", to: "web.internal", default: true })
+
+console.log(router.find("/api/users")) // api.internal
+console.log(router.delete("/api/"), router.find("/api/users")) // true web.internal
+```
+
+A function, a constant or a parameter needs a name that JavaScript can declare, so `default` or `return` stops the build there. Use `/// @js name=` to give a function or a constant another name. A public type cannot start with `r#`. The names `then`, `constructor`, `prototype`, `caller` and `dispose` do not work for a method.
+
 ### Use camelCase for a whole file
 
 Put `/// @js camelCase` above the namespace to convert every name in snake_case. Blood keeps its own names, as in the [example](../examples/retry.blood).

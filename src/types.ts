@@ -94,7 +94,7 @@ export interface ListType {
 export interface EnumType extends Named {
   kind: "enum"
   variants: string[]
-  // The names in Blood, which are also the properties of an exported enum.
+  // The names in Blood. An exported enum uses them as its properties.
   keys?: string[]
   // The values in JavaScript, if the enum uses numbers instead of names.
   numbers?: number[]
@@ -274,6 +274,15 @@ export interface Binding {
   member?: Member
   // The classes whose instances a call uses or creates. Their stores are its first arguments.
   stores?: string[]
+}
+
+// Blood writes `r#` in front of a name that is one of its keywords.
+export function plainName(name: string) {
+  return name.replace(/^r#/, "")
+}
+
+export function enumKeys({ keys, variants }: EnumType) {
+  return (keys ?? variants).map(plainName)
 }
 
 // The name on one side of the bridge.

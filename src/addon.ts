@@ -6,6 +6,7 @@ import {
   externalElements,
   snapshotElement,
   type Numeric,
+  enumKeys,
   instancesOf,
   direct,
   numeric,
@@ -725,7 +726,7 @@ NAPI_MODULE_INIT() {
         : ""
     }
     ${[...objects, ...constants].join("\n    ")}
-    ${(mod.enums ?? []).map((e) => `if (!bj_export_enum(env, exports, "${e.name}", ${strings(e.keys ?? e.variants)}, ${choices(e)})) return NULL;`).join("\n    ")}
+    ${(mod.enums ?? []).map((e) => `if (!bj_export_enum(env, exports, "${e.name}", ${strings(enumKeys(e))}, ${choices(e)})) return NULL;`).join("\n    ")}
     return exports;
 }
 `

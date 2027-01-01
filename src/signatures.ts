@@ -1,6 +1,7 @@
 import {
   isNumeric,
   instancesOf,
+  plainName,
   requiresOwnerThread,
   isOpaque,
   isScalar,
@@ -93,7 +94,7 @@ export function isMemberName(value: unknown): value is string {
 function scan(source: string, fail: Fail, comments: Token[] = []): Token[] {
   const tokens: Token[] = []
   let docs: Token[] = []
-  const token = /\s+|\/\/[^\r\n]*|\/\*|r(#*)"|[bc]"|"""|[A-Za-z_]\w*|->|./sy
+  const token = /\s+|\/\/[^\r\n]*|\/\*|r(#*)"|[bc]"|"""|(?:r#)?[A-Za-z_]\w*|->|./sy
   let cursor = 0
 
   function skipString(open: string, start: number) {
@@ -260,7 +261,7 @@ function annotation(comments: Token[], start: number, fail: Fail) {
       else if (word === "iterator" && !settings.iterator) settings.iterator = true
       else if (word === "this" && !settings.chain) settings.chain = true
       else if ((word === "get" || word === "set") && !settings.access) settings.access = word
-      else if (word.startsWith("name=") && !settings.alias && isExportName(word.slice(5)))
+      else if (/^name=(?!_$)[A-Za-z_]\w*$/.test(word) && !settings.alias)
         settings.alias = word.slice(5)
       else if (word.startsWith("types=") && !settings.types) {
         const text = word.slice(6)
@@ -291,7 +292,7 @@ function declareType(into: Settings, word: string, text: string, start: number, 
       fail(start, "Use `/// @js returns T[]` once, with a complete TypeScript type.")
     into.returns = text
   } else if (word === "param") {
-    const [, name = "", type = ""] = /^(\w+)\s*:\s*(.*)$/.exec(text) ?? []
+    const [, name = "", type = ""] = /^(?:r#)?(\w+)\s*:\s*(.*)$/.exec(text) ?? []
     into.inputs ??= new Map()
     if (!name || into.inputs.has(name) || !isTypeText(type))
       fail(
@@ -329,16 +330,18 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     if (!take(text)) error(`Expected '${text}'. Found ${peek() ?? "end of file"}.`)
   }
 
-  function name(kind: "namespace" | "function" | "parameter") {
+  function name(kind: "namespace" | "function" | "method" | "parameter" | "field") {
     const id = peek() ?? ""
-    if (!/^[A-Za-z_]\w*$/.test(id) || id === "_") {
+    const word = kind === "namespace" ? id : plainName(id)
+    if (!/^[A-Za-z_]\w*$/.test(word) || word === "_") {
       error(`Expected a ${kind} name. Use a plain identifier.`)
     }
+    // JavaScript accepts any word as a property, such as `default` or `delete`.
     if (
-      (kind !== "namespace" && reserved.has(id)) ||
-      (kind === "function" && reservedExports.has(id))
+      ((kind === "function" || kind === "parameter") && reserved.has(word)) ||
+      ((kind === "function" || kind === "method") && reservedExports.has(word))
     ) {
-      error(`Rename '${id}'. This name is reserved in JavaScript modules.`)
+      error(`Rename '${word}'. This name is reserved in JavaScript modules.`)
     }
     cursor++
     return id
@@ -382,8 +385,8 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
   // A capital letter shows a constant or a deliberate spelling.
   const publicMember = (id: string) =>
     camelCase && !/[A-Z]/.test(id)
-      ? id.replace(/(?<=[a-z\d])_+([a-z\d])/g, (_, next: string) => next.toUpperCase())
-      : id
+      ? plainName(id).replace(/(?<=[a-z\d])_+([a-z\d])/g, (_, next: string) => next.toUpperCase())
+      : plainName(id)
   // Keep the name from the source only if JavaScript uses another one.
   const label = (id: string, name = id) => ({ name, ...(name !== id && { bloodName: id }) })
 
@@ -480,6 +483,8 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         )
       }
       if (definitions.has(id)) fail(body.start, `Duplicate type '${id}'.`)
+      if (id !== plainName(id))
+        fail(body.start, `Rename '${id}'. A public type needs a name that is no keyword in Blood.`)
       describe(id, token.docs)
       definitions.set(id, { kind: kind === "enum" ? "enum" : "record", body })
     }
@@ -553,9 +558,10 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
   // The bridge repeats this default outside the namespace, so names of the file need a prefix.
   function spell(text: string) {
     const word =
-      /r(#*)"[^]*?"\1|[bc]?"(?:[^"\\]|\\[^])*"|'(?:[^'\\]|\\[^])*'|\/\/.*|(?:\.\s*)?\b[A-Za-z_]\w*\b(?!\s*:)/g
+      /r(#*)"[^]*?"\1|[bc]?"(?:[^"\\]|\\[^])*"|'(?:[^'\\]|\\[^])*'|\/\/.*|(?:\.\s*)?\b(?:r#)?[A-Za-z_]\w*\b(?!\s*:)/g
     return text.replace(word, (id, _, at: number) => {
-      if (!/^\w+$/.test(id) || isScalar(id) || /^(?:true|false|str|move|mut)$/.test(id)) return id
+      if (!/^(?:r#)?\w+$/.test(id) || isScalar(id) || /^(?:true|false|str|move|mut)$/.test(id))
+        return id
       // Another file of the namespace can declare a constant, but other bare names can be Blood's own.
       const local =
         !/^\s*[.<({]/.test(text.slice(at + id.length)) ||
@@ -668,17 +674,18 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
           error(
             `Expose every field of '${id}' with pub, or keep its state in Blood with \`@js class\` above the struct.`,
           )
-        const field = name("parameter")
+        const field = name("field")
         const member = numbers
-          ? label(field)
+          ? label(field, plainName(field))
           : def.kind === "enum"
-            ? memberLabel(field, above, field, unions.has(id))
+            ? memberLabel(field, above, plainName(field), unions.has(id))
             : fieldLabel(field, above)
         numbers?.push(variantNumber(first, numbers))
         if (member.name === "__proto__" || names.has(member.name))
           error(`Invalid or duplicate field '${member.name}' in '${id}'.`)
         names.add(member.name)
-        describe(`${id}.${field}`, above)
+        const path = `${id}.${plainName(field)}`
+        describe(path, above)
         if (def.kind === "enum") {
           const named = peek() === "{"
           const payload: Parameter[] = []
@@ -687,11 +694,11 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
             inside(body, () => {
               while (peek() !== undefined) {
                 const above = tokens[cursor]!.docs
-                const key = name("parameter")
+                const key = name("field")
                 const member = fieldLabel(key, above)
                 if (member.name === "__proto__" || payload.some((p) => p.name === member.name))
                   error(`Invalid or duplicate field '${member.name}' in '${id}.${field}'.`)
-                describe(`${id}.${field}.${key}`, above)
+                describe(`${path}.${plainName(key)}`, above)
                 expect(":")
                 payload.push({ ...member, type: type("field") })
                 // Blood can only leave out a field while it constructs the variant.
@@ -1082,7 +1089,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         error(
           `Declare a public struct and a ${owner}.new constructor before exporting a method. Mark the struct with \`@js class\` if only Blood creates it.`,
         )
-      const prop = take("new") ? "new" : name("function")
+      const prop = take("new") ? "new" : name("method")
       if (prop === "new" && iterator) misplaced()
       if (prop === "new" && alias) fail(start, "Remove the alias from this constructor.")
       const key = alias ?? publicMember(prop)
@@ -1091,7 +1098,8 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         fail(start, "Use a method for an external value. Remove the property accessor annotation.")
       if (external && iterator)
         fail(start, "An external value cannot be iterable. Remove `@js external` from its struct.")
-      if (["prototype", "constructor", "dispose", "caller"].includes(key))
+      const fixed = ["prototype", "constructor", "dispose", "caller"]
+      if (fixed.includes(key) || (key === "new" && prop !== "new"))
         error(`Rename the reserved class member '${key}'.`)
       member = {
         owner: publicType(owner),
@@ -1105,6 +1113,8 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       }
       id += "." + prop
     }
+    if (alias && (reservedExports.has(alias) || (!member && reserved.has(alias))))
+      fail(start, `Rename '${alias}'. This name is reserved in JavaScript modules.`)
     const publicName = member ? member.owner + "." + member.name : (alias ?? publicMember(id))
     if (!member && classNames.has(publicTypes.get(publicName) ?? ""))
       fail(start, `Rename '${publicName}'. A class already uses this export.`)
@@ -1149,7 +1159,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       const mutable = take("mut")
       if (move && mutable) error("Use `move` or `mut` on a parameter, never both.")
       const paramStart = tokens[cursor]?.start ?? source.length
-      const word = name("parameter")
+      const word = plainName(name("parameter"))
       const param = publicMember(word)
       const declared = inputs?.get(word)?.text
       if (params.some((p) => p.name === param))

@@ -1,0 +1,39 @@
+namespace router
+
+/// Where to send the requests for a path.
+pub struct Rule {
+    /// The start of the path.
+    pub r#match: str,
+    pub to: str,
+    /// Use this rule if no other one matches.
+    pub default: bool = false,
+}
+
+pub struct Router {
+    priv rules: Vec<Rule>,
+}
+
+pub fn Router.new() -> Router {
+    Router { rules: std.Vec.new<Rule>() }
+}
+
+/// @js this
+pub fn Router.add(mut router: Router, rule: Rule) {
+    router.rules.push(rule.clone())
+}
+
+/// Remove the rules for a path, and tell if there were any.
+pub fn Router.delete(mut router: Router, r#match: str) -> bool {
+    let before = router.rules.len()
+    router.rules.retain { rule => rule.r#match != r#match }
+    router.rules.len() < before
+}
+
+pub fn Router.find(router: Router, path: str) -> Option<str> {
+    let result: Option<str> = .None
+    for rule in router.rules {
+        if path.starts_with(rule.r#match) { return .Some(rule.to.clone()) }
+        if rule.default { result = .Some(rule.to.clone()) }
+    }
+    result
+}

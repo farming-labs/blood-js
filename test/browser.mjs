@@ -67,6 +67,7 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
     "names",
     "retry",
     "table",
+    "router",
   ].map((name) =>
     readFileSync(new URL(`../examples/${name}.blood`, import.meta.url), "utf8")
       .replace(/^(\/\/\/ @js camelCase\n)?namespace \w+\s*/, "")
@@ -134,6 +135,7 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
       names: [api.cacheControl({ maxAge: 60 }), api.Scope.Private],
       retry: api.retryDelay(30, { maxDelayMs: 2000 }),
       table: new api.Table(["a"]).row(["b"]).row(["c"]).toString(),
+      router: new api.Router().add({ match: "/", to: "a", default: true }).find("x"),
       nullable: [api.display(api.lookup(false)), api.lookup(true)],
       union: [api.toggle(true), api.toggle(null), api.describeInput("ሰላም")],
       choices: [
@@ -178,6 +180,7 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
     names: ["public, max-age=60", "private"],
     retry: 2000,
     table: "| a |\n| --- |\n| b |\n| c |",
+    router: "a",
     nullable: ["Guest", { name: "Ada", level: "Writer" }],
     union: [false, 0, "ሰላም"],
     choices: ["Ready", true, true, 202],

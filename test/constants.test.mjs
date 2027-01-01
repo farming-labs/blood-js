@@ -231,8 +231,9 @@ pub fn Store.new() -> Store { Store { size: 0 } }
   }
   assert.throws(() => parse("pub const Point.MAX: i32 = 1"), /bad\.blood:5:16: Use a plain name/)
   assert.throws(() => parse("pub const delete: i32 = 1"), /reserved/)
+  assert.throws(() => parse(value, "@js const name=delete"), /bad\.blood:5:11: Rename 'delete'/)
   assert.throws(() => parse("pub const A = 1"), /Expected ':'/)
-  for (const marker of ["@js const const", "@js const name=delete", "@js constant"])
+  for (const marker of ["@js const const", "@js const name=a-b", "@js constant"])
     assert.throws(() => parse(value, marker), /bad\.blood:4:1: Use `\/\/\/ @js async/, marker)
   for (const marker of ["@js name=B", "@js const async", "@js const get", "@js types=i32"])
     assert.throws(() => parse(value, marker), /bad\.blood:5:1: Use `\/\/\/ @js const/, marker)
