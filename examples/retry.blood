@@ -1,0 +1,16 @@
+/// @js camelCase
+namespace retry
+
+/// How long to wait between two attempts.
+pub struct RetryOptions {
+    /// The wait before the first retry.
+    pub base_delay_ms: u32 = 100,
+    /// The longest wait.
+    pub max_delay_ms: u32 = 10000,
+}
+
+/// Return the wait before a retry. Each one adds the first wait.
+pub fn retry_delay(retry_count: u32, options: RetryOptions = RetryOptions { }) -> u32 {
+    let delay = options.base_delay_ms.to_u64() * retry_count.to_u64()
+    if delay < options.max_delay_ms.to_u64() { delay.to_u32() } else { options.max_delay_ms }
+}

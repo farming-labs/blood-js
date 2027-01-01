@@ -71,6 +71,32 @@ Arguments, results, error messages and the generated types use the new name. The
 
 Combine the name with another setting on the same line, such as `/// @js class name=Reader`. A type needs a valid identifier. A field or a variant can also contain any of `@ # : . / + -`, as in `content-type` or `text/html`. The build stops if two names collide, or if no export uses the renamed declaration.
 
+### Use camelCase for a whole file
+
+Put `/// @js camelCase` above the namespace to convert every name in snake_case. Blood keeps its own names, as in the [example](../examples/retry.blood).
+
+```blood
+/// @js camelCase
+namespace retry
+
+/// How long to wait between two attempts.
+pub struct RetryOptions {
+    /// The wait before the first retry.
+    pub base_delay_ms: u32 = 100,
+    /// The longest wait.
+    pub max_delay_ms: u32 = 10000,
+}
+```
+
+```js
+import { retryDelay } from "./examples/retry.blood"
+
+console.log(retryDelay(3)) // 300
+console.log(retryDelay(30, { maxDelayMs: 2000 })) // 2000
+```
+
+This covers functions, methods, properties, parameters, constants and the fields of structs and variants. Types and variants keep their names, and so does a name with a capital letter, such as `MAX_RETRIES`. An explicit `name=` always wins. Two names that become equal stop the build. Without this line, every name stays as written.
+
 ### Show documentation in an editor
 
 The generated types contain the documentation comments of functions, methods, constants, classes, structs, fields, enums and variants. Tags such as `@deprecated` work as in TypeScript. This comes from the [example with an options object](../examples/defaults.blood).

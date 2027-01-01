@@ -65,12 +65,13 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
     "defaults",
     "errors",
     "names",
+    "retry",
   ].map((name) =>
     readFileSync(new URL(`../examples/${name}.blood`, import.meta.url), "utf8")
-      .replace(/^namespace \w+\s*/, "")
+      .replace(/^(\/\/\/ @js camelCase\n)?namespace \w+\s*/, "")
       .replace("@js async iterator", "@js iterator"),
   )
-  writeFileSync(entry, "namespace bindings\n" + examples.join("\n"))
+  writeFileSync(entry, "/// @js camelCase\nnamespace bindings\n" + examples.join("\n"))
   const page = await loadPage(t, entry)
   const result = await page.evaluate(async () => {
     const { instantiate, url } = await import("./index.js")
@@ -129,6 +130,7 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
         api.rule(undefined, "=").length,
       ],
       names: [api.cacheControl({ maxAge: 60 }), api.Scope.Private],
+      retry: api.retryDelay(30, { maxDelayMs: 2000 }),
       nullable: [api.display(api.lookup(false)), api.lookup(true)],
       union: [api.toggle(true), api.toggle(null), api.describeInput("ሰላም")],
       choices: [
@@ -141,7 +143,7 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
       text: [api.wide("海"), api.latin("café"), api.file(new URL("file:///a%20b"))],
       rows: api.matrix([["ሰላም", "海"], []]),
       mixed: api.groups([null, { x: true }, ["a", 1]]),
-      json: api.copy_json({ text: api.labels(["ሰላም", "海"]), flags: api.flags([false, true]) }),
+      json: api.copyJson({ text: api.labels(["ሰላም", "海"]), flags: api.flags([false, true]) }),
       identity: api.project(obj, (value, key) => value[key]) === obj.name,
       n,
       current,
@@ -150,7 +152,7 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
       twice: api.twice(40, (x) => x + 1),
       ratio: api.divide(84, 2),
       label: api.decorate("海\0", (s, n) => s + n),
-      bytes: [...api.transform_bytes(Uint8Array.of(1, 42, 3), (view) => view.subarray(1, 2))],
+      bytes: [...api.transformBytes(Uint8Array.of(1, 42, 3), (view) => view.subarray(1, 2))],
       event: api.summarize({ tag: "Update", value: record }),
       record: { ...record, values: Array.from(record.values) },
     }
@@ -166,6 +168,7 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
     search: [[3, 16], "function"],
     layout: [["one two", "three"], ["> one", "> two"], 40],
     names: ["public, max-age=60", "private"],
+    retry: 2000,
     nullable: ["Guest", { name: "Ada", level: "Writer" }],
     union: [false, 0, "ሰላም"],
     choices: ["Ready", true, true, 202],

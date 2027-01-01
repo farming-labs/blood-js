@@ -317,6 +317,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
   const enumExports = new Map<string, { start: number; numeric: boolean }>()
   const definitions = new Map<string, { kind: "record" | "enum"; body: Token }>()
   const aliases = new Map<string, { name: string; start: number }>()
+  let camelCase = false
   const unused = new Set(comments.filter(directive).map((line) => line.start))
   const docs = new Map<string, string[]>()
   function describe(path: string, above: Token[] | undefined) {
@@ -325,6 +326,11 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
   }
 
   const publicType = (id: string) => aliases.get(id)?.name ?? id
+  // A capital letter shows a constant or a deliberate spelling.
+  const publicMember = (id: string) =>
+    camelCase && !/[A-Z]/.test(id)
+      ? id.replace(/(?<=[a-z\d])_+([a-z\d])/g, (_, next: string) => next.toUpperCase())
+      : id
   // Keep the name from the source only if JavaScript uses another one.
   const label = (id: string, name = id) => ({ name, ...(name !== id && { bloodName: id }) })
 
@@ -345,6 +351,13 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
 
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i]!
+    if (token.text === "namespace") {
+      const lines = docsAbove(i).filter(directive)
+      if (lines.length && lines.flatMap((line) => directive(line)!).join(" ") !== "camelCase")
+        fail(lines[0]!.start, "Use only `/// @js camelCase` above a namespace.")
+      for (const line of lines) unused.delete(line.start)
+      camelCase ||= lines.length > 0
+    }
     if (token.text !== "pub") continue
     const kind = tokens[i + 1]?.text
     const id = tokens[i + 2]?.text
@@ -502,9 +515,9 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
   }
 
   // The names of a field or a variant, from the `@js` line above it.
-  function memberLabel(id: string, above: Token[] = [], union = false) {
+  function memberLabel(id: string, above: Token[] = [], initial = publicMember(id), union = false) {
     const lines = above.filter(directive)
-    if (!lines.length) return label(id)
+    if (!lines.length) return label(id, initial)
     const { start } = lines[0]!
     if (union) fail(start, "Remove this line. JavaScript never sees the variant names of a union.")
     for (const line of lines) unused.delete(line.start)
@@ -581,7 +594,11 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
             `Expose every field of '${id}' with pub, or keep its state in Blood with \`@js class\` above the struct.`,
           )
         const field = name("parameter")
-        const member = numbers ? label(field) : memberLabel(field, above, unions.has(id))
+        const member = numbers
+          ? label(field)
+          : def.kind === "enum"
+            ? memberLabel(field, above, field, unions.has(id))
+            : memberLabel(field, above)
         numbers?.push(variantNumber(first, numbers))
         if (member.name === "__proto__" || names.has(member.name))
           error(`Invalid or duplicate field '${member.name}' in '${id}'.`)
@@ -986,7 +1003,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       const prop = take("new") ? "new" : name("function")
       if (prop === "new" && iterator) misplaced()
       if (prop === "new" && alias) fail(start, "Remove the alias from this constructor.")
-      const key = alias ?? prop
+      const key = alias ?? publicMember(prop)
       const external = externals.has(owner)
       if (external && access)
         fail(start, "Use a method for an external value. Remove the property accessor annotation.")
@@ -1004,9 +1021,10 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         ...(iterator && { iterator }),
       }
       id += "." + prop
-    } else if (classNames.has(publicTypes.get(alias ?? owner) ?? ""))
-      fail(start, `Rename '${alias ?? owner}'. A class already uses this export.`)
-    const publicName = member ? member.owner + "." + member.name : (alias ?? id)
+    }
+    const publicName = member ? member.owner + "." + member.name : (alias ?? publicMember(id))
+    if (!member && classNames.has(publicTypes.get(publicName) ?? ""))
+      fail(start, `Rename '${publicName}'. A class already uses this export.`)
     const exported = member?.owner ?? publicName
     if (marked.has("JSReference") && referenceNames.includes(exported))
       fail(start, `Rename '${exported}'. The JSReference binding already exports this function.`)
@@ -1048,7 +1066,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       const mutable = take("mut")
       if (move && mutable) error("Use `move` or `mut` on a parameter, never both.")
       const paramStart = tokens[cursor]?.start ?? source.length
-      const param = name("parameter")
+      const param = publicMember(name("parameter"))
       if (params.some((p) => p.name === param))
         fail(paramStart, `Duplicate parameter '${param}'. Rename it.`)
       expect(":")
