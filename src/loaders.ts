@@ -236,6 +236,7 @@ function completeResults(mod: BloodModule): BloodModule {
         name: field.name,
         bloodName: nameOf(field, true),
         type: complete(field.type),
+        ...(field.declared && { declared: field.declared }),
       }))
     if (type.kind === "tuple") return { ...type, fields: fields(type.fields) }
     const name = (partial.has(type.name) ? "$" : "") + type.name
@@ -325,16 +326,21 @@ function documentation(fn: BloodFunction, indent = "") {
 
 function signature(fn: BloodFunction, async = false) {
   const required = fn.params.findLastIndex((p) => !p.fallback)
-  const args = fn.params.map(({ name, type, fallback }, i) => {
+  const args = fn.params.map(({ name, type, fallback, declared }, i) => {
     const text =
-      type === "FilePath" ? "string | globalThis.Uint8Array | globalThis.URL" : declaration(type)
+      declared ??
+      (type === "FilePath" ? "string | globalThis.Uint8Array | globalThis.URL" : declaration(type))
     if (i > required) return `${name}?: ${text}`
     return `${name}: ${text}${fallback ? " | undefined" : ""}`
   })
   if (fn.member?.external && fn.member.kind === "method")
     args.unshift("$handle: " + fn.member.owner)
   if (async) args.push("$signal?: globalThis.AbortSignal")
-  return "(" + args.join(", ") + ")"
+  return (fn.template ? `<${fn.template}>` : "") + "(" + args.join(", ") + ")"
+}
+
+function resultType(fn: BloodFunction) {
+  return fn.declared ?? declaration(fn.result)
 }
 
 function members(mod: BloodModule, owner: string) {
@@ -342,7 +348,7 @@ function members(mod: BloodModule, owner: string) {
 }
 
 function memberResult(fn: BloodFunction) {
-  const result = fn.member?.chain ? "this" : declaration(fn.result)
+  const result = fn.member?.chain ? "this" : resultType(fn)
   return fn.member?.iterator
     ? `globalThis.IteratorResult<${iteratorItem(result)}, undefined>`
     : result
@@ -410,7 +416,7 @@ function declarations(mod: BloodModule, wasm = false, asyncNames?: ReadonlySet<s
           return { name, label: type.union ? "null" : label, text }
         }
         for (const field of fields) collect(field.type)
-        const values = fields.map((f) => declaration(f.type))
+        const values = fields.map((f) => f.declared ?? declaration(f.type))
         const data = named
           ? objectType(
               fields.map((f, i) => ({
@@ -450,7 +456,8 @@ function declarations(mod: BloodModule, wasm = false, asyncNames?: ReadonlySet<s
       const fields = type.fields.map((f) => {
         const docs = comment(docsOf(mod, type, f), "  ")
         const [mark, missing] = f.fallback ? ["?", " | undefined"] : ["", ""]
-        return `${docs}  ${propertyName(f.name)}${mark}: ${declaration(f.type)}${missing}\n`
+        const text = f.declared ?? declaration(f.type)
+        return `${docs}  ${propertyName(f.name)}${mark}: ${text}${missing}\n`
       })
       types.set(
         type.name,
@@ -481,7 +488,7 @@ function declarations(mod: BloodModule, wasm = false, asyncNames?: ReadonlySet<s
     const methods = group.flatMap((fn) => {
       const member = fn.member!
       if (member.access === "get")
-        return [`${documentation(fn, "  ")}  get ${member.name}(): ${declaration(fn.result)}`]
+        return [`${documentation(fn, "  ")}  get ${member.name}(): ${resultType(fn)}`]
       if (member.access === "set")
         return [`${documentation(fn, "  ")}  set ${member.name}${signature(fn)}`]
       if (member.kind === "method")
@@ -497,7 +504,7 @@ function declarations(mod: BloodModule, wasm = false, asyncNames?: ReadonlySet<s
     if (step && asyncNames?.has(step.name))
       methods.push("  [globalThis.Symbol.asyncIterator](): this")
     else if (step)
-      base = ` extends globalThis.IteratorObject<${iteratorItem(declaration(step.result))}, undefined, unknown>`
+      base = ` extends globalThis.IteratorObject<${iteratorItem(resultType(step))}, undefined, unknown>`
     types.set(
       owner,
       wasm
@@ -559,7 +566,7 @@ export function renderDeclarations(
     mod.functions
       .filter((fn) => !fn.member)
       .map((fn) => {
-        const ret = declaration(fn.result)
+        const ret = resultType(fn)
         const docs = documentation(fn, declared ? "" : "  ")
         if (fn.constant) return `${docs}${constant}${fn.name}: ${ret}\n`
         const out = asyncNames.has(fn.name) ? `${promise}<${ret}>` : ret

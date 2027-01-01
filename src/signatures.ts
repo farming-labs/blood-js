@@ -182,6 +182,9 @@ type Settings = {
   externalBuffer?: boolean
   eager?: boolean
   types?: Token
+  template?: string
+  returns?: string
+  inputs?: Map<string, { text: string; start: number }>
 }
 
 function vectorElement(type: BloodType) {
@@ -208,6 +211,26 @@ function directive({ text }: Token) {
   return match ? (match[1] ?? "").trim().split(/\s+/) : undefined
 }
 
+// These settings only change the declarations. The TypeScript in one takes the rest of its line.
+function typeLine({ text }: Token) {
+  const match = /^\/\/\/\s*@js\s+(template|param|returns|type)(?:\s+(.*?))?\s*$/.exec(text)
+  return match ? { word: match[1]!, text: match[2] ?? "" } : undefined
+}
+
+// Brackets and quotes have to match, or the text could end the declaration around it.
+function isTypeText(text: string, several = false) {
+  const open: string[] = []
+  const closing: Record<string, string> = { "(": ")", "[": "]", "{": "}", "<": ">" }
+  for (const [part] of text.matchAll(/=>|\/[/*]|(["'`])(?:\\.|(?!\1).)*\1|["'`()[\]{}<>;,]/g)) {
+    if (part === "=>" || /^["'`]./.test(part)) continue
+    if (closing[part]) open.push(closing[part])
+    else if (/^[)\]}>]$/.test(part)) {
+      if (open.pop() !== part) return false
+    } else if (!/^[;,]$/.test(part) || !(open.length || (several && part === ","))) return false
+  }
+  return !!text && !open.length
+}
+
 // The other documentation lines go into the declarations.
 function prose(comments: Token[] = []) {
   return comments
@@ -221,6 +244,11 @@ function annotation(comments: Token[], start: number, fail: Fail) {
   for (const comment of comments) {
     const words = directive(comment)
     if (!words) continue
+    const typed = typeLine(comment)
+    if (typed) {
+      declareType(ordinary, typed.word, typed.text, comment.start, fail)
+      continue
+    }
     const settings: Settings = words.some((word) => word.startsWith("types=")) ? {} : ordinary
     for (const word of words) {
       if (word === "async" && !settings.async) settings.async = true
@@ -251,6 +279,28 @@ function annotation(comments: Token[], start: number, fail: Fail) {
   if (bindings.length && Object.keys(ordinary).length)
     fail(start, "Put every setting for each specialization on its own `@js types=` line.")
   return { docs: prose(comments), bindings: bindings.length ? bindings : [ordinary] }
+}
+
+function declareType(into: Settings, word: string, text: string, start: number, fail: Fail) {
+  if (word === "template") {
+    if (into.template || !isTypeText(text, true))
+      fail(start, "Use `/// @js template T` once, with the TypeScript type parameters.")
+    into.template = text
+  } else if (word === "returns") {
+    if (into.returns || !isTypeText(text))
+      fail(start, "Use `/// @js returns T[]` once, with a complete TypeScript type.")
+    into.returns = text
+  } else if (word === "param") {
+    const [, name = "", type = ""] = /^(\w+)\s*:\s*(.*)$/.exec(text) ?? []
+    into.inputs ??= new Map()
+    if (!name || into.inputs.has(name) || !isTypeText(type))
+      fail(
+        start,
+        "Use `/// @js param items: T[]` once for a parameter, with a complete TypeScript type.",
+      )
+    into.inputs.set(name, { text: type, start })
+  } else
+    fail(start, "Put `@js type` above a field. Use `@js param` and `@js returns` above a function.")
 }
 
 export function parseModule(source: string, filename = "entry.blood"): BloodModule {
@@ -536,6 +586,20 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     return label(id, alias)
   }
 
+  // The names and the TypeScript type of a field, from the `@js` lines above it.
+  function fieldLabel(id: string, above: Token[] = []) {
+    const typed = above.filter((line) => typeLine(line)?.word === "type")
+    for (const line of typed) unused.delete(line.start)
+    const [declared] = typed.map((line) => typeLine(line)!.text)
+    if (typed.length > 1 || (declared !== undefined && !isTypeText(declared)))
+      fail(
+        typed[0]!.start,
+        `Use \`/// @js type "GET" | "POST"\` once above '${id}', with a complete TypeScript type.`,
+      )
+    const others = above.filter((line) => !typed.includes(line))
+    return { ...memberLabel(id, others), ...(declared && { declared }) }
+  }
+
   // Each variant counts on from the one above it, as in TypeScript and Rust.
   function variantNumber({ text: id, start, docs: above = [] }: Token, numbers: number[]) {
     const lines = above.filter(directive)
@@ -609,7 +673,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
           ? label(field)
           : def.kind === "enum"
             ? memberLabel(field, above, field, unions.has(id))
-            : memberLabel(field, above)
+            : fieldLabel(field, above)
         numbers?.push(variantNumber(first, numbers))
         if (member.name === "__proto__" || names.has(member.name))
           error(`Invalid or duplicate field '${member.name}' in '${id}'.`)
@@ -624,7 +688,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
               while (peek() !== undefined) {
                 const above = tokens[cursor]!.docs
                 const key = name("parameter")
-                const member = memberLabel(key, above)
+                const member = fieldLabel(key, above)
                 if (member.name === "__proto__" || payload.some((p) => p.name === member.name))
                   error(`Invalid or duplicate field '${member.name}' in '${id}.${field}'.`)
                 describe(`${id}.${field}.${key}`, above)
@@ -997,7 +1061,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
 
   function parseBinding(docs: string[], settings: Settings, before: number) {
     const { constant, access, iterator, chain, async, awaited, tasks, types } = settings
-    const { externalBuffer, eager } = settings
+    const { externalBuffer, eager, template, returns: resultText, inputs } = settings
     const start = tokens[cursor]?.start ?? source.length
     const owner = name("function")
     const misplaced = () =>
@@ -1085,7 +1149,9 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       const mutable = take("mut")
       if (move && mutable) error("Use `move` or `mut` on a parameter, never both.")
       const paramStart = tokens[cursor]?.start ?? source.length
-      const param = publicMember(name("parameter"))
+      const word = name("parameter")
+      const param = publicMember(word)
+      const declared = inputs?.get(word)?.text
       if (params.some((p) => p.name === param))
         fail(paramStart, `Duplicate parameter '${param}'. Rename it.`)
       expect(":")
@@ -1131,7 +1197,9 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         ...(move && { move }),
         ...(mutable && !instance && { mutable }),
         ...(missing && { fallback: missing === true || spell(missing) }),
+        ...(declared && { declared }),
       })
+      inputs?.delete(word)
       if (!take(",")) {
         expect(")")
         break
@@ -1226,6 +1294,18 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         start,
         "Use `@js this` on a class method that returns nothing. JavaScript gets its instance.",
       )
+    for (const [word, { start }] of inputs ?? [])
+      fail(start, `'${id}' has no parameter '${word}'. Use a name from the Blood declaration.`)
+    if (template && (member?.kind === "new" || access || iterator))
+      fail(
+        start,
+        "Remove `@js template`. TypeScript allows no type parameters on a constructor, a property or an iterator.",
+      )
+    if (resultText && (member?.kind === "new" || access === "set" || chain))
+      fail(
+        start,
+        "Remove `@js returns`. A constructor, a setter and a method with `@js this` have a fixed result.",
+      )
     const externalElement = externalBuffer
       ? (vectorElement(result) ?? sliceElement(result))
       : undefined
@@ -1252,6 +1332,8 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       ...(failure && { error: failure }),
       ...(fault && errors.has(fault) && { fault: named(fault, start, true) }),
       ...(member && { member }),
+      ...(template && { template }),
+      ...(resultText && { declared: resultText }),
     })
   }
   for (const [key, start] of setters) {

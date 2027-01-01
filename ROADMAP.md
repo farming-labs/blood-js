@@ -75,6 +75,7 @@ See the [Vite](test/vite.test.mjs), [optional value](test/option.test.mjs), [Web
 - [x] Run [static methods](examples/static.blood) without class state on [workers and the Blood scheduler](test/static.test.mjs).
 - [x] Loop over [class instances](examples/iterators.blood) with `for...of`, or with `for await` on a worker. [Check](test/iterators.test.mjs) early exits, failures, delegation and garbage collection.
 - [x] Preserve JS names, doc comments and async selections across direct imports, builds, Vite and TypeScript.
+- [x] Refine the [TypeScript type](examples/sorting.blood) of a parameter, a result or a field. [Check](test/declared-types.test.mjs) type parameters, predicates, workers, iterators and text that would break a declaration.
 - [x] Show the documentation of [structs, fields](examples/defaults.blood), enums, variants and classes in an editor. [Check](test/documentation.test.mjs) the text and tags that TypeScript reports.
 
 See the [value](test/values.test.mjs), [record](test/records.test.mjs), [class](test/classes.test.mjs), [annotation](test/annotations.test.mjs) and [Chrome](test/browser.mjs) tests.

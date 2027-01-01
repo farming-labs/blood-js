@@ -121,6 +121,43 @@ export interface Layout {
 
 TypeScript has no place for a comment on one member of a union. The comment of an enum lists its documented variants instead. Lines that start with `//` stay in Blood.
 
+### Refine a TypeScript type
+
+The declarations follow the Blood types, which sometimes say less than you know. A `JSValue` is `unknown`, and the arguments of a callback are called `arg0`. The following lines replace one type each. The [example](../examples/sorting.blood) sorts any items and keeps their type.
+
+```blood
+/// Sort a copy of the items by the text that `key` returns for each one.
+/// @js template T
+/// @js param items: readonly T[]
+/// @js param key: (item: T) => string
+/// @js returns T[]
+pub fn sort_by(items: Vec<JSValue>, key: JSValue -> str) -> Vec<JSValue> {
+```
+
+```ts
+import { sortBy } from "./examples/sorting.blood"
+
+const users = [
+  { name: "Sol", age: 28 },
+  { name: "Ada", age: 36 },
+]
+const [first] = sortBy(users, (user) => user.name)
+console.log(first?.age) // 36
+```
+
+Use `/// @js type` above a field of a struct or a variant.
+
+```blood
+pub struct Request {
+    /// @js type `/${string}`
+    pub path: str,
+}
+```
+
+Each type takes the rest of its line. Repeat `| null` for an `Option`. Optional parameters, the `AbortSignal` and the `Promise` of a worker call stay generated. For an iterator, `returns` names the type of one item.
+
+These lines only change the declarations. The binding still checks the Blood type when it runs, so the path above accepts any string from JavaScript. Use an [enum](#use-an-enum-at-runtime) to reject other values.
+
 ### Build a native package
 
 ```sh

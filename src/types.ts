@@ -140,6 +140,8 @@ export interface Parameter extends Named {
   mutable?: boolean
   // Blood has a default for this value. The bridge needs its text if another parameter follows.
   fallback?: true | string
+  // The TypeScript type from the source, which the declarations show instead of their own.
+  declared?: string
 }
 
 export interface Member {
@@ -200,6 +202,9 @@ export interface BloodFunction {
   // An enum with `@js error`, which names its variant in the `code` of the thrown error.
   fault?: TaggedType
   member?: Member
+  // TypeScript from the source: type parameters and the type of the result.
+  template?: string
+  declared?: string
 }
 
 export interface BloodModule {
