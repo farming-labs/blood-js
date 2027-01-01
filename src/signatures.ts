@@ -63,7 +63,8 @@ function unionKind({ named, fields }: TaggedType["variants"][number]): UnionKind
     return "object"
 }
 
-const collections: readonly string[] = ["Map", "Set", "BTreeMap", "BTreeSet"] satisfies Collection[]
+// The names in front of the type parameters or the fields of a type inside a vector.
+const nesting = new Set(["Vec", "Option", "Box", "Map", "Set", "std", "("])
 
 type Token = { text: string; start: number; end?: number; docs?: Token[] }
 type Fail = (start: number, message: string) => never
@@ -973,6 +974,14 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       ...(portable.has(name) && { portable: true }),
     }
   }
+  // The next name of a type. `std.Vec` always means Blood's own type, but `Vec` can be one of the file.
+  function typeName() {
+    const id = peek()
+    cursor++
+    if (id !== "std" || !take(".")) return id
+    cursor++
+    return `std.${tokens[cursor - 1]?.text ?? ""}`
+  }
   // Blood can give an instance away with any result, but it only borrows each argument.
   let inResult = false
   // Only a whole parameter or result comes with the inputs of its function.
@@ -982,8 +991,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     inputs?: Parameter[],
   ): BloodType {
     const start = tokens[cursor]?.start ?? limit
-    const word = peek()
-    cursor++
+    const word = typeName()
     if (position !== "field" && word && substitutions.has(word)) return substitutions.get(word)!
     if (isScalar(word) || word === "str") return word
     if (word && marked.has(word)) {
@@ -1000,24 +1008,21 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     switch (word) {
       case "Map":
       case "Set":
-        return collection(word, start, position, depth)
-      case "std":
-        expect(".")
-        if (peek() === "Box") return type(position, depth, inputs)
-        if (collections.includes(peek() ?? "")) {
-          const name = peek() as Collection
-          cursor++
-          return collection(name, start, position, depth)
-        }
-        expect("json")
+      case "std.Map":
+      case "std.Set":
+      case "std.BTreeMap":
+      case "std.BTreeSet":
+        return collection(word.replace("std.", "") as Collection, start, position, depth)
+      case "std.json":
         expect(".")
         expect("Value")
         return "std.json.Value"
-      case "Option": {
+      case "Option":
+      case "std.Option": {
         expect("<")
         const hint =
           "Use Option<T> with a scalar, string, Date, owned vector, map, set, record, tuple, tagged enum or fieldless enum."
-        if (peek() === "Option" || peek() === "[") fail(start, hint)
+        if (peek() === "[") fail(start, hint)
         const given = type(position, depth, inputs)
         const inner = unboxed(given)
         if (typeof inner === "object" && "union" in inner && inner.union)
@@ -1034,7 +1039,8 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         if (given.kind === "list" || given.kind === "class") return { ...given, optional: true }
         return { kind: "option", inner: given }
       }
-      case "Box": {
+      case "Box":
+      case "std.Box": {
         expect("<")
         const inner = type(position, depth + 1)
         if (inner === "()") fail(start, "Put a value into this Box.")
@@ -1047,25 +1053,18 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         return { kind: "box", inner }
       }
       case "[":
-      case "Vec": {
-        if (word === "Vec") expect("<")
+      case "Vec":
+      case "std.Vec": {
+        const slice = word === "["
+        if (!slice) expect("<")
         if (depth >= maxVectorDepth) fail(start, `Use at most ${maxVectorDepth} vector dimensions.`)
         const name = peek()
-        const nested =
-          word === "Vec" &&
-          (name === "Vec" ||
-            name === "std" ||
-            name === "Option" ||
-            name === "Box" ||
-            name === "Map" ||
-            name === "Set" ||
-            name === "(" ||
-            (name !== undefined && definitions.has(name)))
+        const nested = !slice && !!name && (nesting.has(name) || definitions.has(name))
         const parameter = position !== "field" && name ? substitutions.get(name) : undefined
         const scalar = isScalar(name) || name === "str" ? name : undefined
         const element = nested ? type(position, depth + 1) : (parameter ?? scalar)
         if (!nested) cursor++
-        if (word === "Vec" && typeof element === "string") {
+        if (!slice && typeof element === "string") {
           const vector = jsonVector(`Vec<${element}>`)
           if (vector) {
             if (vector.depth > maxVectorDepth)
@@ -1074,7 +1073,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
             return vector.type as BloodType
           }
         }
-        const levels = word === "Vec" && element ? listDepth(element) : 0
+        const levels = !slice && element ? listDepth(element) : 0
         if (levels && element) {
           if (levels > maxVectorDepth)
             fail(start, `Use at most ${maxVectorDepth} vector dimensions.`)
@@ -1086,9 +1085,9 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
             start,
             "Use a numeric element type in a slice. Vectors also accept text, booleans, JSON, typed values, tuples, enums, records and nested vectors.",
           )
-        expect(word === "[" ? "]" : ">")
+        expect(slice ? "]" : ">")
         if (
-          word === "[" &&
+          slice &&
           (depth > 0 ||
             (position !== "parameter" && !inputs?.some((p) => p.type === `[${element}]`)))
         )
@@ -1096,7 +1095,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
             start,
             `Use Vec<${element}> for owned data. A borrowed [${element}] result needs a matching input slice.`,
           )
-        return word === "[" ? `[${element}]` : `Vec<${element}>`
+        return slice ? `[${element}]` : `Vec<${element}>`
       }
       case "(": {
         if (take(")")) {
@@ -1399,8 +1398,11 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     if (awaited && !params.some((p) => typeof p.type === "object" && p.type.kind === "callback"))
       fail(start, "Use `@js await` only on a function with callback parameters.")
     const returns = take("->")
-    const resultType = returns && take("Result")
+    const save = cursor
+    const outer = returns && typeName()
+    const resultType = outer === "std.Result" || (outer === "Result" && !definitions.has(outer))
     if (resultType) expect("<")
+    else cursor = save
     let result: BloodType
     if (member?.kind === "new") {
       if (!returns || !take(owner))

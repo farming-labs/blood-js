@@ -307,6 +307,8 @@ Use one namespace per standalone file. The binding generator exposes explicit to
 | `Result<T, E>`, `fails { E }`          | `T`                  | A failure throws or rejects. [Give it a code](#give-each-failure-a-code) |
 | `()`                                   | `undefined`          | Return only                                                              |
 
+Write Blood's own types with or without `std.`, as in `Vec<u8>` and `std.Vec<u8>`. If the file declares a `Box` or a `Result` of its own, the bare name means that type, and `std.Box` is still the one of Blood.
+
 Wrong arity or type throws a `TypeError`. Out-of-range values throw a `RangeError`. Native traps surface as `ERR_BLOOD_TRAP`. Async functions reject the Promise for these failures. The next call can still succeed.
 
 ### Pass an optional value
