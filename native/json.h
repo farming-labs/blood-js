@@ -5,6 +5,9 @@
 
 typedef enum { BJ_JSON, BJ_STRINGS, BJ_BOOLEANS } bj_json_kind;
 
+// The argument or field being serialized. A toJSON method can start another Blood call.
+static _Thread_local const char *bj_json_name = "value";
+
 // Validate the values being serialized. A separate walk would invoke getters twice.
 static inline napi_value bj_json_item(napi_env env, napi_callback_info info) {
     size_t count = 2;
@@ -12,7 +15,7 @@ static inline napi_value bj_json_item(napi_env env, napi_callback_info info) {
     void *kind;
     if (!bj_ok(env, napi_get_cb_info(env, info, &count, argv, NULL, &kind))) return NULL;
     if (count != 2) {
-        bj_invalid(env, "value", "a JSON key and value", false);
+        bj_invalid(env, bj_json_name, "a JSON key and value", false);
         return NULL;
     }
     napi_valuetype type;
@@ -49,7 +52,7 @@ static inline napi_value bj_json_item(napi_env env, napi_callback_info info) {
     if (valid) return argv[1];
     const char *expected = (uintptr_t)kind == BJ_STRINGS ? "an array of strings" :
         (uintptr_t)kind == BJ_BOOLEANS ? "an array of booleans" : "a JSON value with finite numbers";
-    bj_invalid(env, "value", expected, false);
+    bj_invalid(env, bj_json_name, expected, false);
     return NULL;
 }
 
@@ -99,7 +102,10 @@ static inline bool bj_read_json(napi_env env, napi_value value, const char *name
     napi_value args[2] = {value, NULL};
     bj_json_kind validate = depth > 1 ? BJ_JSON : kind;
     if (!bj_ok(env, napi_create_function(env, NULL, 0, bj_json_item, (void *)(uintptr_t)validate, &args[1]))) return false;
+    const char *outer = bj_json_name;
+    bj_json_name = name;
     napi_value text = bj_json_call(env, "stringify", 2, args);
+    bj_json_name = outer;
     if (!text) return false;
     if (depth > 1 || (depth && kind == BJ_JSON)) {
         napi_value copy = bj_json_call(env, "parse", 1, &text);

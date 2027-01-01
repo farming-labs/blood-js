@@ -98,13 +98,22 @@ for (const name of ["native", "web"]) {
     )
     assert.equal(tags, 1)
     assert.equal(values, 1)
-    for (const bad of [
-      { tag: "Idle", value: null },
-      { tag: "Missing" },
-      { tag: "Message" },
-      { tag: "Sample", value: [123, 0] },
+    for (const [bad, path] of [
+      [1, "items.1"],
+      [{ tag: "Idle", value: null }, "items.1"],
+      [{}, "items.1.tag"],
+      [{ tag: 1 }, "items.1.tag"],
+      [{ tag: "Missing" }, "items.1.tag"],
+      [{ tag: "Message" }, "items.1.value"],
+      [{ tag: "Message", value: 1 }, "items.1.value"],
+      [{ tag: "Sample", value: [123, 0] }, "items.1.value.0"],
+      [{ tag: "Batch", value: { label: "", values: [] } }, "items.1.value.values"],
     ])
-      assert.throws(() => api.events([bad]))
+      assert.throws(
+        () => api.events([event, bad]),
+        (error) => error.message.endsWith(`for argument \`${path}\`.`),
+        path,
+      )
     assert.throws(() => api.levels(["missing"]))
     assert.throws(() => api.pairs([[2]]))
     assert.throws(() => api.readings([undefined]))

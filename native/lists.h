@@ -121,19 +121,21 @@ static bool bj_list_write(napi_env env, napi_value value, const char *path,
     case BJ_L_tagged: {
         napi_value tag, payload;
         uint32_t index;
+        char key[256];
         if (spec->kinds) {
             if (!bj_read_union(env, value, path, &index, spec->kinds, spec->count) ||
                 !bj_list_append(env, writer, &index, sizeof(index))) return false;
             const bj_list_spec *arm = &spec->fields[index];
             return arm->kind == BJ_L_empty || bj_list_write(env, value, path, writer, arm);
         }
-        if (!bj_group(env, value, path, -1) || !bj_get(env, value, "tag", path, &tag) ||
-            !bj_read_enum(env, tag, path, &index, spec->names, NULL, spec->count) ||
+        snprintf(key, sizeof(key), "%s.tag", path);
+        if (!bj_group(env, value, path, -1) || !bj_get(env, value, "tag", key, &tag) ||
+            !bj_read_enum(env, tag, key, &index, spec->names, NULL, spec->count) ||
             !bj_list_append(env, writer, &index, sizeof(index))) return false;
         const bj_list_spec *arm = &spec->fields[index];
         if (arm->kind == BJ_L_empty) return bj_no_payload(env, value, path);
-        if (!bj_get(env, value, "value", path, &payload)) return false;
-        return bj_list_write(env, payload, path, writer, arm);
+        snprintf(key, sizeof(key), "%s.value", path);
+        return bj_get(env, value, "value", key, &payload) && bj_list_write(env, payload, key, writer, arm);
     }
 #ifdef BLOOD_JS_REFERENCE_H
     case BJ_L_reference: {

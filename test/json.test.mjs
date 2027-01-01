@@ -158,6 +158,27 @@ for (const runtime of ["native", "web"]) {
       assert.throws(() => api.labels(value), { code: "ERR_INVALID_ARG_TYPE" })
     }
     assert.throws(() => api.flags([false, 0]), { code: "ERR_INVALID_ARG_TYPE" })
+    const page = { title: "", doc: 1, labels: [] }
+    const serialized = {
+      toJSON() {
+        assert.throws(() => api.labels([1]), { message: /`values`/ })
+        return NaN
+      },
+    }
+    for (const [name, argument, path] of [
+      ["copy_json", NaN, "value"],
+      ["labels", [1], "values"],
+      ["groups", [NaN], "values"],
+      ["matrix", [[NaN]], "rows"],
+      ["pass", { ...page, doc: { n: NaN } }, "page.doc"],
+      ["pass", { ...page, doc: serialized }, "page.doc"],
+      ["pass", { ...page, labels: ["", false] }, "page.labels"],
+    ])
+      assert.throws(
+        () => api[name](argument),
+        (error) => error.message.endsWith(`for argument \`${path}\`.`),
+        path,
+      )
     const reason = new Error("getter")
     assert.throws(
       () =>
