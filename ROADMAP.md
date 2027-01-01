@@ -65,6 +65,7 @@ See the [Vite](test/vite.test.mjs), [optional value](test/option.test.mjs), [Web
 - [x] Convert `Result<T, E>` and a single declared failure type into recoverable JS errors.
 - [x] Give an [error](examples/errors.blood) the name of its Blood variant as `code` and the data as `value`. [Check](test/errors.test.mjs) every kind of result and data, instances, loops, workers and TypeScript.
 - [x] Choose the [JavaScript name](examples/names.blood) of a type, a field or a variant. [Check](test/names.test.mjs) records, unions, enums, errors, classes, names such as `content-type`, collisions and TypeScript.
+- [x] Convert the [variants of an enum](examples/drawing.blood) to one of six spellings, such as `kebab-case`. [Check](test/spelling.test.mjs) words, numbers, tags, error codes, collisions and TypeScript.
 - [x] Accept [reserved words](examples/router.blood) as names of fields, variants and methods. [Check](test/reserved-names.test.mjs) keywords of both languages, `r#match`, messages, refusals and TypeScript.
 - [x] Convert the names of a whole file to [camelCase](examples/retry.blood). [Check](test/camel-case.test.mjs) functions, classes, parameters, fields, explicit names and collisions.
 - [x] Generate classes with private Blood state, [fallible constructors and factories](examples/constructors.blood), methods, properties and explicit disposal.

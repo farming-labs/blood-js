@@ -381,7 +381,7 @@ node({ "@kind": "Leaf", value: 1 })
 
 test("mistakes with a tag fail at their source line", () => {
   const once =
-    "Use `/// @js tag=type` once, on a public enum with data. Only `name=` can stand beside it."
+    "Use `/// @js tag=type` once, on a public enum with data. Only `name=` and `case=` can stand beside it."
   const taken = "Rename 'type' in 'E.A'. The tag of this enum is the same property."
   for (const [text, line, message] of [
     ["/// @js tag=type\npub struct S { pub a: u8 }\npub fn f(s: S) { }", 2, once],

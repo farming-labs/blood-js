@@ -92,6 +92,24 @@ export function isMemberName(value: unknown): value is string {
   )
 }
 
+// The spellings of a variant in JavaScript, built from the words of its name in Blood.
+const spellings: Record<string, (words: string[]) => string> = {
+  lowercase: (words) => words.join("").toLowerCase(),
+  UPPERCASE: (words) => words.join("").toUpperCase(),
+  camelCase: (words) =>
+    words
+      .join("-")
+      .toLowerCase()
+      .replace(/-(.)/g, (_, next: string) => next.toUpperCase()),
+  snake_case: (words) => words.join("_").toLowerCase(),
+  SCREAMING_SNAKE_CASE: (words) => words.join("_").toUpperCase(),
+  "kebab-case": (words) => words.join("-").toLowerCase(),
+}
+// `HTTPError` has the words `HTTP` and `Error`. A number belongs to the word in front of it.
+function wordsOf(name: string) {
+  return name.match(/[A-Z]+(?![a-z])\d*|[A-Z]?[a-z]+\d*|\d+/g) ?? [name]
+}
+
 // Only the declaration tokens cross into binding generation. The compiler checks the bodies.
 // Every documentation line also goes into `comments`, attached to a token or not.
 function scan(source: string, fail: Fail, comments: Token[] = []): Token[] {
@@ -373,6 +391,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
   const classNames = new Set<string>()
   const unions = new Map<string, number>()
   const tags = new Map<string, { name: string; start: number }>()
+  const cases = new Map<string, { spell: (words: string[]) => string; start: number }>()
   const errors = new Map<string, number>()
   const enumExports = new Map<string, { start: number; numeric: boolean }>()
   const definitions = new Map<string, { kind: "record" | "enum"; body: Token }>()
@@ -429,23 +448,37 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     if (type) {
       const lines = token.docs.filter(directive)
       const words = lines.flatMap((line) => directive(line)!)
-      const renames = words.filter((word) => word.startsWith("name="))
-      const [tag, ...others] = words.filter((word) => word.startsWith("tag="))
-      const marker = words.filter((word) => !/^(?:name|tag)=/.test(word)).join(" ")
-      if (renames.length) {
-        const alias = renames[0]!.slice(5)
-        if (renames.length > 1 || !isExportName(alias) || builtinTypes.has(alias))
+      const given = (key: string) =>
+        words.filter((word) => word.startsWith(key)).map((word) => word.slice(key.length))
+      const [alias, ...renames] = given("name=")
+      const [tag, ...retags] = given("tag=")
+      const [style, ...restyles] = given("case=")
+      const marker = words.filter((word) => !/^(?:name|tag|case)=/.test(word)).join(" ")
+      if (alias !== undefined) {
+        if (renames.length || !isExportName(alias) || builtinTypes.has(alias))
           fail(lines[0]!.start, "Use `/// @js name=PublicName` once, with a valid TypeScript name.")
         aliases.set(id, { name: alias, start: lines[0]!.start })
       }
-      if (tag) {
-        const name = tag.slice(4)
-        if (kind !== "enum" || marker || others.length || !isMemberName(name))
+      if (tag !== undefined) {
+        if (kind !== "enum" || marker || retags.length || !isMemberName(tag))
           fail(
             lines[0]!.start,
-            "Use `/// @js tag=type` once, on a public enum with data. Only `name=` can stand beside it.",
+            "Use `/// @js tag=type` once, on a public enum with data. Only `name=` and `case=` can stand beside it.",
           )
-        tags.set(id, { name, start: body.start })
+        tags.set(id, { name: tag, start: body.start })
+      }
+      if (style !== undefined) {
+        if (kind !== "enum" || restyles.length || !Object.hasOwn(spellings, style))
+          fail(
+            lines[0]!.start,
+            "Use `/// @js case=kebab-case` once, on a public enum. Choose from `lowercase`, `UPPERCASE`, `camelCase`, `snake_case`, `SCREAMING_SNAKE_CASE` and `kebab-case`.",
+          )
+        if (marker === "union" || marker === "enum number")
+          fail(
+            lines[0]!.start,
+            "Remove `case=`. JavaScript never sees the variant names of this enum.",
+          )
+        cases.set(id, { spell: spellings[style]!, start: lines[0]!.start })
       }
       if (marker === "union" || marker.startsWith("union ")) {
         if (kind !== "enum" || marker !== "union")
@@ -484,16 +517,16 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
             .replace(/,$/, "") !== field.replace(/\s/g, "")
         )
           fail(body.start, `Use \`pub struct ${wrapper} { ${field} }\` with \`@js ${marker}\`.`)
-        if (renames.length)
+        if (alias !== undefined)
           fail(lines[0]!.start, `Remove \`name=\`. ${wrapper} has a type in JavaScript already.`)
         marked.add(id)
-      } else if (marker || (lines.length && !renames.length && !tag)) {
-        const given = `\`${`@js ${marker}`.trim()}\``
+      } else if (marker || (lines.length && !words.some((word) => word.includes("=")))) {
+        const wrong = `\`${`@js ${marker}`.trim()}\``
         fail(
           lines[0]!.start,
           kind === "enum"
-            ? `Replace ${given} on an enum. Use \`@js union\`, \`@js tag=type\`, \`@js enum\`, \`@js enum number\` or \`@js error\`.`
-            : `Replace ${given} on a struct. Use \`@js class\`, \`@js portable\`, \`@js external\` or \`@js external portable\` for a class, or the setting of a wrapper such as \`@js date\`.`,
+            ? `Replace ${wrong} on an enum. Use \`@js union\`, \`@js tag=type\`, \`@js case=kebab-case\`, \`@js enum\`, \`@js enum number\` or \`@js error\`.`
+            : `Replace ${wrong} on a struct. Use \`@js class\`, \`@js portable\`, \`@js external\` or \`@js external portable\` for a class, or the setting of a wrapper such as \`@js date\`.`,
         )
       }
       if (definitions.has(id)) fail(body.start, `Duplicate type '${id}'.`)
@@ -689,6 +722,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       const names = new Set<string>()
       const numbers: number[] | undefined = enumExports.get(id)?.numeric ? [] : undefined
       const tag = tags.get(id)?.name
+      const publicVariant = (name: string) => cases.get(id)?.spell(wordsOf(name)) ?? name
       while (peek() !== undefined) {
         const first = tokens[cursor]!
         const above = first.docs
@@ -700,7 +734,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         const member = numbers
           ? label(field, plainName(field))
           : def.kind === "enum"
-            ? memberLabel(field, above, plainName(field), unions.has(id))
+            ? memberLabel(field, above, publicVariant(plainName(field)), unions.has(id))
             : fieldLabel(field, above)
         numbers?.push(variantNumber(first, numbers))
         if (member.name === "__proto__" || names.has(member.name))
@@ -1457,7 +1491,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       return fail(start, "Remove the `@js enum` marker from an enum with data.")
     enums.push(value)
   }
-  for (const [id, { start }] of aliases)
+  for (const [id, { start }] of [...aliases, ...cases])
     if (!cache.has(id) && !classNames.has(id)) unused.add(start)
   for (const start of unused)
     fail(

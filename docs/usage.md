@@ -69,6 +69,8 @@ console.log(Scope.Private) // private
 
 Arguments, results, error messages and the generated types use the new name. The name from Blood no longer works, so `{ max_age: 60 }` throws. Renaming a variant changes its string, its `tag` in a union or its `code` in an [error](#give-each-failure-a-code). An object exported with `@js enum` keeps its keys from Blood and changes the values.
 
+Put `/// @js case=kebab-case` above an enum to convert all of its variants. `NotFound` then becomes `not-found`. Choose from `lowercase`, `UPPERCASE`, `camelCase`, `snake_case`, `SCREAMING_SNAKE_CASE` and `kebab-case`. A number stays with the word in front of it, as in `http2-stream`. A `name=` above a variant always wins.
+
 Combine the name with another setting on the same line, such as `/// @js class name=Reader`. A type needs a valid identifier. A field or a variant can also contain any of `@ # : . / + -`, as in `content-type` or `text/html`. The build stops if two names collide, or if no export uses the renamed declaration.
 
 ### Use a reserved word as a name
@@ -458,7 +460,7 @@ console.log(httpStatus(Status.Done), HttpStatus.Created) // 200 201
 
 A number can be negative or hexadecimal, such as `0x1F`. Two variants cannot share one.
 
-The generated TypeScript declarations use the same name for the object and its union of values. WebAssembly exposes the objects on the result of `instantiate()`. Values outside the declared choices throw. Reordering variants changes the numbers that you did not choose. [Rename a variant](#rename-a-type-a-field-or-a-variant) to choose another string. Unmarked fieldless enums still accept their exact names as strings. Each module also needs a public function or an [exported constant](#export-a-constant).
+The generated TypeScript declarations use the same name for the object and its union of values. WebAssembly exposes the objects on the result of `instantiate()`. Values outside the declared choices throw. Reordering variants changes the numbers that you did not choose. [Rename the variants](#rename-a-type-a-field-or-a-variant) to choose other strings. Unmarked fieldless enums still accept their exact names as strings. Each module also needs a public function or an [exported constant](#export-a-constant).
 
 ### Export a constant
 
@@ -515,11 +517,11 @@ Put `/// @js tag=type` above an enum to keep the tag and the fields in one objec
 
 ```blood
 /// A shape on a drawing.
-/// @js tag=type
+/// @js tag=type case=lowercase
 pub enum Shape {
-    /// @js name=circle
+    /// A circle around its center.
     Circle { x: f64, y: f64, radius: f64 },
-    /// @js name=rect
+    /// A rectangle, measured from its top left corner.
     Rect { x: f64, y: f64, width: f64, height: f64 },
 }
 ```
@@ -532,7 +534,7 @@ console.log(bounds(circle)) // { type: "rect", x: 6, y: 6, width: 8, height: 8 }
 console.log(svg([circle])) // An image with one circle
 ```
 
-TypeScript narrows the object when you check `type`. The tag can have any name that [a field](#rename-a-type-a-field-or-a-variant) can have. A variant without data becomes an object with only the tag. Data in parentheses has no names, so it stays in `value`. For example, `Message(str)` becomes `{ type: "Message", value: "hi" }`. The build stops if a field has the same name as the tag.
+TypeScript narrows the object when you check `type`. The setting `case=lowercase` [converts the variants](#rename-a-type-a-field-or-a-variant). Choose any property for the tag, such as `kind` or `@type`. A variant without data becomes an object with only the tag. Data in parentheses has no names, so it stays in `value`. For example, `Message(str)` becomes `{ type: "Message", value: "hi" }`. The build stops if a field has the same name as the tag.
 
 ### Pass a tree
 
@@ -593,7 +595,7 @@ try {
 }
 ```
 
-The `code` is the name of the variant. [Rename the variant](#rename-a-type-a-field-or-a-variant) for a code such as `ERR_OUT_OF_STOCK`. The `value` holds its data, in the same form as the `value` of a tagged union. Blood's `Show` writes the message, so implement it for your own words or derive it. `Result<T, OrderError>` throws the same error as `fails { OrderError }`. Functions, methods, constructors and iterators can fail this way, and an async call rejects.
+The `code` is the name of the variant. Use `/// @js error case=SCREAMING_SNAKE_CASE` for codes such as `OUT_OF_STOCK`, or [rename one variant](#rename-a-type-a-field-or-a-variant). The `value` holds its data, in the same form as the `value` of a tagged union. Blood's `Show` writes the message, so implement it for your own words or derive it. `Result<T, OrderError>` throws the same error as `fails { OrderError }`. Functions, methods, constructors and iterators can fail this way, and an async call rejects.
 
 TypeScript does not know what a function throws. The declarations export `OrderError` and name it in a `@throws` tag. Write `const { code, value } = error as OrderError` in the `catch` block, and a check of `code` narrows `value`.
 
