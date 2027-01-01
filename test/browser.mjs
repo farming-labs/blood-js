@@ -61,6 +61,7 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
     "constants",
     "iterators",
     "instances",
+    "search",
   ].map((name) =>
     readFileSync(new URL(`../examples/${name}.blood`, import.meta.url), "utf8")
       .replace(/^namespace \w+\s*/, "")
@@ -113,6 +114,7 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
         new api.Range("1.4.2").includes(new api.Version(1, 9, 0)),
         api.newest(new api.Version(1, 9, 0), api.parseVersion("1.10.0")).text,
       ],
+      search: [[...new api.Index("to be or not to be").find("be")], typeof api.Matches],
       nullable: [api.display(api.lookup(false)), api.lookup(true)],
       union: [api.toggle(true), api.toggle(null), api.describeInput("ሰላም")],
       choices: [
@@ -146,6 +148,7 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
       [5, 3],
     ],
     releases: [null, "^1.4.2", true, true, "1.10.0"],
+    search: [[3, 16], "function"],
     nullable: ["Guest", { name: "Ada", level: "Writer" }],
     union: [false, 0, "ሰላም"],
     choices: ["Ready", true, true],

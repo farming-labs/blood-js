@@ -13,6 +13,7 @@ import {
   type BloodFunction,
   type BloodModule,
   type BloodType,
+  type ClassType,
   type Collection,
   type Parameter,
   type Member,
@@ -280,6 +281,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
   const marked = new Set<string>()
   const externals = new Set<string>()
   const portable = new Set<string>()
+  const classNames = new Set<string>()
   const unions = new Map<string, number>()
   const enumExports = new Map<string, { start: number; numeric: boolean }>()
   const definitions = new Map<string, { kind: "record" | "enum"; body: Token }>()
@@ -303,17 +305,16 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         if (!isExportName(id))
           fail(body.start, `Rename '${id}'. This enum needs a valid JS export name.`)
         enumExports.set(id, { start: body.start, numeric: marker === "enum number" })
-      } else if (
-        marker === "portable" ||
-        marker?.startsWith("portable ") ||
-        marker === "external" ||
-        marker?.startsWith("external ")
-      ) {
-        if (kind !== "struct" || !["portable", "external", "external portable"].includes(marker))
+      } else if (marker && /^(class|portable|external)(?: |$)/.test(marker)) {
+        if (
+          kind !== "struct" ||
+          !["class", "portable", "external", "external portable"].includes(marker)
+        )
           fail(
             body.start,
-            "Use `@js portable`, `@js external` or `@js external portable` on a public struct.",
+            "Use `@js class`, `@js portable`, `@js external` or `@js external portable` on a public struct.",
           )
+        classNames.add(id)
         if (marker.startsWith("external")) externals.add(id)
         if (marker.endsWith("portable")) portable.add(id)
       } else if (marker && Object.hasOwn(wrappers, marker)) {
@@ -356,7 +357,6 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
   const visiting = new Set<string>()
   type NamedType = RecordType | EnumType | TaggedType
   const cache = new Map<string, NamedType>()
-  const classNames = new Set<string>()
   for (let i = 0; i < tokens.length; i++) {
     if (
       tokens[i]?.text === "pub" &&
@@ -365,10 +365,6 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       tokens[i + 4]?.text === "new"
     )
       classNames.add(tokens[i + 2]!.text)
-  }
-  for (const id of new Set([...externals, ...portable])) {
-    if (!classNames.has(id))
-      fail(definitions.get(id)!.body.start, `Add a public ${id}.new constructor for this binding.`)
   }
   function named(id: string, start: number): NamedType {
     if (classNames.has(id))
@@ -386,7 +382,10 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       const fields: Parameter[] = []
       const names = new Set<string>()
       while (peek() !== undefined) {
-        if (def.kind === "record" && !take("pub")) error(`Expose every field of '${id}' with pub.`)
+        if (def.kind === "record" && !take("pub"))
+          error(
+            `Expose every field of '${id}' with pub, or keep its state in Blood with \`@js class\` above the struct.`,
+          )
         const field = name("parameter")
         if (field === "__proto__" || names.has(field))
           error(`Invalid or duplicate field '${field}' in '${id}'.`)
@@ -492,7 +491,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     if (levels > maxVectorDepth) fail(start, limit)
     return { kind: "list", collection: name, element, depth: levels }
   }
-  function classType(name: string): BloodType {
+  function classType(name: string): ClassType {
     return {
       kind: "class",
       name,
@@ -769,7 +768,9 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     if (take(".")) {
       if (marked.has(owner)) fail(start, "Keep binding wrappers separate from exported classes.")
       if (definitions.get(owner)?.kind !== "record" || !classNames.has(owner))
-        error(`Declare a public struct and a ${owner}.new constructor before exporting a method.`)
+        error(
+          `Declare a public struct and a ${owner}.new constructor before exporting a method. Mark the struct with \`@js class\` if only Blood creates it.`,
+        )
       const prop = take("new") ? "new" : name("function")
       if (prop === "new" && iterator) misplaced()
       if (prop === "new" && alias) fail(start, "Remove the alias from this constructor.")
@@ -1005,7 +1006,9 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     if (!getter || JSON.stringify(getter.result) !== JSON.stringify(setter.params[0]!.type))
       fail(start, `Define a getter for '${key}' with the same type as its setter.`)
   }
-  for (const { member } of functions) {
+  const made = new Set<string>()
+  for (const { member, result } of functions) {
+    if (typeof result === "object" && result.kind === "class") made.add(result.name)
     if (!member?.iterator) continue
     const clash = functions.find(
       (fn) =>
@@ -1017,6 +1020,13 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       fail(
         definitions.get(member.owner)!.body.start,
         `Rename '${clash.name}' with \`name=\`. JavaScript iterators already have this method.`,
+      )
+  }
+  for (const id of classNames) {
+    if (!made.has(id))
+      fail(
+        definitions.get(id)!.body.start,
+        `Nothing creates '${id}'. Return ${id} from a public function or add a public ${id}.new constructor.`,
       )
   }
   for (const [id, start] of unions) named(id, start)
@@ -1036,6 +1046,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
   return {
     namespace,
     functions,
+    ...(classNames.size && { classes: [...classNames].map(classType) }),
     ...(enums.length && { enums }),
     ...(marked.has("JSReference") && { references: true }),
   }

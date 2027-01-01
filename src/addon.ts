@@ -3,6 +3,7 @@ import {
   callbackScalar,
   canBorrowInputs,
   classes,
+  constructorOf,
   externalElements,
   snapshotElement,
   type Numeric,
@@ -580,14 +581,15 @@ ${imports}
         : [],
     ),
   )
-  function iteration(owner: string) {
-    const step = mod.functions.find((fn) => fn.member?.owner === owner && fn.member.iterator)
-    return step ? `, .iterator = "${asyncNames.has(step.name) ? "asyncIterator" : "iterator"}"` : ""
-  }
-  const objects = owners.map((owner) => {
-    const ctor = mod.functions.findIndex(
-      (f) => f.member?.owner === owner && f.member.kind === "new",
-    )
+  const classTypes = owners.map(({ name, external }, index) => {
+    const step = mod.functions.find((fn) => fn.member?.owner === name && fn.member.iterator)
+    const symbol = step && (asyncNames.has(step.name) ? "asyncIterator" : "iterator")
+    return `static const bj_class bj_type_${name} = { .drop = bj_drop_${name}, .external = ${!!external}, .factories = ${!external && returned.has(name)}, .index = ${index}${symbol ? `, .iterator = "${symbol}"` : ""} };`
+  })
+  const objects = owners.map((type) => {
+    const { name: owner, external } = type
+    const ctor = constructorOf(mod, type)
+    const create = ctor < 0 ? "bj_no_constructor" : "bj_callback_" + ctor
     const methods = mod.functions.flatMap(({ member }, i) => {
       if (!member || member.owner !== owner || member.kind === "new" || member.access === "set")
         return []
@@ -607,12 +609,11 @@ ${imports}
     methods.push(
       '{ .utf8name = "dispose", .method = bj_close, .attributes = napi_default_method },',
     )
-    if (!mod.functions[ctor]!.member!.external)
-      methods.push("{ .method = bj_close, .attributes = napi_default_method },")
+    if (!external) methods.push("{ .method = bj_close, .attributes = napi_default_method },")
     return `napi_property_descriptor methods_${owner}[] = {
         ${methods.join("\n        ")}
     };
-    if (!bj_define_class(env, exports, "${owner}", &bj_type_${owner}, bj_callback_${ctor}, methods_${owner}, ${methods.length})) return NULL;`
+    if (!bj_define_class(env, exports, "${owner}", &bj_type_${owner}, ${create}, methods_${owner}, ${methods.length})) return NULL;`
   })
   return `#include "bridge.h"
 #include "runtime.h"
@@ -624,7 +625,7 @@ ${mod.references ? '#include "reference.h"' : ""}
 ${lists.size ? '#include "lists.h"' : ""}
 ${Array.from(lists, ([spec, name]) => `static const bj_list_spec ${name} = ${spec};`).join("\n")}
 ${owners.length ? '#include "class.h"' : ""}
-${mod.functions.flatMap(({ member }) => (member?.kind === "new" ? [`static const bj_class bj_type_${member.owner} = { .drop = bj_drop_${member.owner}, .external = ${!!member.external}, .factories = ${!member.external && returned.has(member.owner)}, .index = ${owners.indexOf(member.owner)}${iteration(member.owner)} };`] : [])).join("\n")}
+${classTypes.join("\n")}
 ${asyncNames.size ? '#include "async.h"' : ""}
 ${Array.from(snapshots, (element) => `BJ_CAPTURE(${element}, ${numeric[element][0]})`).join("\n")}
 

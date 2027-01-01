@@ -490,6 +490,19 @@ Declare `mut key: Key` for a parameter that changes its instance. The call rejec
 
 Use a class as a whole parameter or result. Records, collections, callbacks and properties cannot contain one.
 
+Mark a struct with `/// @js class` when only Blood should create its instances. It then needs no `Type.new`. In the [example](../examples/search.blood), each search returns a `Matches` instance that remembers its position.
+
+```js
+import { Index } from "./examples/search.blood"
+
+using index = new Index("to be or not to be")
+using found = index.find("be")
+console.log(found.count) // 2
+console.log([...found]) // [3, 16]
+```
+
+`new Matches()` throws `ERR_BLOOD_CONSTRUCTOR` and TypeScript rejects it. `instanceof Matches` works as usual. At least one public function must return the class. A struct marked `portable` or `external` can leave out its constructor in the same way.
+
 Mark an instance method with `/// @js get name=current` to expose a property. The getter takes only its receiver and returns a value. Optionally pair it with `/// @js set name=current` on a method with a mutable receiver, one argument of the same type and no return value. A getter alone creates a read-only property. The methods in [counter.blood](../examples/counter.blood) implement `current` and `isZero`.
 
 Use `dispose()` or a `using` declaration where supported. Repeated disposal is safe. A later method call throws `ERR_BLOOD_DISPOSED`. Garbage collection is a backup for unreferenced instances.

@@ -188,6 +188,7 @@ export interface BloodFunction {
 export interface BloodModule {
   namespace: string
   functions: BloodFunction[]
+  classes?: ClassType[]
   enums?: EnumType[]
   references?: boolean
 }
@@ -363,10 +364,11 @@ export const iteratorNames =
 export const referenceNames = ["createReference", "getReference", "disposeReference"]
 
 export function exportedNames(mod: BloodModule) {
-  const names = [...new Set(mod.functions.map((fn) => fn.member?.owner ?? fn.name))]
-  if (mod.references) names.push(...referenceNames)
-  for (const type of mod.enums ?? []) names.push(type.name)
-  return names
+  const names = new Set(mod.functions.map((fn) => fn.member?.owner ?? fn.name))
+  for (const type of classes(mod)) names.add(type.name)
+  if (mod.references) for (const name of referenceNames) names.add(name)
+  for (const type of mod.enums ?? []) names.add(type.name)
+  return [...names]
 }
 
 export function constantNames(mod: BloodModule) {
@@ -406,5 +408,9 @@ export function externalElements(mod: BloodModule, kind: "vector" | "slice") {
 }
 
 export function classes(mod: BloodModule) {
-  return [...new Set(mod.functions.flatMap((fn) => (fn.member ? [fn.member.owner] : [])))]
+  return mod.classes ?? []
+}
+
+export function constructorOf(mod: BloodModule, { name }: ClassType) {
+  return mod.functions.findIndex((fn) => fn.member?.owner === name && fn.member.kind === "new")
 }

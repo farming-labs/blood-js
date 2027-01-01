@@ -124,6 +124,21 @@ static bool bj_new_target(napi_env env, napi_callback_info info, napi_value *rec
            (bj_constructors(env, &table) && bj_ok(env, napi_strict_equals(env, arg, table, empty)));
 }
 
+// Stands for the constructor of a class that only Blood creates.
+static inline napi_value bj_no_constructor(napi_env env, napi_callback_info info) {
+    napi_value target, receiver;
+    void *data;
+    bool empty = false;
+    if (!bj_ok(env, napi_get_new_target(env, info, &target)) ||
+        !bj_ok(env, napi_get_cb_info(env, info, NULL, NULL, NULL, &data))) return NULL;
+    const bj_class *type = data;
+    if (target && !type->external && !bj_new_target(env, info, &receiver, type, &empty)) return NULL;
+    if (empty) return receiver;
+    napi_throw_type_error(env, "ERR_BLOOD_CONSTRUCTOR",
+                          "Only Blood creates this value. Call an exported function that returns it.");
+    return NULL;
+}
+
 // The call owns the handle until an instance takes it.
 static napi_value bj_attach(napi_env env, napi_value receiver, uint64_t *handle, const bj_class *type) {
     bj_instance *instance = calloc(1, sizeof(*instance));

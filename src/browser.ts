@@ -1,4 +1,4 @@
-import type { Binding, Leaf, Numeric, OpaqueType, Shape } from "./types.js"
+import type { Binding, ClassType, Leaf, Numeric, OpaqueType, Shape } from "./types.js"
 
 type Scalar = number | bigint
 interface Runtime {
@@ -621,8 +621,9 @@ type Hold = { instance: object; exclusive: boolean }
 export async function instantiateModule(
   bytes: ArrayBuffer | Uint8Array<ArrayBuffer>,
   functions: Binding[],
-  hasReferences = false,
-  enums: Record<string, Record<string, number | string>> = {},
+  classes: ClassType[],
+  enums: Record<string, Record<string, number | string>>,
+  hasReferences: boolean,
 ) {
   const references = hasReferences ? createReferences() : undefined
   let runtime: Runtime | undefined
@@ -897,14 +898,23 @@ export async function instantiateModule(
   for (const [name, values] of Object.entries(enums))
     Object.defineProperty(exports, name, { value: Object.freeze(values), enumerable: true })
   for (const [index, fn] of functions.entries()) {
-    if (!fn.member) {
-      const call = calls[index]!.bind(null, undefined)
-      if (fn.constant) Object.defineProperty(exports, fn.name, { value: call(), enumerable: true })
-      else exports[fn.name] = call
-      continue
-    }
-    if (fn.member.kind !== "new") continue
-    const { owner, external } = fn.member
+    if (fn.member) continue
+    const call = calls[index]!.bind(null, undefined)
+    if (fn.constant) Object.defineProperty(exports, fn.name, { value: call(), enumerable: true })
+    else exports[fn.name] = call
+  }
+  for (const { name: owner, external } of classes) {
+    const ctor = functions.findIndex((fn) => fn.member?.owner === owner && fn.member.kind === "new")
+    const create =
+      calls[ctor] ??
+      (() => {
+        throw Object.assign(
+          new TypeError(
+            "Only Blood creates this value. Call an exported function that returns it.",
+          ),
+          { code: "ERR_BLOOD_CONSTRUCTOR" },
+        )
+      })
     const drop = `bj_drop_${owner}` as const
     if (typeof runtime[drop] !== "function")
       throw new TypeError(`Missing WebAssembly destructor for ${owner}.`)
@@ -941,7 +951,7 @@ export async function instantiateModule(
     }
     class BloodClass {
       constructor(...args: unknown[]) {
-        attach(this, calls[index]!(undefined, ...args) as bigint)
+        attach(this, create(undefined, ...args) as bigint)
       }
       dispose(...args: unknown[]) {
         if (args.length)
@@ -978,7 +988,7 @@ export async function instantiateModule(
     }
     registry.set(owner, { handles, attach: wrapHandle })
     const factory = external
-      ? (...args: unknown[]) => wrapHandle(calls[index]!(undefined, ...args) as bigint)
+      ? (...args: unknown[]) => wrapHandle(create(undefined, ...args) as bigint)
       : BloodClass
     if (external)
       Object.defineProperty(factory, "dispose", { value: explicit(BloodClass.prototype.dispose) })

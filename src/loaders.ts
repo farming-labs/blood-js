@@ -9,6 +9,7 @@ import {
   shape,
   classes,
   constantNames,
+  constructorOf,
   exportedNames,
   type BloodFunction,
   type BloodModule,
@@ -317,10 +318,10 @@ function declarations(mod: BloodModule, wasm = false, asyncNames?: ReadonlySet<s
     fn.params.forEach((p) => collect(p.type))
     collect(fn.result)
   }
-  const owners = classes(mod)
-  for (const owner of owners) {
+  for (const type of classes(mod)) {
+    const { name: owner } = type
     const group = members(mod, owner)
-    if (group[0]!.member!.external) {
+    if (type.external) {
       const brand = `$external${owner}`
       types.set(
         owner,
@@ -343,6 +344,7 @@ function declarations(mod: BloodModule, wasm = false, asyncNames?: ReadonlySet<s
       if (member.kind === "new") return [`${documentation(fn, "  ")}  constructor${signature(fn)}`]
       return [`${documentation(fn, "  ")}  static ${member.name}${memberSignature(fn, asyncNames)}`]
     })
+    if (!wasm && constructorOf(mod, type) < 0) methods.unshift("  private constructor()")
     methods.push("  dispose(): void", "  [globalThis.Symbol.dispose](): void")
     const step = group.find((fn) => fn.member!.iterator)
     let base = ""
@@ -358,7 +360,7 @@ function declarations(mod: BloodModule, wasm = false, asyncNames?: ReadonlySet<s
             `export declare class ${owner} {\n${methods.join("\n")}\n}\n`,
     )
   }
-  const disposable = mod.functions.some((fn) => fn.member && !fn.member.external)
+  const disposable = classes(mod).some((type) => !type.external)
   const text =
     (disposable ? '/// <reference lib="esnext.disposable" />\n' : "") + [...types.values()].join("")
   return { text, types }
@@ -369,10 +371,10 @@ export function renderDeclarations(
   asyncNames: ReadonlySet<string>,
   prefix: string,
 ) {
-  const constructors = classes(mod).map((owner) => {
+  const constructors = classes(mod).map((type) => {
+    const { name: owner } = type
     const group = members(mod, owner)
-    if (group[0]!.member!.external)
-      return `  readonly ${owner}: ${externalFactory(group, owner, "  ")}`
+    if (type.external) return `  readonly ${owner}: ${externalFactory(group, owner, "  ")}`
     const statics = group.flatMap((fn) => {
       const member = fn.member!
       if (member.kind === "method") return []
@@ -382,7 +384,11 @@ export function renderDeclarations(
           : `${documentation(fn, "    ")}    ${member.name}${signature(fn)}: ${memberResult(fn)}`,
       ]
     })
-    return `  readonly ${owner}: {\n${statics.join("\n")}\n  }\n`
+    const body = `{\n${statics.join("\n")}\n  }`
+    if (constructorOf(mod, type) >= 0) return `  readonly ${owner}: ${body}\n`
+    // An abstract signature allows instanceof but no new.
+    const sealed = `abstract new (...args: never) => ${owner}`
+    return `  readonly ${owner}: ${statics.length ? `(${sealed}) & ${body}` : sealed}\n`
   })
   const declared = prefix.startsWith("export") ? declarations(mod, false, asyncNames) : undefined
   const promise = declared?.types.has("Promise") ? "globalThis.Promise" : "Promise"
@@ -438,7 +444,7 @@ export function renderWasmLoaders(mod: BloodModule, binary: string): Record<stri
     "index.js": `import { instantiateModule } from "./runtime.js"
 export const url = new URL(${JSON.stringify("./" + binary)}, import.meta.url)
 export function instantiate(bytes) {
-  return instantiateModule(bytes, ${JSON.stringify(functions)}${mod.enums ? `, ${!!mod.references}, ${JSON.stringify(enumTables(mod))}` : mod.references ? ", true" : ""})
+  return instantiateModule(bytes, ${JSON.stringify(functions)}, ${JSON.stringify(classes(mod))}, ${JSON.stringify(enumTables(mod))}, ${!!mod.references})
 }
 `,
     "runtime.js": readFileSync(new URL("./browser.js", import.meta.url), "utf8"),

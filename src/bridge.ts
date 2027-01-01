@@ -392,7 +392,7 @@ export function renderBridge(
   })
   const symbols = mod.functions.map((_, i) => `bj_fn_${i}`)
   const sections = [`namespace ${mod.namespace}.blood_js_bridge`]
-  for (const owner of classes(mod)) {
+  for (const { name: owner } of classes(mod)) {
     symbols.push("bj_drop_" + owner)
     wrappers.push(
       `@export("bj_drop_${owner}")\npub fn drop_${owner}(handle: u64) -> bool {

@@ -1,0 +1,37 @@
+namespace search
+
+/// The words of a text and where each one starts.
+pub struct Index { priv words: Vec<(str, u32)> }
+
+pub fn Index.new(text: str) -> Index {
+    let words = Vec.new<(str, u32)>()
+    let start = 0u32
+    for word in std.text.split(text, " ") {
+        if word.len() > 0u64 { words.push((word.clone(), start)) }
+        start += word.len().to_u32() + 1u32
+    }
+    Index { words: words }
+}
+
+/// Find each word that begins with the given letters.
+pub fn Index.find(index: Index, prefix: str) -> Matches {
+    let offsets = Vec.new<u32>()
+    for (word, start) in index.words {
+        if std.text.starts_with(word, prefix) { offsets.push(start) }
+    }
+    Matches { offsets: offsets, next: 0 }
+}
+
+/// The result of one search. Loop over it to read each byte offset.
+/// @js class
+pub struct Matches { priv offsets: Vec<u32>, priv next: u64 }
+
+/// @js get
+pub fn Matches.count(matches: Matches) -> u32 { matches.offsets.len().to_u32() }
+
+/// @js iterator
+pub fn Matches.next(mut matches: Matches) -> Option<u32> {
+    if matches.next == matches.offsets.len() { return .None }
+    matches.next += 1u64
+    .Some(matches.offsets[matches.next - 1u64])
+}
