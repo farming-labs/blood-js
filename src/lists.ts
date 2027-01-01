@@ -1,5 +1,5 @@
 import { addState } from "./stores.js"
-import { owning, type Leaf, type Numeric, type Shape } from "./types.js"
+import { maxLevels, owning, type Leaf, type Numeric, type Shape } from "./types.js"
 
 type Variant = Extract<Shape, { kind: "tagged" }>["variants"][number]
 
@@ -42,6 +42,7 @@ export function listType(value: Shape, namespace: string): string {
   if (value.optional) return `Option<${listType({ ...value, optional: false }, namespace)}>`
   if (value.date) return namespace + ".JSDate"
   if (value.reference) return namespace + ".JSReference"
+  if (value.recursive) return namespace + "." + value.recursive.name
   const name = wrapper(value)
   if (name) return namespace + "." + name
   if (value.collection) return `std.${value.collection}<${typeArguments(value, namespace)}>`
@@ -56,21 +57,32 @@ export function listType(value: Shape, namespace: string): string {
   return value.json?.type ?? value.type
 }
 
+export interface ListContext {
+  namespace: string
+  // The classes of the module, and whether workers use their stores.
+  owners: readonly string[]
+  shared: boolean
+  // The name of the helper for a type that contains itself.
+  recursive: (value: Leaf, decode: boolean) => string
+}
+
 // Only the generated host can supply a wire slice. Read each field into a local
 // before constructing the record so declaration order determines cursor order.
+// A helper for a type that contains itself continues the encoding of its caller.
 export function listHelper(
   name: string,
   value: Shape,
-  namespace: string,
   decode: boolean,
-  owners: readonly string[],
-  shared: boolean,
+  { namespace, owners, shared, recursive }: ListContext,
+  inside?: Leaf,
 ): string {
   let serial = 0
   const local = () => (namespace.startsWith("bj_") ? "js_" : "bj_") + serial++
   const bytes = local()
   const cursor = local()
   const lines: string[] = []
+  const parts: string[] = []
+  const input = `${bytes}: [u8]${inside ? `, mut ${cursor}: u64` : ""}`
   function bind(expression: string, type?: string) {
     const id = local()
     lines.push(`let ${id}${type ? ": " + type : ""} = ${expression}`)
@@ -97,10 +109,16 @@ export function listHelper(
       const arms = v.variants.map((arm, i) => {
         const start = lines.length
         const construct = (v.option ? "" : namespace + "." + v.name) + "." + variant(arm, read)
-        const body = lines.splice(start)
+        let body = [...lines.splice(start), construct]
+        // In a single function, every level would need stack space for all variants.
+        if (inside && !v.option && body.length > 1) {
+          const part = `arm${parts.length}_${name}`
+          body.unshift(`priv fn ${part}(${input}) -> ${listType(v, namespace)} {`)
+          parts.push(body.join("\n    ") + "\n}")
+          body = [`${part}(${bytes}, mut ${cursor})`]
+        }
         const last = i === v.variants.length - 1
         if (last) body.unshift(`assert ${tag} == ${i}u32`)
-        body.push(construct)
         return `${last ? "_" : i} => { ${body.join("\n")} }`
       })
       return bind(
@@ -130,10 +148,12 @@ export function listHelper(
       lines.push(`.Some(${inner})`, "} else { .None }")
       return id
     }
-    const name = wrapper(v)
-    if (name) {
+    if (v.recursive) return bind(`${recursive(v, true)}(${bytes}, mut ${cursor})`)
+    const wrapped = wrapper(v)
+    if (wrapped) {
       const data = read({ kind: "leaf", type: "array", element: v.element!, optional: false })
-      return bind(`${namespace}.${name} { ${v.encoding === "utf16" ? "units" : "bytes"}: ${data} }`)
+      const field = v.encoding === "utf16" ? "units" : "bytes"
+      return bind(`${namespace}.${wrapped} { ${field}: ${data} }`)
     }
     if (v.date) return bind(`${namespace}.JSDate { milliseconds: ${number("i64")} }`)
     if (v.reference) return bind(`${namespace}.JSReference { slot: ${number("u64")} }`)
@@ -202,10 +222,12 @@ export function listHelper(
   }
   // Instances move into a table of their own. The bytes keep every other part.
   // An entry has the index of a class, its store and the number of a slot.
-  const made = (value.kind === "leaf" && value.owning) || []
+  const made = (inside ?? (value.kind === "leaf" ? value : undefined))?.owning ?? []
   const table = made.length ? local() : ""
   const stores = new Map(made.map((name) => [name, local()]))
-  function write(v: Shape, expr: string) {
+  // The levels around the value. Each object and array of the host inside this one adds another.
+  const level = inside ? local() : ""
+  function write(v: Shape, expr: string, depth: number) {
     const source = owning(v) ? "move " + expr : expr
     if (v.kind === "tagged") {
       lines.push(`match ${source} {`)
@@ -218,21 +240,27 @@ export function listHelper(
         })
         lines.push(`.${pattern} => {`)
         put("u32", i + "u32")
-        for (const [child, id] of children) write(child, id)
+        const inner = depth + (v.union ? 0 : 1) + (arm.grouped ? 1 : 0)
+        for (const [child, id] of children) write(child, id, inner)
         lines.push("},")
       }
       lines.push("}")
     } else if (v.kind !== "leaf") {
-      for (const field of v.fields) write(field.value, expr + "." + field.name)
+      for (const field of v.fields) write(field.value, expr + "." + field.name, depth + 1)
     } else if (v.optional) {
       const present = local()
       lines.push(`if ${source} is .Some(${present}) {`, `${bytes}.push_byte(1u8)`)
-      write({ ...v, optional: false }, present)
+      write({ ...v, optional: false }, present, depth)
       lines.push(`} else { ${bytes}.push_byte(0u8) }`)
+    } else if (v.recursive) {
+      const args = [source, `mut ${bytes}`, `${inside ? level + " + " : ""}${depth}u32`]
+      if (v.owning) args.push("mut " + table, ...v.owning.map((name) => stores.get(name)!))
+      lines.push(`${recursive(v, false)}(${args.join(", ")})`)
     } else if (wrapper(v)) {
       write(
         { kind: "leaf", type: "array", element: v.element!, optional: false },
         expr + (v.encoding === "utf16" ? ".units" : ".bytes"),
+        depth,
       )
     } else if (v.instance) {
       const { name, optional } = v.instance
@@ -250,13 +278,14 @@ export function listHelper(
       if (v.collection === "BTreeMap") lines.push(`while ${expr}.pop_first() is .Some(${item}) {`)
       else lines.push(`for ${item} in ${source}${v.collection ? ".into_entries()" : ""} {`)
       const fields = entry(v)
-      for (const [i, field] of fields.entries()) write(field, v.collection ? `${item}.${i}` : item)
+      for (const [i, field] of fields.entries())
+        write(field, v.collection ? `${item}.${i}` : item, depth + 1)
       lines.push("}")
     } else if (v.collection) {
       put("u64", expr + ".len()")
       const fields = entry(v).map((field) => [field, local()] as const)
       lines.push(`${expr}.for_each({ ${fields.map(([, id]) => id).join(", ")} =>`)
-      for (const [field, id] of fields) write(field, id)
+      for (const [field, id] of fields) write(field, id, depth + 1)
       lines.push("})")
     } else if (v.element || v.list) {
       put("u64", expr + ".len()")
@@ -265,7 +294,7 @@ export function listHelper(
         const index = bind("0u64")
         lines.push(`while ${index} < ${expr}.len() {`)
         const item = `${expr}[${index}]`
-        if (v.list) write(v.list, item)
+        if (v.list) write(v.list, item, depth + 1)
         else put(v.element!, item)
         lines.push(`${index} += 1u64`, "}")
       }
@@ -283,20 +312,25 @@ export function listHelper(
   }
   const type = listType(value, namespace)
   if (decode) {
-    lines.push(`priv fn ${name}(${bytes}: [u8]) -> ${type} {`, `let ${cursor} = 0u64`)
+    lines.push(`priv fn ${name}(${input}) -> ${type} {`)
+    if (!inside) lines.push(`let ${cursor} = 0u64`)
     const out = read(value)
-    lines.push(`assert ${cursor} == ${bytes}.len()`, out)
+    if (!inside) lines.push(`assert ${cursor} == ${bytes}.len()`)
+    lines.push(out)
   } else {
     const arg = local()
-    const params = table ? [`move ${arg}: ${type}`, `mut ${table}: Vec<u64>`] : [`${arg}: ${type}`]
+    const params = [(table && "move ") + `${arg}: ${type}`]
+    if (inside) params.push(`mut ${bytes}: Vec<u8>`, level + ": u32")
+    if (table) params.push(`mut ${table}: Vec<u64>`)
     for (const store of stores.values()) params.push(store + ": u64")
     const needs = table && shared ? " needs { BloodJsThread }" : ""
-    lines.push(
-      `priv fn ${name}(${params.join(", ")}) -> Vec<u8>${needs} {`,
-      `let ${bytes} = std.Vec.new<u8>()`,
-    )
-    write(value, arg)
-    lines.push(bytes)
+    lines.push(`priv fn ${name}(${params.join(", ")})${inside ? "" : " -> Vec<u8>"}${needs} {`)
+    // The host counts the same levels and stops here. A collection needs a byte for each item.
+    if (inside)
+      lines.push(`if ${level} >= ${maxLevels}u32 {`, `${bytes}.push_byte(0u8)`, "return", "}")
+    else lines.push(`let ${bytes} = std.Vec.new<u8>()`)
+    write(value, arg, 0)
+    if (!inside) lines.push(bytes)
   }
-  return lines.join("\n    ") + "\n}"
+  return [...parts, lines.join("\n    ") + "\n}"].join("\n\n")
 }

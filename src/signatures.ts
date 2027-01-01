@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util"
 import {
   isNumeric,
   instancesOf,
@@ -7,6 +8,7 @@ import {
   isScalar,
   iteratorNames,
   nameOf,
+  partsOf,
   referenceNames,
   jsonVector,
   type RecordType,
@@ -17,6 +19,7 @@ import {
   type BloodModule,
   type BloodType,
   type ClassType,
+  type RecursiveType,
   type Collection,
   type Parameter,
   type Member,
@@ -30,7 +33,7 @@ function unionKind({ named, fields }: TaggedType["variants"][number]): UnionKind
     if (type.kind === "enum") return type.numbers ? "number" : "string"
     if (
       type.kind === "option" ||
-      (type.kind === "tagged" && type.union) ||
+      ((type.kind === "tagged" || type.kind === "recursive") && type.union) ||
       ((type.kind === "list" || type.kind === "class") && type.optional)
     )
       return
@@ -624,8 +627,9 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     return value
   }
 
-  const visiting = new Set<string>()
-  type NamedType = RecordType | EnumType | TaggedType
+  // The types being read. One that needs itself gets an object for all its uses.
+  const visiting = new Map<string, RecursiveType | undefined>()
+  type NamedType = RecordType | EnumType | TaggedType | RecursiveType
   const cache = new Map<string, NamedType>()
   for (let i = 0; i < tokens.length; i++) {
     if (
@@ -659,10 +663,16 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         )
       return known
     }
+    const own = label(id, publicType(id))
+    if (visiting.has(id)) {
+      const union = unions.has(id) && { union: true as const }
+      const type = visiting.get(id) ?? ({ kind: "recursive", ...own, ...union } as RecursiveType)
+      visiting.set(id, type)
+      return type
+    }
     const def = definitions.get(id)!
-    if (visiting.has(id)) fail(start, `Recursive type '${id}'. Use a finite public record.`)
-    visiting.add(id)
-    const parsed = inside<NamedType>(def.body, () => {
+    visiting.set(id, undefined)
+    const parsed = inside<Exclude<NamedType, RecursiveType>>(def.body, () => {
       const variants: TaggedType["variants"] = []
       const fields: Parameter[] = []
       const names = new Set<string>()
@@ -727,7 +737,6 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         take(",")
       }
       if (!names.size) fail(start, `Use a nonempty type for '${id}'.`)
-      const own = label(id, publicType(id))
       if (unions.has(id)) {
         if (variants.length < 2)
           fail(def.body.start, `Declare at least two variants for union '${id}'.`)
@@ -757,9 +766,33 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
           }
         : { kind: "record", ...own, fields }
     })
+    const recursive = visiting.get(id)
     visiting.delete(id)
-    cache.set(id, parsed)
-    return parsed
+    // An enum without data cannot contain itself.
+    if (recursive && parsed.kind !== "enum") {
+      recursive.definition = parsed
+      if (!ends(recursive))
+        fail(
+          def.body.start,
+          `Recursive type '${id}' has no end. Put it in an Option, a collection or one of several variants.`,
+        )
+    }
+    const result = recursive ?? parsed
+    cache.set(id, result)
+    return result
+  }
+
+  // Blood can only build a value if some path through its type does not lead back to the type.
+  function ends(type: BloodType, above: BloodType[] = []): boolean {
+    if (typeof type === "string") return true
+    if (type.kind === "recursive")
+      return !above.includes(type) && (!type.definition || ends(type.definition, [...above, type]))
+    if (type.kind === "tagged")
+      return type.variants.some(({ fields }) => fields.every((f) => ends(f.type, above)))
+    return (
+      (type.kind !== "record" && type.kind !== "tuple") ||
+      partsOf(type).every((part) => ends(part, above))
+    )
   }
 
   // At 32 nested vectors, Blood rejects even the generated decoder call.
@@ -860,9 +893,10 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
           (inner.kind === "record" ||
             inner.kind === "tuple" ||
             inner.kind === "tagged" ||
+            inner.kind === "recursive" ||
             inner.kind === "enum")
         ) {
-          if (inner.kind === "tagged" && inner.union)
+          if ((inner.kind === "tagged" || inner.kind === "recursive") && inner.union)
             fail(start, "Remove Option from this untagged union. Use an empty variant for null.")
           expect(">")
           return { kind: "option", inner }
@@ -1349,7 +1383,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
   for (const [key, start] of setters) {
     const getter = functions.find((fn) => fn.name === key && fn.member?.access === "get")
     const setter = functions.find((fn) => fn.name === key && fn.member?.access === "set")!
-    if (!getter || JSON.stringify(getter.result) !== JSON.stringify(setter.params[0]!.type))
+    if (!getter || !isDeepStrictEqual(getter.result, setter.params[0]!.type))
       fail(start, `Define a getter for '${key}' with the same type as its setter.`)
   }
   const made = new Set<string>()

@@ -14,8 +14,9 @@ import {
   type Leaf,
   type Shape,
   type ScalarType,
+  layouts,
 } from "./types.js"
-import { listHelper, listType, variant } from "./lists.js"
+import { listHelper, listType, variant, type ListContext } from "./lists.js"
 import { addState, keyOf, storeHelpers } from "./stores.js"
 
 type Imports = Map<string, string>
@@ -34,8 +35,7 @@ function wrapper(
   namespace: string,
   imports: Imports,
   callbacks: Imports,
-  lists: Map<string, { name: string; source: string }>,
-  owners: readonly string[],
+  codec: (value: Shape, decode: boolean) => string,
   wasm: boolean,
   shared: boolean,
   snapshots?: Set<Numeric>,
@@ -51,16 +51,6 @@ function wrapper(
   const stores = new Map((fn.stores ?? []).map((name) => [name, local("store")]))
   for (const store of stores.values()) params.push(store + ": u64")
 
-  function codec(value: Shape, decode: boolean) {
-    const key = (decode ? "read" : "write") + listType(value, namespace)
-    let helper = lists.get(key)
-    if (!helper) {
-      const name = "blood_js_list_" + lists.size
-      helper = { name, source: listHelper(name, value, namespace, decode, owners, shared) }
-      lists.set(key, helper)
-    }
-    return helper.name
-  }
   // The caller handles a missing list, so the encoding always has one.
   function list(value: Leaf, decode: boolean) {
     return codec({ ...value, optional: false }, decode)
@@ -147,7 +137,7 @@ function wrapper(
     params.push(`${mutable ? "mut " : ""}${arg}: ${wireType(value)}`)
     if (mutable) return `mut ${arg}`
     let expression = typed(value, arg)
-    if (value.list) {
+    if (value.list || value.recursive) {
       expression = `${list(value, true)}(${arg})`
     } else if (value.json) {
       const empty = value.json.depth === 0 ? "std.json.Value.Null" : "std.Vec.new()"
@@ -295,7 +285,7 @@ function wrapper(
         ? v +
           "." +
           (value.encoding === "utf16" ? "units" : value.encoding === "latin1" ? "bytes" : "text")
-        : value.list
+        : value.list || value.recursive
           ? `${list(value, false)}(${table ? [`move ${v}`, `mut ${table}`, ...made].join(", ") : v})`
           : value.json
             ? `std.json.encode(${v})`
@@ -440,6 +430,30 @@ export function renderBridge(
   const snapshots = new Set<Numeric>()
   const owners = classes(mod)
   const shared = !wasm && owners.some((type) => type.portable)
+  const context: ListContext = {
+    namespace: mod.namespace,
+    owners: owners.map((type) => nameOf(type, true)),
+    shared,
+    recursive(value, decode) {
+      const { layout } = value.recursive!
+      return helper(layout, "blood_js_" + layout, shapes[layout]!, decode, value)
+    },
+  }
+  const shapes = layouts(mod, true)
+  // A type that contains itself calls its own helper, so the name has to exist before the source.
+  function helper(key: string, name: string, value: Shape, decode: boolean, inside?: Leaf) {
+    let known = lists.get(key)
+    if (!known) {
+      known = { name, source: "" }
+      lists.set(key, known)
+      known.source = listHelper(name, value, decode, context, inside)
+    }
+    return known.name
+  }
+  function codec(value: Shape, decode: boolean) {
+    const key = (decode ? "read" : "write") + listType(value, mod.namespace)
+    return helper(key, "blood_js_list_" + lists.size, value, decode)
+  }
   const wrappers = mod.functions.map((fn, i) => {
     const bound = binding(fn, true)
     const async = asyncNames?.has(fn.name) ?? !!fn.async
@@ -449,8 +463,7 @@ export function renderBridge(
       mod.namespace,
       imports,
       callbacks,
-      lists,
-      owners.map((type) => nameOf(type, true)),
+      codec,
       wasm,
       shared,
       !wasm && !canBorrowInputs(bound, async) ? snapshots : undefined,

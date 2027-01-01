@@ -1,0 +1,40 @@
+namespace outline
+
+/// A heading of a page, with the headings below it.
+pub struct Section {
+    pub title: str,
+    pub children: Vec<Section> = [],
+}
+
+/// Find the headings of a Markdown text.
+pub fn outline(markdown: str) -> Vec<Section> {
+    let headings = Vec.new<(u64, str)>()
+    for line in markdown.lines() {
+        let level = 0u64
+        while level < line.len() && line.byte(level) == '#' { level += 1u64 }
+        if level > 0u64 { headings.push((level, line[level..line.len()].trim())) }
+    }
+    let next = 0u64
+    below(headings, mut next, 0u64)
+}
+
+// Take the headings until one is not deeper than the given level.
+fn below(headings: Vec<(u64, str)>, mut next: u64, level: u64) -> Vec<Section> {
+    let sections = Vec.new<Section>()
+    while next < headings.len() && headings[next].0 > level {
+        let (depth, title) = headings[next].clone()
+        next += 1u64
+        sections.push(Section { title: title, children: below(headings, mut next, depth) })
+    }
+    sections
+}
+
+/// Write the sections as a nested Markdown list.
+pub fn contents(sections: Vec<Section>, indent: str = "") -> str {
+    let text = ""
+    for section in sections {
+        text.push("$indent- ${section.title}\n")
+        text.push(contents(section.children, "$indent  "))
+    }
+    text
+}

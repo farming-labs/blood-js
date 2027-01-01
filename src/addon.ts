@@ -8,6 +8,7 @@ import {
   type Numeric,
   enumKeys,
   instancesOf,
+  layouts,
   direct,
   numeric,
   scalarCType,
@@ -55,6 +56,8 @@ function listSpec(value: Shape, fallback = false): string {
     return `${open}.kind = BJ_L_${value.kind}, .count = ${value.fields.length}, .names = ${names}, .fields = (const bj_list_spec[]){${fields}} }`
   }
   if (value.instance) return `${open}.optional = true, .kind = BJ_L_instance }`
+  if (value.recursive)
+    return `${open}.kind = BJ_L_recursive, .fields = &bj_layout_${value.recursive.layout} }`
   const start = `${open}.optional = ${value.optional}, .kind = BJ_L_`
   if (value.date) return start + "date }"
   if (value.reference) return start + "reference }"
@@ -81,6 +84,11 @@ function listSpec(value: Shape, fallback = false): string {
   return start + value.type + " }"
 }
 
+// A value in the encoding of a list element.
+function encoding(value: Leaf) {
+  return value.encoded ?? ((value.list || value.recursive) && { ...value, optional: false })
+}
+
 // Values that convert in one step. `values` is the table of JavaScript values of this call.
 function makeValue(
   value: Leaf,
@@ -89,7 +97,7 @@ function makeValue(
   list: (value: Shape) => string,
 ) {
   const { type, element, enumeration } = value
-  const items = value.encoded ?? (value.list && { ...value, optional: false })
+  const items = encoding(value)
   if (items) return `bj_make_list(env, ${item}, ${list(items)}, ${values()})`
   if (value.opaque) return `bj_make_opaque(env, ${values()}, ${item}, BJ_${value.opaque})`
   if (value.reference) return `bj_reference_value(env, ${item})`
@@ -118,7 +126,7 @@ function readValue(
 ) {
   const { type, element, enumeration } = value
   const params = `env, ${source}, "${path}", ${target}`
-  const items = value.encoded ?? (value.list && { ...value, optional: false })
+  const items = encoding(value)
   if (items) return `bj_read_list(${params}, ${list(items)}, ${values()})`
   if (value.opaque) return `bj_read_opaque(${params}, ${values()}, BJ_${value.opaque})`
   if (value.reference) return `bj_read_reference(env, ${source}, ${values()}, ${target})`
@@ -624,9 +632,15 @@ export function renderAddon(
     ...(mod.functions.some((fn) => fn.eager) ? ["#define BJ_EAGER_SLICES"] : []),
     ...(slices.length ? ['#include "snapshot.h"', ...slices] : []),
   ].join("\n")
+  const recursive = Object.entries(layouts(mod))
   const encodings = [
     ...(mod.references ? ['#include "reference.h"'] : []),
     ...(lists.size ? ['#include "lists.h"'] : []),
+    // These can refer to each other, so declare all of them first.
+    ...recursive.map(([name]) => `static const bj_list_spec bj_layout_${name};`),
+    ...recursive.map(
+      ([name, value]) => `static const bj_list_spec bj_layout_${name} = ${listSpec(value)};`,
+    ),
     ...Array.from(lists, ([spec, name]) => `static const bj_list_spec ${name} = ${spec};`),
   ].join("\n")
   if (mode === "imports")

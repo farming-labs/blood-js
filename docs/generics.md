@@ -30,6 +30,6 @@ JS
 
 **Alternatives.** Handwritten concrete wrappers remain valid. Runtime overload selection is ambiguous for numeric values and empty containers.
 
-**Scope.** Type arguments must be supported owned values. The resulting parameters and return value must obey the same rules as concrete bindings. Use a public free function to expose behavior from a generic class or a method. Recursive types, generic record declarations and arbitrary type expressions remain outside the binding grammar.
+**Scope.** Type arguments must be supported owned values. The resulting parameters and return value must obey the same rules as concrete bindings. Use a public free function to expose behavior from a generic class or a method. Generic record declarations and arbitrary type expressions remain outside the binding grammar.
 
 **Verification.** The [binding tests](../test/generics.test.mjs) compile the example for Node and WebAssembly. They check numeric ranges, UTF-8, typed arrays, tuple order, explicit return types, TypeScript inference, declared errors, source imports and worker cancellation. An unsatisfied trait bound must leave the previous addon usable.

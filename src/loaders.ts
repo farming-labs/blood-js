@@ -7,6 +7,7 @@ import {
   nameOf,
   numeric,
   isOpaque,
+  layouts,
   opaqueTypes,
   plainName,
   shape,
@@ -20,6 +21,7 @@ import {
   type RecordType,
   type TaggedType,
   type ClassType,
+  type RecursiveType,
   type BloodType,
   type Parameter,
 } from "./types.js"
@@ -213,18 +215,27 @@ function declaration(type: BloodType): string {
 // A type that is used for both needs a second name for its results.
 function completeResults(mod: BloodModule): BloodModule {
   const partial = new Set<string>()
+  const visited = new Set<RecursiveType>()
   function defaults(type: BloodType): boolean {
     if (typeof type === "string") return false
     if (type.kind === "callback") return defaults(type.result)
     if (type.kind === "option") return defaults(type.inner)
     if (type.kind === "list") return defaults(type.element)
     if (type.kind === "enum" || type.kind === "class") return false
+    if (type.kind === "recursive") {
+      if (!visited.has(type)) {
+        visited.add(type)
+        defaults(type.definition)
+      }
+      return partial.has(type.name)
+    }
     const fields = type.kind === "tagged" ? type.variants.flatMap((v) => v.fields) : type.fields
     // Visit every field, because each one can contain another type.
     const found = fields.filter((field) => defaults(field.type) || field.fallback).length > 0
     if (found && type.kind !== "tuple") partial.add(type.name)
     return found
   }
+  const completed = new Map<RecursiveType, RecursiveType>()
   function complete<T extends BloodType>(type: T): T
   function complete(type: BloodType): BloodType {
     if (typeof type === "string") return type
@@ -233,6 +244,16 @@ function completeResults(mod: BloodModule): BloodModule {
     if (type.kind === "option") return { ...type, inner: complete(type.inner) }
     if (type.kind === "list") return { ...type, element: complete(type.element) }
     if (type.kind === "enum" || type.kind === "class") return type
+    if (type.kind === "recursive") {
+      let known = completed.get(type)
+      if (!known) {
+        known = { ...type }
+        completed.set(type, known)
+        known.definition = complete(type.definition)
+        known.name = known.definition.name
+      }
+      return known
+    }
     const fields = (values: Parameter[]) =>
       values.map((field) => ({
         name: field.name,
@@ -247,7 +268,11 @@ function completeResults(mod: BloodModule): BloodModule {
       ? { ...own, fields: fields(own.fields) }
       : { ...own, variants: own.variants.map((v) => ({ ...v, fields: fields(v.fields) })) }
   }
-  for (const fn of mod.functions) for (const param of fn.params) defaults(param.type)
+  // A type that contains itself can only tell once the types inside it have been visited.
+  for (let found = -1; found < partial.size; visited.clear()) {
+    found = partial.size
+    for (const fn of mod.functions) for (const param of fn.params) defaults(param.type)
+  }
   return {
     ...mod,
     functions: mod.functions.map((fn) => ({
@@ -404,9 +429,11 @@ function declarations(mod: BloodModule, wasm = false, asyncNames?: ReadonlySet<s
       return
     }
     if (type.kind === "option") return collect(type.inner)
-    if (type.kind === "list") {
-      collect(type.element)
-      return
+    if (type.kind === "list") return collect(type.element)
+    if (type.kind === "recursive") {
+      if (types.has(type.name)) return
+      types.set(type.name, "")
+      return collect(type.definition)
     }
     if (type.kind === "tagged") {
       const cases = type.variants.map((variant) => {
@@ -600,6 +627,8 @@ export function renderWasmLoaders(mod: BloodModule, binary: string): Record<stri
     mod.functions.map((fn) => binding(fn)),
     (key, value) => (key === "fallback" ? true : value),
   )
+  const known = layouts(mod)
+  const recursive = Object.keys(known).length ? ", " + JSON.stringify(known) : ""
   const declared = declarations(mod, true)
   const bindings = declared.types.has("Bindings") ? "$Bindings" : "Bindings"
   return {
@@ -607,7 +636,7 @@ export function renderWasmLoaders(mod: BloodModule, binary: string): Record<stri
     "index.js": `import { instantiateModule } from "./runtime.js"
 export const url = new URL(${JSON.stringify("./" + binary)}, import.meta.url)
 export function instantiate(bytes) {
-  return instantiateModule(bytes, ${functions}, ${JSON.stringify(classes(mod))}, ${JSON.stringify(enumTables(mod))}, ${!!mod.references})
+  return instantiateModule(bytes, ${functions}, ${JSON.stringify(classes(mod))}, ${JSON.stringify(enumTables(mod))}, ${!!mod.references}${recursive})
 }
 `,
     "runtime.js": readFileSync(new URL("./browser.js", import.meta.url), "utf8"),

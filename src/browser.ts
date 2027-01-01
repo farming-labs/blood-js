@@ -159,7 +159,15 @@ function createReferences() {
   }
 }
 
-type Handles = { values?: Map<bigint, unknown>; references?: ReturnType<typeof createReferences> }
+// What the conversions of one call share.
+interface Handles {
+  values?: Map<bigint, unknown>
+  references?: ReturnType<typeof createReferences>
+  layouts: Layouts
+}
+type Layouts = Record<string, Shape>
+// How many objects and arrays can be around a value whose type contains itself.
+const maxLevels = 512
 const currentGlobal = globalThis
 const slotTypes: Record<OpaqueType, [string, (value: unknown) => boolean]> = {
   JSValue: ["a JavaScript value", () => true],
@@ -354,7 +362,7 @@ function input(value: unknown, spec: Shape, name: string, args: Input[], refs: H
     args.push({ data: new Uint8Array(units.buffer), length: units.length })
     return
   }
-  if (spec.encoded || spec.list) {
+  if (spec.encoded || spec.list || spec.recursive) {
     args.push(encodeList(value, spec.encoded ?? { ...spec, optional: false }, name, refs))
     return
   }
@@ -441,20 +449,20 @@ function encodeList(value: unknown, list: Shape, name: string, refs: Handles): B
     data[0] = n
     append(new Uint8Array(data.buffer))
   }
-  function entries(value: unknown, element: Shape, path: string) {
+  function entries(value: unknown, element: Shape, path: string, level: number) {
     const object = plainObject(value, path)
     const keys = Object.keys(object)
     number("u64", BigInt(keys.length))
     for (const key of keys) {
       const field = path + "." + key
       if (!Object.hasOwn(object, key)) invalid(field, "an own property")
-      write(key, textSpec, field)
-      write(object[key], element, field)
+      write(key, textSpec, field, level)
+      write(object[key], element, field, level + 1)
     }
   }
-  function rows(value: unknown, spec: Leaf, path: string) {
+  function rows(value: unknown, spec: Leaf, path: string, level: number) {
     const element = spec.list!
-    if (spec.collection?.endsWith("Map")) return entries(value, element, path)
+    if (spec.collection?.endsWith("Map")) return entries(value, element, path, level)
     if (spec.collection) value = setItems(value, path)
     if (!Array.isArray(value)) invalid(path, "an array")
     const count = value.length
@@ -464,21 +472,27 @@ function encodeList(value: unknown, list: Shape, name: string, refs: Handles): B
     for (let i = 0; i < count; i++) {
       const key = path + "." + i
       if (!Object.hasOwn(value, i)) invalid(key, "an own property")
-      write(value[i], element, key)
+      write(value[i], element, key, level + 1)
     }
   }
-  function write(value: unknown, spec: Shape, path: string): void {
+  function write(value: unknown, spec: Shape, path: string, level: number): void {
+    if (spec.kind === "leaf" && spec.recursive) {
+      if (level >= maxLevels) invalid(name, `a value with at most ${maxLevels} levels`, true)
+      return write(value, refs.layouts[spec.recursive.layout]!, path, level)
+    }
     if (spec.kind === "tagged") {
       const selected = selectVariant(value, spec, path)
       number("u32", selected.index)
-      if (selected.payload)
-        write(selected.value, selected.payload, spec.union ? path : path + ".value")
+      if (selected.payload) {
+        const [inner, next] = spec.union ? [path, level] : [path + ".value", level + 1]
+        write(selected.value, selected.payload, inner, next)
+      }
       return
     }
     if (spec.kind !== "leaf") {
       fields(value, spec, path, (item, field, key) => {
         if (field.fallback) number("u8", Number(item !== undefined))
-        if (!field.fallback || item !== undefined) write(item, field.value, key)
+        if (!field.fallback || item !== undefined) write(item, field.value, key, level + 1)
       })
       return
     }
@@ -486,7 +500,7 @@ function encodeList(value: unknown, list: Shape, name: string, refs: Handles): B
       number("u8", Number(value !== null))
       if (value === null) return
     }
-    if (spec.list) return rows(value, spec, path)
+    if (spec.list) return rows(value, spec, path, level)
     if (spec.reference || spec.encoding || spec.view) {
       const single: Input[] = []
       input(value, spec, path, single, refs)
@@ -508,7 +522,7 @@ function encodeList(value: unknown, list: Shape, name: string, refs: Handles): B
       number(spec.type === "bool" ? "u8" : spec.type, scalar(value, spec, path))
     }
   }
-  write(value, list, name)
+  write(value, list, name, 0)
   return { data: buffer.subarray(0, used), length: used }
 }
 
@@ -531,8 +545,8 @@ function decodeList(
     if (n > data.length - offset) throw new RangeError("Blood returned an invalid vector length.")
     return n
   }
-  function rows({ list, collection }: Leaf): unknown {
-    const next = () => read(list!)
+  function rows({ list, collection }: Leaf, level: number): unknown {
+    const next = () => read(list!, level + 1)
     const length = count()
     if (collection?.endsWith("Map"))
       // Object.fromEntries defines own properties, including one named __proto__.
@@ -542,7 +556,15 @@ function decodeList(
     const items = Array.from({ length }, next)
     return collection ? new Set(items) : items
   }
-  function read(spec: Shape): unknown {
+  function read(spec: Shape, level: number): unknown {
+    if (spec.kind === "leaf" && spec.recursive) {
+      if (level >= maxLevels)
+        throw Object.assign(
+          new Error(`Blood returned a value with more than ${maxLevels} levels.`),
+          { code: "ERR_BLOOD_RESULT" },
+        )
+      return read(refs.layouts[spec.recursive.layout]!, level)
+    }
     if (spec.kind === "tagged") {
       const bytes = take(4)
       const tag = new DataView(bytes.buffer, bytes.byteOffset, 4).getUint32(0, true)
@@ -551,23 +573,24 @@ function decodeList(
         throw Object.assign(new Error("Blood returned an unknown enum variant."), {
           code: "ERR_BLOOD_RESULT",
         })
-      if (spec.union) return arm.payload ? read(arm.payload) : null
-      return arm.payload ? { tag: arm.name, value: read(arm.payload) } : { tag: arm.name }
+      if (spec.union) return arm.payload ? read(arm.payload, level) : null
+      if (!arm.payload) return { tag: arm.name }
+      return { tag: arm.name, value: read(arm.payload, level + 1) }
     }
     if (spec.kind !== "leaf")
       return spec.kind === "tuple"
-        ? spec.fields.map((f) => read(f.value))
-        : Object.fromEntries(spec.fields.map((f) => [f.name, read(f.value)]))
+        ? spec.fields.map((f) => read(f.value, level + 1))
+        : Object.fromEntries(spec.fields.map((f) => [f.name, read(f.value, level + 1)]))
     if (spec.instance) return take(1)[0] ? instances[used++]! : null
     if (spec.optional && !take(1)[0]) return null
-    if (spec.list) return rows(spec)
+    if (spec.list) return rows(spec, level)
     if (spec.type === "str") return result(take(count()), spec)
     const ctor = views[spec.element ?? (spec.type === "bool" ? "u8" : (spec.type as Numeric))]
     const bytes = take((spec.element ? count() : 1) * ctor.BYTES_PER_ELEMENT)
     const values = new ctor(bytes.slice().buffer)
     return output(spec.element ? values : values[0], spec, refs)
   }
-  const out = read(list)
+  const out = read(list, 0)
   if (offset !== data.length) throw new RangeError("Blood returned extra vector bytes.")
   return out
 }
@@ -645,6 +668,7 @@ export async function instantiateModule(
   classes: ClassType[],
   enums: Record<string, Record<string, number | string>>,
   hasReferences: boolean,
+  layouts: Layouts = {},
 ) {
   const references = hasReferences ? createReferences() : undefined
   let runtime: Runtime | undefined
@@ -789,7 +813,7 @@ export async function instantiateModule(
       }
       const i = contexts.length
       if (!returned) contexts.push(BigInt(i))
-      if (spec.list) {
+      if (spec.list || spec.recursive) {
         const list = { ...spec, optional: false }
         const table = contexts.length
         if (spec.owning) {
@@ -845,7 +869,7 @@ export async function instantiateModule(
       const checked: Input[] = []
       if (callbacks) throw new Error("Call a separate WebAssembly instance from a Blood callback.")
       const borrowed: Function[] = []
-      const refs: Handles = references ? { references } : {}
+      const refs: Handles = { layouts, ...(references && { references }) }
       params.forEach((p, i) => {
         const value = values[i]
         if (p.fallback) {

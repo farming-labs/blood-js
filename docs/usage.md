@@ -507,7 +507,34 @@ console.log(divide(84, 2)) // 42
 console.log(summarize({ tag: "Update", value: reading })) // { tag: "Message", value: "Adama" }
 ```
 
-By default, if any variant carries data, pass an object with its exact `tag`. For `Message(str)`, pass a string as `value`. For `Sample(u64, f64)`, pass a tuple such as `[1n, 24.5]`. Named fields use an object, as in `{ tag: "Batch", value: { label: "A", values: Int16Array.of(1, 2) } }`. Omit `value` for `{ tag: "Idle" }`. TypeScript narrows `value` when you check `tag`. Recursive declarations and borrowed payloads are unsupported.
+By default, if any variant carries data, pass an object with its exact `tag`. For `Message(str)`, pass a string as `value`. For `Sample(u64, f64)`, pass a tuple such as `[1n, 24.5]`. Named fields use an object, as in `{ tag: "Batch", value: { label: "A", values: Int16Array.of(1, 2) } }`. Omit `value` for `{ tag: "Idle" }`. TypeScript narrows `value` when you check `tag`. Borrowed payloads are unsupported.
+
+### Pass a tree
+
+A record or an enum can contain its own type, as in [outline.blood](../examples/outline.blood).
+
+```blood
+/// A heading of a page, with the headings below it.
+pub struct Section {
+    pub title: str,
+    pub children: Vec<Section> = [],
+}
+
+/// Find the headings of a Markdown text.
+pub fn outline(markdown: str) -> Vec<Section> { … }
+
+/// Write the sections as a nested Markdown list.
+pub fn contents(sections: Vec<Section>, indent: str = "") -> str { … }
+```
+
+```js
+outline("# Guide\n## Install") // [{ title: "Guide", children: [{ title: "Install", children: [] }] }]
+contents([{ title: "Home", children: [{ title: "News" }] }]) // "- Home\n  - News\n"
+```
+
+TypeScript gets the same nested type. In a record, put the type into an `Option`, a `Vec` or a map, because a value would otherwise have no end. An enum can also use its type directly in one of several variants, such as `Add { left: Expr, right: Expr }`. Two types can contain each other.
+
+A value can have 512 levels. Each object and array is one level, so 256 sections can lie inside each other. A deeper argument throws a `RangeError` with the code `ERR_OUT_OF_RANGE` before Blood runs, and so does an object that contains itself. A deeper result throws `ERR_BLOOD_RESULT`. Every call copies the entire tree. Keep a large one in [a class](#keep-state-in-blood), and return the parts that JavaScript needs.
 
 ### Give each failure a code
 

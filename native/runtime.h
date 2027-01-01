@@ -93,7 +93,10 @@ static inline bool bj_args(napi_env env, napi_callback_info info, size_t expecte
     return bj_args_between(env, info, expected, expected, argv);
 }
 
-static inline bool bj_invalid(napi_env env, const char *name, const char *expected, bool range) {
+// Functions that call themselves leave their large buffers to others, which return before that.
+#define BJ_OUTLINE __attribute__((noinline, unused))
+
+static BJ_OUTLINE bool bj_invalid(napi_env env, const char *name, const char *expected, bool range) {
     char message[512];
     snprintf(message, sizeof(message), "Pass %s for argument `%.320s`.", expected, name);
     if (range) napi_throw_range_error(env, "ERR_OUT_OF_RANGE", message);

@@ -40,6 +40,10 @@ export const opaqueTypes = {
   JSUndefined: "undefined",
 } as const
 export type OpaqueType = keyof typeof opaqueTypes
+// A type that contains itself has no greatest depth, but the stack of a thread has an end.
+// Each object and array around a value is one level. The adapter and the browser runtime repeat
+// this number.
+export const maxLevels = 512
 
 export function isOpaque(type: unknown): type is OpaqueType {
   return typeof type === "string" && Object.hasOwn(opaqueTypes, type)
@@ -62,7 +66,8 @@ export type BloodType =
   | TaggedType
   | TupleType
   | ClassType
-  | { kind: "option"; inner: RecordType | TupleType | EnumType | TaggedType }
+  | RecursiveType
+  | { kind: "option"; inner: RecordType | TupleType | EnumType | TaggedType | RecursiveType }
   | CallbackType
 
 export interface CallbackType {
@@ -118,6 +123,13 @@ export interface TupleType {
   kind: "tuple"
   fields: Parameter[]
 }
+// A type that contains itself. Every use of it points to the same definition, which the parser
+// adds once it has read all of it.
+export interface RecursiveType extends Named {
+  kind: "recursive"
+  union?: true
+  definition: RecordType | TaggedType
+}
 export interface ClassType extends Named {
   kind: "class"
   optional?: boolean
@@ -168,21 +180,36 @@ export function requiresOwnerThread({
 }) {
   if (member?.kind === "new" || member?.access) return true
   if (member?.kind === "method" && !member.portable) return true
-  return [result, ...params.map((p) => p.type)].flatMap(instancesOf).some((type) => !type.portable)
+  return [result, ...params.map((p) => p.type)].some((type) =>
+    instancesOf(type).some((part) => !part.portable),
+  )
+}
+
+// The types directly inside a value.
+export function partsOf(type: BloodType): BloodType[] {
+  if (typeof type === "string" || type.kind === "enum" || type.kind === "class") return []
+  if (type.kind === "callback") return [...type.params, type.result]
+  if (type.kind === "option") return [type.inner]
+  if (type.kind === "list") return [type.element]
+  if (type.kind === "recursive") return type.definition ? [type.definition] : []
+  const fields = type.kind === "tagged" ? type.variants.flatMap((v) => v.fields) : type.fields
+  return fields.map((field) => field.type)
 }
 
 // The classes of all instances inside a value.
 export function instancesOf(type: BloodType): ClassType[] {
-  if (typeof type === "string" || type.kind === "enum" || type.kind === "callback") return []
-  if (type.kind === "class") return [type]
-  if (type.kind === "option") return instancesOf(type.inner)
-  if (type.kind === "list") return instancesOf(type.element)
-  const fields = type.kind === "tagged" ? type.variants.flatMap((v) => v.fields) : type.fields
-  return fields.flatMap((field) => instancesOf(field.type))
+  const seen = new Set<BloodType>()
+  function visit(part: BloodType): ClassType[] {
+    if (typeof part === "string" || part.kind === "callback" || seen.has(part)) return []
+    if (part.kind === "class") return [part]
+    if (part.kind === "recursive") seen.add(part)
+    return partsOf(part).flatMap(visit)
+  }
+  return visit(type)
 }
 
-function classNames(types: BloodType[], blood: boolean) {
-  return [...new Set(types.flatMap(instancesOf).map((type) => nameOf(type, blood)))]
+function classNames(type: BloodType, blood: boolean) {
+  return [...new Set(instancesOf(type).map((part) => nameOf(part, blood)))]
 }
 
 export interface BloodFunction {
@@ -231,7 +258,9 @@ export type Leaf = {
   json?: NonNullable<ReturnType<typeof jsonVector>>
   list?: Shape
   collection?: Collection
-  // The classes of the instances inside a collection, which cross in a table of their own.
+  // A type that contains itself, and the key of its layout in one direction.
+  recursive?: { name: string; layout: string }
+  // The classes of the instances inside an encoding, which cross in a table of their own.
   owning?: string[]
   instance?: ClassType
   enumeration?: EnumType
@@ -316,7 +345,8 @@ function callbackValue(type: BloodType, reply: boolean, blood: boolean): Leaf {
   const value = shape(type, reply, blood)
   const plain =
     value.kind === "leaf" &&
-    !(value.optional || value.list || value.json || value.encoding || value.view) &&
+    !(value.optional || value.list || value.recursive) &&
+    !(value.json || value.encoding || value.view) &&
     !(reply && value.element && value.element !== "u8")
   return plain ? value : { kind: "leaf", type: "str", optional: false, encoded: value }
 }
@@ -338,15 +368,21 @@ export function shape(type: BloodType, argument = false, blood = false): Shape {
         ],
       }
     }
-    if (type.kind === "list")
-      return {
-        kind: "leaf",
-        type: "str",
-        list: shape(type.element, argument, blood),
-        ...(type.collection && { collection: type.collection }),
-        ...(instancesOf(type.element).length && { owning: classNames([type.element], blood) }),
-        optional: !!type.optional,
-      }
+    if (type.kind === "list" || type.kind === "recursive") {
+      const owning = classNames(type, blood)
+      const own = owning.length && { owning }
+      if (type.kind === "list")
+        return {
+          kind: "leaf",
+          type: "str",
+          list: shape(type.element, argument, blood),
+          ...(type.collection && { collection: type.collection }),
+          ...own,
+          optional: !!type.optional,
+        }
+      const recursive = { name: nameOf(type, blood), layout: layoutOf(type, argument, blood) }
+      return { kind: "leaf", type: "str", optional: false, recursive, ...own }
+    }
     if (type.kind === "callback")
       return {
         kind: "leaf",
@@ -428,10 +464,37 @@ export function shape(type: BloodType, argument = false, blood = false): Shape {
   return { kind: "leaf", type: "array", element, optional, owned: plain.startsWith("Vec") }
 }
 
+function layoutOf(type: RecursiveType, argument: boolean, blood: boolean) {
+  return (argument ? "in_" : "out_") + nameOf(type, blood)
+}
+
+// The layouts of the types that contain themselves. Shapes only refer to them, so they stay finite.
+export function layouts(mod: BloodModule, blood = false): Record<string, Shape> {
+  const found: Record<string, Shape> = {}
+  function visit(type: BloodType, argument: boolean) {
+    if (typeof type === "object" && type.kind === "callback") {
+      for (const param of type.params) visit(param, false)
+      return visit(type.result, true)
+    }
+    if (typeof type === "object" && type.kind === "recursive") {
+      const layout = layoutOf(type, argument, blood)
+      if (found[layout]) return
+      found[layout] = shape(type.definition, argument, blood)
+    }
+    for (const part of partsOf(type)) visit(part, argument)
+  }
+  for (const { params, result, fault } of mod.functions) {
+    for (const { type } of params) visit(type, true)
+    for (const type of [result, ...(fault ? [fault] : [])]) visit(type, false)
+  }
+  return found
+}
+
 function storesOf(fn: BloodFunction, blood: boolean) {
-  const names = classNames([...fn.params.map((p) => p.type), fn.result], blood)
-  if (fn.member?.kind !== "method") return names
-  return [...new Set([nameOf(fn, blood).split(".")[0]!, ...names])]
+  const types = [...fn.params.map((p) => p.type), fn.result]
+  const names = types.flatMap((type) => classNames(type, blood))
+  if (fn.member?.kind === "method") names.unshift(nameOf(fn, blood).split(".")[0]!)
+  return [...new Set(names)]
 }
 
 // The bridge calls Blood, so it needs the names that the source uses.
@@ -506,7 +569,8 @@ export function canBorrowInputs(fn: Binding, async: boolean) {
         !value.opaque &&
         !value.json &&
         !value.encoding &&
-        !value.list,
+        !value.list &&
+        !value.recursive,
     )
   )
 }

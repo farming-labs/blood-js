@@ -100,9 +100,8 @@ test("the parser checks vector depth after generic substitution", () => {
   )
 })
 
-test("record arrays reject recursive layouts and invalid fields at declaration time", () => {
+test("record arrays reject invalid fields at declaration time", () => {
   for (const [source, error] of [
-    ["pub struct Row { pub child: Vec<Row> }", /Recursive/],
     ["pub struct Row { priv id: u64 }", /pub/],
     ["pub struct Row { pub values: [i32] }", /borrowed/],
     ["pub enum State { Live([u8]) }\npub struct Row { pub state: State }", /borrowed/],
