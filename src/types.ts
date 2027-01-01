@@ -164,9 +164,21 @@ export function requiresOwnerThread({
 }) {
   if (member?.kind === "new" || member?.access) return true
   if (member?.kind === "method" && !member.portable) return true
-  return [result, ...params.map((p) => p.type)].some(
-    (type) => typeof type === "object" && type.kind === "class" && !type.portable,
-  )
+  return [result, ...params.map((p) => p.type)].flatMap(instancesOf).some((type) => !type.portable)
+}
+
+// The classes of all instances inside a value.
+export function instancesOf(type: BloodType): ClassType[] {
+  if (typeof type === "string" || type.kind === "enum" || type.kind === "callback") return []
+  if (type.kind === "class") return [type]
+  if (type.kind === "option") return instancesOf(type.inner)
+  if (type.kind === "list") return instancesOf(type.element)
+  const fields = type.kind === "tagged" ? type.variants.flatMap((v) => v.fields) : type.fields
+  return fields.flatMap((field) => instancesOf(field.type))
+}
+
+function classNames(types: BloodType[], blood: boolean) {
+  return [...new Set(types.flatMap(instancesOf).map((type) => nameOf(type, blood)))]
 }
 
 export interface BloodFunction {
@@ -212,6 +224,8 @@ export type Leaf = {
   json?: NonNullable<ReturnType<typeof jsonVector>>
   list?: Shape
   collection?: Collection
+  // The classes of the instances inside a collection, which cross in a table of their own.
+  owning?: string[]
   instance?: ClassType
   enumeration?: EnumType
   callback?: { awaited?: boolean; symbol: string; params: Leaf[]; result: Leaf }
@@ -314,6 +328,7 @@ export function shape(type: BloodType, argument = false, blood = false): Shape {
         type: "str",
         list: shape(type.element, argument, blood),
         ...(type.collection && { collection: type.collection }),
+        ...(instancesOf(type.element).length && { owning: classNames([type.element], blood) }),
         optional: !!type.optional,
       }
     if (type.kind === "callback")
@@ -398,11 +413,9 @@ export function shape(type: BloodType, argument = false, blood = false): Shape {
 }
 
 function storesOf(fn: BloodFunction, blood: boolean) {
-  const names = [...fn.params.map((p) => p.type), fn.result].flatMap((type) =>
-    typeof type === "object" && type.kind === "class" ? [nameOf(type, blood)] : [],
-  )
-  if (fn.member?.kind === "method") names.unshift(nameOf(fn, blood).split(".")[0]!)
-  return [...new Set(names)]
+  const names = classNames([...fn.params.map((p) => p.type), fn.result], blood)
+  if (fn.member?.kind !== "method") return names
+  return [...new Set([nameOf(fn, blood).split(".")[0]!, ...names])]
 }
 
 // The bridge calls Blood, so it needs the names that the source uses.
@@ -429,6 +442,13 @@ export function binding(fn: BloodFunction, blood = false): Binding {
     })),
     result: shape(fn.result, false, blood),
   }
+}
+
+// Blood has to move an instance out of the value that contains it.
+export function owning(value: Shape): boolean {
+  if (value.kind === "leaf") return !!(value.owning || value.instance)
+  if (value.kind === "tagged") return value.variants.some((v) => v.payload && owning(v.payload))
+  return value.fields.some((field) => owning(field.value))
 }
 
 export function direct(value: Shape): value is Leaf & { type: ScalarType } {

@@ -124,6 +124,15 @@ for (const runtime of ["native", "web"]) {
     assert.throws(() => Range.prototype.minimum.call(again), TypeError)
   })
 
+  test(runtime + " the instances in an array sort by their own method", () => {
+    const found = api().findVersions("We support 1.10.0 and 1.4.2")
+    found.sort((a, b) => a.compare(b))
+    assert.deepEqual(
+      found.map((version) => version.text),
+      ["1.4.2", "1.10.0"],
+    )
+  })
+
   test(runtime + " missing instances are null and failures create none", () => {
     const { Book, Range, Shelf, parseVersion } = api()
     for (const text of ["", "1.2", "1.2.3.4", "01.2.3", "1.+2.3", "1.2.4294967296"])
@@ -347,22 +356,6 @@ pub struct Moved { priv n: i32 }
 pub fn Moved.new() -> Moved { Moved { n: 1 } }
 `
   const parse = (declaration) => parseModule(classes + declaration, "bad.blood")
-  for (const [type, line = 7] of [
-    ["Vec<Plain>"],
-    ["(Plain, i32)"],
-    ["Map<str, Plain>"],
-    ["Option<(Plain, i32)>"],
-    ["Result<Vec<Plain>, str>"],
-  ])
-    assert.throws(
-      () => parse(`pub fn make() -> ${type} { }`),
-      new RegExp(`bad\\.blood:${line}:\\d+: 'Plain' is a class\\.`),
-      type,
-    )
-  assert.throws(
-    () => parse("pub struct Row { pub plain: Plain }\npub fn make() -> Row { }"),
-    /'Plain' is a class\./,
-  )
   assert.throws(
     () => parse("/// @js get\npub fn Plain.copy(plain: Plain) -> Option<Moved> { .None }"),
     /Return a new instance from a method instead of a property/,

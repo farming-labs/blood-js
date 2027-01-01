@@ -266,7 +266,7 @@ web.Counter.dispose(web.Label("invalid"))
     [source.replace("pub struct Counter", "pub enum Counter"), /struct/],
     [source.replace("pub fn Counter.read", "/// @js get\npub fn Counter.read"), /accessor/],
     [source.replace("Counter.read", "Counter.length"), /reserved/],
-    [source + "\npub fn bypass(c: Vec<Counter>) -> i32 { 0 }", /whole parameter/],
+    [source + "\npub fn bypass(c: Vec<Counter>) -> i32 { 0 }", /'Counter' is a class/],
   ]) {
     writeFileSync(entry, text)
     assert.throws(() => generateTypes({ entry }), message)

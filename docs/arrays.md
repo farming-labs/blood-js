@@ -11,7 +11,7 @@ addon.readings([{ id: 23n, label: "West", samples, note: null }])
 
 Each additional `Vec` adds an array dimension. For example, `Vec<Vec<Vec<f32>>>` becomes `Float32Array[][]`. A numeric row needs the corresponding typed array. Shared buffers, detached buffers, sparse arrays and inherited fields are rejected. A `Vec<u8>` result uses a Node `Buffer` or browser `Uint8Array`.
 
-Records in arrays can contain scalar values, strings, vectors, [maps and sets](usage.md#pass-a-map-or-a-set), tuples, enums with or without payloads, ordinary records, JSON, [typed JavaScript values](typed-values.md), [references](references.md), text wrappers and [byte views](../examples/views.blood). Use `FilePath` only for a direct argument or result. The parser rejects recursive records and more than 31 levels of nested vectors, maps and sets. A tree counts as two levels.
+Records in arrays can contain scalar values, strings, vectors, [maps and sets](usage.md#pass-a-map-or-a-set), tuples, enums with or without payloads, ordinary records, JSON, [typed JavaScript values](typed-values.md), [references](references.md), text wrappers and [byte views](../examples/views.blood). Use `FilePath` only for a direct argument or result. A result can also contain [instances of a class](usage.md#keep-state-in-blood). The parser rejects recursive records and more than 31 levels of nested vectors, maps and sets. A tree counts as two levels.
 
 ## Binding decision
 

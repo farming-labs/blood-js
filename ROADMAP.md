@@ -66,6 +66,7 @@ See the [Vite](test/vite.test.mjs), [optional value](test/option.test.mjs), [Web
 - [x] Convert the names of a whole file to [camelCase](examples/retry.blood). [Check](test/camel-case.test.mjs) functions, classes, parameters, fields, explicit names and collisions.
 - [x] Generate classes with private Blood state, [fallible constructors and factories](examples/constructors.blood), methods, properties and explicit disposal.
 - [x] Return [instances of other classes](examples/instances.blood) from functions, methods, iterators and workers. [Check](test/instances.test.mjs) missing values, failures, separate environments and released state.
+- [x] Return [arrays, records, tuples, maps and enums](examples/instances.blood) that contain instances. [Check](test/instance-results.test.mjs) 70,000 in one result, separate disposal, failures, aborted workers and TypeScript.
 - [x] Pass [instances](examples/instances.blood) to functions, methods, constructors and workers. [Check](test/instance-arguments.test.mjs) shared and changed instances, wrong values, overlapping calls, traps and garbage collection.
 - [x] Keep the [constructor of a class](examples/search.blood) inside Blood. [Check](test/sealed-classes.test.mjs) construction, subclasses, tokens without members, workers and TypeScript.
 - [x] Run [portable methods and factories](examples/portable.blood) asynchronously with [exclusive access, cancellation and teardown checks](test/portable.test.mjs).

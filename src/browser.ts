@@ -512,8 +512,14 @@ function encodeList(value: unknown, list: Shape, name: string, refs: Handles): B
   return { data: buffer.subarray(0, used), length: used }
 }
 
-function decodeList(data: Uint8Array, list: Shape, refs: Handles): unknown {
+function decodeList(
+  data: Uint8Array,
+  list: Shape,
+  refs: Handles,
+  instances: object[] = [],
+): unknown {
   let offset = 0
+  let used = 0
   function take(size: number) {
     if (size > data.length - offset) throw new RangeError("Blood returned a truncated vector.")
     offset += size
@@ -552,6 +558,7 @@ function decodeList(data: Uint8Array, list: Shape, refs: Handles): unknown {
       return spec.kind === "tuple"
         ? spec.fields.map((f) => read(f.value))
         : Object.fromEntries(spec.fields.map((f) => [f.name, read(f.value)]))
+    if (spec.instance) return take(1)[0] ? instances[used++]! : null
     if (spec.optional && !take(1)[0]) return null
     if (spec.list) return rows(spec)
     if (spec.type === "str") return result(take(count()), spec)
@@ -752,6 +759,8 @@ export async function instantiateModule(
     const direct =
       ret.kind === "leaf" && !ret.optional && ret.type !== "str" && ret.type !== "array"
     const contexts: bigint[] = []
+    // Blood gave up these instances, so JavaScript owns them even if it cannot read the rest.
+    const claims: (() => void)[] = []
     function reader(spec: Shape, returned = false): () => unknown {
       if (spec.kind === "tagged") {
         const i = contexts.length
@@ -782,14 +791,34 @@ export async function instantiateModule(
       if (!returned) contexts.push(BigInt(i))
       if (spec.list) {
         const list = { ...spec, optional: false }
+        const table = contexts.length
+        if (spec.owning) {
+          contexts.push(BigInt(table))
+          claims.push(() => {
+            const entries = (outputs[table] as BigUint64Array | undefined) ?? []
+            outputs[table] = Array.from({ length: entries.length / 3 }, (_, n) =>
+              registry.get(classes[Number(entries[3 * n])]!.name)!.attach(entries[3 * n + 2]!),
+            )
+          })
+        }
         return () =>
-          outputs[i] === null ? null : decodeList(outputs[i] as Uint8Array, list, handles!)
+          outputs[i] === null
+            ? null
+            : decodeList(
+                outputs[i] as Uint8Array,
+                list,
+                handles!,
+                spec.owning && (outputs[table] as object[]),
+              )
       }
       if (spec.reference) return () => references!.resolve(outputs[i] as bigint)
       // A constructor attaches the handle to the object that JavaScript already created.
       if (spec.instance && member?.kind !== "new") {
         const { name } = spec.instance
-        return () => (outputs[i] ? registry.get(name)!.attach(outputs[i] as bigint) : null)
+        claims.push(() => {
+          outputs[i] = outputs[i] ? registry.get(name)!.attach(outputs[i] as bigint) : null
+        })
+        return () => outputs[i]
       }
       return spec.opaque
         ? () => lookup(handles!, outputs[i] as bigint, spec.opaque)
@@ -902,6 +931,7 @@ export async function instantiateModule(
         reply = undefined
       }
       try {
+        for (const claim of claims) claim()
         if (failure !== undefined) {
           const { tag: code, ...rest } = problem() as { tag: string; value?: unknown }
           throw Object.assign(new Error(failure), { code, ...rest })

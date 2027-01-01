@@ -6,6 +6,7 @@ import {
   externalElements,
   snapshotElement,
   type Numeric,
+  instancesOf,
   direct,
   numeric,
   scalarCType,
@@ -52,6 +53,7 @@ function listSpec(value: Shape, fallback = false): string {
     const names = strings(value.fields.map((f) => f.name))
     return `${open}.kind = BJ_L_${value.kind}, .count = ${value.fields.length}, .names = ${names}, .fields = (const bj_list_spec[]){${fields}} }`
   }
+  if (value.instance) return `${open}.optional = true, .kind = BJ_L_instance }`
   const start = `${open}.optional = ${value.optional}, .kind = BJ_L_`
   if (value.date) return start + "date }"
   if (value.reference) return start + "reference }"
@@ -481,15 +483,21 @@ function renderFunction(
     const ref = simple ? field(scalarCType(value.type)) : slot(bytes)
     if (simple) directResult = ref
     const item = simple ? ref : ref + "." + (bytes ? "bytes" : type === "bool" ? "flag" : type)
-    let result = makeValue(value, item, table, list)
-    if (value.instance) {
+    let result
+    if (value.owning) {
+      const owned = field("bj_instances")
+      args.push(`(uint64_t)(uintptr_t)&${owned}.slot`)
+      cleanup.push(`bj_clear_instances(&${owned}, bj_types);`)
+      const spec = list({ ...value, optional: false })
+      result = `bj_make_owning_list(env, ${item}, ${spec}, ${table()}, &${owned}, bj_types)`
+    } else if (value.instance) {
       const { name, optional } = value.instance
       const args = `&${item}, &bj_type_${name}`
       result = ctor ? `bj_attach(env, receiver, ${args})` : `bj_make_instance(env, ${args})`
       if (optional) result = `!${item} ? bj_make_null(env) : ${result}`
       // Drop state that no instance took.
       cleanup.push(`if (${item}) bj_drop_${name}(${stores.get(name)}, ${item});`)
-    }
+    } else result = makeValue(value, item, table, list)
     return value.optional ? `${ref}.missing ? bj_make_null(env) : ${result}` : result
   }
   let convert = output(fn.result, true)
@@ -641,9 +649,7 @@ ${imports}
   const owners = classes(mod)
   const returned = new Set(
     mod.functions.flatMap(({ member, result }) =>
-      member?.kind !== "new" && typeof result === "object" && result.kind === "class"
-        ? [result.name]
-        : [],
+      member?.kind === "new" ? [] : instancesOf(result).map((type) => type.name),
     ),
   )
   const classTypes = owners.map(({ name, external }, index) => {
@@ -692,9 +698,9 @@ ${imports}
 #include "opaque.h"
 #include "text.h"
 ${external}
-${encodings}
 ${owners.length ? '#include "class.h"' : ""}
 ${classTypes.join("\n")}
+${encodings}
 ${asyncNames.size ? '#include "async.h"' : ""}
 ${Array.from(snapshots, (element) => `BJ_CAPTURE(${element}, ${numeric[element][0]})`).join("\n")}
 

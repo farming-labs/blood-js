@@ -1,4 +1,5 @@
-import type { Leaf, Numeric, Shape } from "./types.js"
+import { addState } from "./stores.js"
+import { owning, type Leaf, type Numeric, type Shape } from "./types.js"
 
 type Variant = Extract<Shape, { kind: "tagged" }>["variants"][number]
 
@@ -48,12 +49,23 @@ export function listType(value: Shape, namespace: string): string {
   if (value.element) return value.owned === false ? `[${value.element}]` : `Vec<${value.element}>`
   if (value.opaque) return namespace + "." + value.opaque
   if (value.enumeration) return namespace + "." + value.enumeration.name
+  if (value.instance) {
+    const name = namespace + "." + value.instance.name
+    return value.instance.optional ? `Option<${name}>` : name
+  }
   return value.json?.type ?? value.type
 }
 
 // Only the generated host can supply a wire slice. Read each field into a local
 // before constructing the record so declaration order determines cursor order.
-export function listHelper(name: string, value: Shape, namespace: string, decode: boolean): string {
+export function listHelper(
+  name: string,
+  value: Shape,
+  namespace: string,
+  decode: boolean,
+  owners: readonly string[],
+  shared: boolean,
+): string {
   let serial = 0
   const local = () => (namespace.startsWith("bj_") ? "js_" : "bj_") + serial++
   const bytes = local()
@@ -188,9 +200,15 @@ export function listHelper(name: string, value: Shape, namespace: string, decode
         : expr
     lines.push(`${bytes}.${tag === "u8" ? "push_byte" : "push_" + tag + "_le"}(${bits})`)
   }
+  // Instances move into a table of their own. The bytes keep every other part.
+  // An entry has the index of a class, its store and the number of a slot.
+  const made = (value.kind === "leaf" && value.owning) || []
+  const table = made.length ? local() : ""
+  const stores = new Map(made.map((name) => [name, local()]))
   function write(v: Shape, expr: string) {
+    const source = owning(v) ? "move " + expr : expr
     if (v.kind === "tagged") {
-      lines.push(`match ${expr} {`)
+      lines.push(`match ${source} {`)
       for (const [i, arm] of v.variants.entries()) {
         const children: [Shape, string][] = []
         const pattern = variant(arm, (child) => {
@@ -208,7 +226,7 @@ export function listHelper(name: string, value: Shape, namespace: string, decode
       for (const field of v.fields) write(field.value, expr + "." + field.name)
     } else if (v.optional) {
       const present = local()
-      lines.push(`if ${expr} is .Some(${present}) {`, `${bytes}.push_byte(1u8)`)
+      lines.push(`if ${source} is .Some(${present}) {`, `${bytes}.push_byte(1u8)`)
       write({ ...v, optional: false }, present)
       lines.push(`} else { ${bytes}.push_byte(0u8) }`)
     } else if (wrapper(v)) {
@@ -216,6 +234,24 @@ export function listHelper(name: string, value: Shape, namespace: string, decode
         { kind: "leaf", type: "array", element: v.element!, optional: false },
         expr + (v.encoding === "utf16" ? ".units" : ".bytes"),
       )
+    } else if (v.instance) {
+      const { name, optional } = v.instance
+      const store = stores.get(name)!
+      const item = optional ? local() : expr
+      if (optional) lines.push(`if ${source} is .Some(${item}) {`)
+      // This byte also tells the host that the collection has as many items as it counts.
+      lines.push(`${bytes}.push_byte(1u8)`)
+      const parts = [`${owners.indexOf(name)}u64`, store, addState(namespace, name, store, item)]
+      for (const part of parts) lines.push(`${table}.push(${part})`)
+      if (optional) lines.push(`} else { ${bytes}.push_byte(0u8) }`)
+    } else if (v.owning) {
+      put("u64", expr + ".len()")
+      const item = local()
+      if (v.collection === "BTreeMap") lines.push(`while ${expr}.pop_first() is .Some(${item}) {`)
+      else lines.push(`for ${item} in ${source}${v.collection ? ".into_entries()" : ""} {`)
+      const fields = entry(v)
+      for (const [i, field] of fields.entries()) write(field, v.collection ? `${item}.${i}` : item)
+      lines.push("}")
     } else if (v.collection) {
       put("u64", expr + ".len()")
       const fields = entry(v).map((field) => [field, local()] as const)
@@ -252,7 +288,13 @@ export function listHelper(name: string, value: Shape, namespace: string, decode
     lines.push(`assert ${cursor} == ${bytes}.len()`, out)
   } else {
     const arg = local()
-    lines.push(`priv fn ${name}(${arg}: ${type}) -> Vec<u8> {`, `let ${bytes} = std.Vec.new<u8>()`)
+    const params = table ? [`move ${arg}: ${type}`, `mut ${table}: Vec<u64>`] : [`${arg}: ${type}`]
+    for (const store of stores.values()) params.push(store + ": u64")
+    const needs = table && shared ? " needs { BloodJsThread }" : ""
+    lines.push(
+      `priv fn ${name}(${params.join(", ")}) -> Vec<u8>${needs} {`,
+      `let ${bytes} = std.Vec.new<u8>()`,
+    )
     write(value, arg)
     lines.push(bytes)
   }

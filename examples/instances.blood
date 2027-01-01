@@ -26,6 +26,16 @@ pub fn parse_version(text: str) -> Option<Version> {
     if Version.format(version) == text { .Some(version) } else { .None }
 }
 
+/// Find each release number among the words of a text.
+/// @js name=findVersions
+pub fn find_versions(text: str) -> Vec<Version> {
+    let found = Vec.new<Version>()
+    for word in std.text.split(text, " ") {
+        if parse_version(word) is .Some(version) { found.push(version) }
+    }
+    found
+}
+
 /// The releases that code written for one version can use.
 pub struct Range { priv minimum: Version }
 

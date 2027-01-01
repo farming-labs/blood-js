@@ -12,7 +12,7 @@ typedef struct bj_list_spec {
 #ifdef BLOOD_JS_REFERENCE_H
         BJ_L_reference,
 #endif
-        BJ_L_date, BJ_L_bool, BJ_L_i8, BJ_L_u8, BJ_L_i16, BJ_L_u16, BJ_L_i32, BJ_L_u32,
+        BJ_L_instance, BJ_L_date, BJ_L_bool, BJ_L_i8, BJ_L_u8, BJ_L_i16, BJ_L_u16, BJ_L_i32, BJ_L_u32,
         BJ_L_i64, BJ_L_u64, BJ_L_f32, BJ_L_f64
     } kind;
     bool optional;
@@ -116,6 +116,9 @@ static bool bj_list_write(napi_env env, napi_value value, const char *path,
         if (!present) return true;
     }
     switch (spec->kind) {
+    // Blood only borrows the instances among its arguments, so none arrives in a collection.
+    case BJ_L_instance:
+        return false;
     case BJ_L_empty:
         return bj_no_payload(env, value, path);
     case BJ_L_tagged: {
@@ -270,39 +273,53 @@ static inline bool bj_read_list(napi_env env, napi_value value, const char *path
     return bj_list_write(env, value, path, &writer, spec);
 }
 
+typedef struct {
+    bj_bytes input;
+    bj_values *values;
+#ifdef BLOOD_JS_CLASS_H
+    bj_instances *instances;
+    const bj_class *const *types;
+#endif
+} bj_list_reader;
+
 static bool bj_list_check(napi_env env, bool valid) {
     if (!valid) napi_throw_error(env, "ERR_BLOOD_RESULT", "Blood returned an invalid vector.");
     return valid;
 }
 
 // Record fields have no padding. Copy scalars out of possibly unaligned storage.
-static bool bj_list_take(napi_env env, bj_bytes *input, void *out, size_t count) {
-    if (!bj_list_check(env, count <= input->len)) return false;
-    memcpy(out, input->data, count);
-    input->data = (uint8_t *)input->data + count;
-    input->len -= count;
+static bool bj_list_take(napi_env env, bj_list_reader *in, void *out, size_t count) {
+    if (!bj_list_check(env, count <= in->input.len)) return false;
+    memcpy(out, in->input.data, count);
+    in->input.data = (uint8_t *)in->input.data + count;
+    in->input.len -= count;
     return true;
 }
 
-static napi_value bj_list_read(napi_env env, bj_bytes *input, const bj_list_spec *spec, bj_values *values) {
+static napi_value bj_list_read(napi_env env, bj_list_reader *in, const bj_list_spec *spec) {
     if (spec->optional) {
         uint8_t present;
-        if (!bj_list_take(env, input, &present, 1)) return NULL;
+        if (!bj_list_take(env, in, &present, 1)) return NULL;
         if (!present) return bj_make_null(env);
     }
     switch (spec->kind) {
+    case BJ_L_instance:
+#ifdef BLOOD_JS_CLASS_H
+        if (!bj_list_check(env, in->instances && in->instances->next < bj_instance_count(in->instances))) return NULL;
+        return bj_next_instance(env, in->instances, in->types);
+#endif
     case BJ_L_empty:
         return NULL;
     case BJ_L_tagged: {
         uint32_t index;
-        if (!bj_list_take(env, input, &index, sizeof(index)) ||
+        if (!bj_list_take(env, in, &index, sizeof(index)) ||
             !bj_list_check(env, index < spec->count)) return NULL;
         const bj_list_spec *arm = &spec->fields[index];
         bool has_value = arm->kind != BJ_L_empty;
-        if (spec->kinds) return has_value ? bj_list_read(env, input, arm, values) : bj_make_null(env);
+        if (spec->kinds) return has_value ? bj_list_read(env, in, arm) : bj_make_null(env);
         napi_value tag = bj_make_enum(env, index, spec->names, NULL, spec->count);
         if (!tag) return NULL;
-        napi_value payload = has_value ? bj_list_read(env, input, arm, values) : NULL;
+        napi_value payload = has_value ? bj_list_read(env, in, arm) : NULL;
         if (has_value && !payload) return NULL;
         return bj_group_result(env, false, has_value ? 2 : 1, (const char *[]){"tag", "value"},
                                (napi_value[]){tag, payload});
@@ -310,23 +327,23 @@ static napi_value bj_list_read(napi_env env, bj_bytes *input, const bj_list_spec
 #ifdef BLOOD_JS_REFERENCE_H
     case BJ_L_reference: {
         uint64_t slot;
-        if (!bj_list_take(env, input, &slot, sizeof(slot))) return NULL;
+        if (!bj_list_take(env, in, &slot, sizeof(slot))) return NULL;
         return bj_reference_value(env, slot);
     }
 #endif
     case BJ_L_map: {
         uint64_t count;
         napi_value result;
-        if (!bj_list_take(env, input, &count, sizeof(count)) || !bj_list_check(env, count <= input->len) ||
+        if (!bj_list_take(env, in, &count, sizeof(count)) || !bj_list_check(env, count <= in->input.len) ||
             !bj_ok(env, napi_create_object(env, &result))) return NULL;
         for (uint64_t i = 0; i < count; ++i) {
             napi_handle_scope scope;
             if (!bj_ok(env, napi_open_handle_scope(env, &scope))) return NULL;
             napi_property_descriptor prop = {
-                .name = bj_list_read(env, input, &(bj_list_spec){ .kind = BJ_L_str }, values),
+                .name = bj_list_read(env, in, &(bj_list_spec){ .kind = BJ_L_str }),
                 .attributes = napi_default_jsproperty
             };
-            if (prop.name) prop.value = bj_list_read(env, input, spec->fields, values);
+            if (prop.name) prop.value = bj_list_read(env, in, spec->fields);
             // Defining the property keeps a key such as __proto__ from changing the object.
             bool ok = prop.value && bj_ok(env, napi_define_properties(env, result, 1, &prop));
             if (!bj_ok(env, napi_close_handle_scope(env, scope)) || !ok) return NULL;
@@ -335,7 +352,7 @@ static napi_value bj_list_read(napi_env env, bj_bytes *input, const bj_list_spec
     }
     case BJ_L_set: {
         const bj_list_spec list = { .kind = BJ_L_list, .fields = spec->fields };
-        napi_value ctor, result, items = bj_list_read(env, input, &list, values);
+        napi_value ctor, result, items = bj_list_read(env, in, &list);
         if (!items || !bj_builtin(env, "Set", &ctor) ||
             !bj_ok(env, napi_new_instance(env, ctor, 1, &items, &result))) return NULL;
         return result;
@@ -345,8 +362,8 @@ static napi_value bj_list_read(napi_env env, bj_bytes *input, const bj_list_spec
     case BJ_L_tuple: {
         bool list = spec->kind == BJ_L_list;
         uint64_t count = spec->count;
-        if (list && (!bj_list_take(env, input, &count, sizeof(count)) ||
-                     !bj_list_check(env, count <= UINT32_MAX && count <= input->len))) return NULL;
+        if (list && (!bj_list_take(env, in, &count, sizeof(count)) ||
+                     !bj_list_check(env, count <= UINT32_MAX && count <= in->input.len))) return NULL;
         napi_value result;
         if (!bj_ok(env, spec->kind == BJ_L_record ? napi_create_object(env, &result)
                         : napi_create_array_with_length(env, count, &result))) return NULL;
@@ -355,7 +372,7 @@ static napi_value bj_list_read(napi_env env, bj_bytes *input, const bj_list_spec
             if (list) snprintf(index, sizeof(index), "%u", i);
             napi_handle_scope scope;
             if (!bj_ok(env, napi_open_handle_scope(env, &scope))) return NULL;
-            napi_value field = bj_list_read(env, input, &spec->fields[list ? 0 : i], values);
+            napi_value field = bj_list_read(env, in, &spec->fields[list ? 0 : i]);
             napi_property_descriptor prop = {
                 .utf8name = list ? index : spec->names[i], .value = field, .attributes = napi_default_jsproperty
             };
@@ -366,12 +383,12 @@ static napi_value bj_list_read(napi_env env, bj_bytes *input, const bj_list_spec
     }
     case BJ_L_opaque: {
         uint64_t slot;
-        if (!bj_list_take(env, input, &slot, sizeof(slot))) return NULL;
-        return bj_make_opaque(env, values, slot, spec->opaque);
+        if (!bj_list_take(env, in, &slot, sizeof(slot))) return NULL;
+        return bj_make_opaque(env, in->values, slot, spec->opaque);
     }
     case BJ_L_enum: {
         uint32_t index;
-        if (!bj_list_take(env, input, &index, sizeof(index))) return NULL;
+        if (!bj_list_take(env, in, &index, sizeof(index))) return NULL;
         return bj_make_enum(env, index, spec->names, spec->numbers, spec->count);
     }
     case BJ_L_str:
@@ -384,11 +401,11 @@ static napi_value bj_list_read(napi_env env, bj_bytes *input, const bj_list_spec
     case BJ_L_array: {
         uint64_t count;
         size_t width = spec->kind == BJ_L_array ? spec->width : (spec->kind == BJ_L_utf16 ? 2 : 1);
-        if (!bj_list_take(env, input, &count, sizeof(count)) ||
-            !bj_list_check(env, count <= input->len / width)) return NULL;
-        bj_bytes view = { .data = input->data, .len = count };
-        input->data = (uint8_t *)input->data + count * width;
-        input->len -= count * width;
+        if (!bj_list_take(env, in, &count, sizeof(count)) ||
+            !bj_list_check(env, count <= in->input.len / width)) return NULL;
+        bj_bytes view = { .data = in->input.data, .len = count };
+        in->input.data = (uint8_t *)in->input.data + count * width;
+        in->input.len -= count * width;
         if (spec->kind == BJ_L_array) return bj_make_array(env, view, spec->view, width);
         if (spec->kind == BJ_L_ArrayBuffer || spec->kind == BJ_L_DataView)
             return bj_make_buffer(env, view, spec->kind == BJ_L_DataView);
@@ -408,7 +425,7 @@ static napi_value bj_list_read(napi_env env, bj_bytes *input, const bj_list_spec
 #define BJ_LIST_READ(tag, type)                                                    \
     case BJ_L_##tag: {                                                             \
         type n;                                                                    \
-        if (!bj_list_take(env, input, &n, sizeof(n))) return NULL;                 \
+        if (!bj_list_take(env, in, &n, sizeof(n))) return NULL;                    \
         return bj_make_##tag(env, n);                                              \
     }
     BJ_LIST_READ(date, int64_t)
@@ -428,13 +445,25 @@ static napi_value bj_list_read(napi_env env, bj_bytes *input, const bj_list_spec
     return NULL;
 }
 
-static inline napi_value bj_make_list(napi_env env, bj_bytes input, const bj_list_spec *spec, bj_values *values) {
-    if (input.failed) {
+static napi_value bj_list_finish(napi_env env, bj_list_reader in, const bj_list_spec *spec) {
+    if (in.input.failed) {
         bj_oom(env);
         return NULL;
     }
-    napi_value result = bj_list_read(env, &input, spec, values);
-    return result && bj_list_check(env, input.len == 0) ? result : NULL;
+    napi_value result = bj_list_read(env, &in, spec);
+    return result && bj_list_check(env, in.input.len == 0) ? result : NULL;
 }
+
+static inline napi_value bj_make_list(napi_env env, bj_bytes input, const bj_list_spec *spec, bj_values *values) {
+    return bj_list_finish(env, (bj_list_reader){ .input = input, .values = values }, spec);
+}
+
+#ifdef BLOOD_JS_CLASS_H
+static inline napi_value bj_make_owning_list(napi_env env, bj_bytes input, const bj_list_spec *spec, bj_values *values,
+                                             bj_instances *instances, const bj_class *const *types) {
+    input.failed = input.failed || instances->slot.bytes.failed;
+    return bj_list_finish(env, (bj_list_reader){ input, values, instances, types }, spec);
+}
+#endif
 
 #endif

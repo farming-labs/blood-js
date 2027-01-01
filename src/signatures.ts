@@ -1,5 +1,6 @@
 import {
   isNumeric,
+  instancesOf,
   requiresOwnerThread,
   isOpaque,
   isScalar,
@@ -29,7 +30,7 @@ function unionKind({ named, fields }: TaggedType["variants"][number]): UnionKind
     if (
       type.kind === "option" ||
       (type.kind === "tagged" && type.union) ||
-      (type.kind === "list" && type.optional)
+      ((type.kind === "list" || type.kind === "class") && type.optional)
     )
       return
     return "object"
@@ -569,7 +570,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     if (classNames.has(id))
       fail(
         start,
-        `'${id}' is a class. Use it as a whole parameter or result, alone or in an Option. Use a separate record for plain data.`,
+        `'${id}' is a class. Pass an instance as a parameter of its own, alone or in an Option. Only a result can contain instances.`,
       )
     if (errors.has(id) && !thrown)
       fail(
@@ -577,7 +578,15 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         `'${id}' is an error. Use it only in \`Result<T, ${id}>\` or \`fails { ${id} }\`. Use a separate enum for plain data.`,
       )
     const known = cache.get(id)
-    if (known) return known
+    if (known) {
+      const held = instancesOf(known)[0]
+      if (held && !inResult)
+        fail(
+          start,
+          `'${id}' contains an instance of '${nameOf(held, true)}'. Use it only in a result.`,
+        )
+      return known
+    }
     const def = definitions.get(id)!
     if (visiting.has(id)) fail(start, `Recursive type '${id}'. Use a finite public record.`)
     visiting.add(id)
@@ -728,6 +737,8 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       ...(portable.has(name) && { portable: true }),
     }
   }
+  // Blood can give an instance away with any result, but it only borrows each argument.
+  let inResult = false
   // Only a whole parameter or result comes with the inputs of its function.
   function type(
     position: "parameter" | "return" | "field",
@@ -747,7 +758,8 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         )
       return word as BloodType
     }
-    if (word && inputs && classNames.has(word) && definitions.has(word)) return classType(word)
+    if (word && (inputs || inResult) && classNames.has(word) && definitions.has(word))
+      return classType(word)
     if (word && definitions.has(word)) return named(word, start)
     switch (word) {
       case "Map":
@@ -1145,8 +1157,12 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       if (!returns || !take(owner))
         error(`Return ${owner} or Result<${owner}, str> from its constructor.`)
       result = classType(owner)
-    } else result = returns ? type("return", 0, params) : "()"
-    if (access && typeof result === "object" && result.kind === "class")
+    } else {
+      inResult = true
+      result = returns ? type("return", 0, params) : "()"
+      inResult = false
+    }
+    if (access && instancesOf(result).length)
       fail(start, "Return a new instance from a method instead of a property.")
     if ((async || awaited) && requiresOwnerThread({ member, params, result }))
       fail(
@@ -1238,7 +1254,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
   }
   const made = new Set<string>()
   for (const { member, result } of functions) {
-    if (typeof result === "object" && result.kind === "class") made.add(result.name)
+    for (const { name } of instancesOf(result)) made.add(name)
     if (!member?.iterator) continue
     const clash = functions.find(
       (fn) =>
@@ -1259,7 +1275,9 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         `Nothing creates '${id}'. Return ${id} from a public function or add a public ${id}.new constructor.`,
       )
   }
+  inResult = true
   for (const [id, start] of unions) named(id, start)
+  inResult = false
   for (const [id, start] of errors) named(id, start, true)
   const enums: EnumType[] = []
   for (const [id, { start }] of enumExports) {

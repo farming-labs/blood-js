@@ -215,6 +215,30 @@ static inline napi_value bj_make_instance(napi_env env, uint64_t *handle, const 
     return bj_attach(env, receiver, handle, type);
 }
 
+// The instances inside a collection arrive in a table of their own, in the same order.
+// Each entry has the index of a class, its store and a handle.
+typedef struct {
+    bj_slot slot;
+    size_t next;
+} bj_instances;
+
+static inline size_t bj_instance_count(const bj_instances *table) {
+    return table->slot.bytes.len / 3;
+}
+
+static inline napi_value bj_next_instance(napi_env env, bj_instances *table, const bj_class *const *types) {
+    uint64_t *entry = (uint64_t *)table->slot.bytes.data + 3 * table->next++;
+    return bj_make_instance(env, &entry[2], types[entry[0]]);
+}
+
+// Drop the state that no instance took.
+static inline void bj_clear_instances(bj_instances *table, const bj_class *const *types) {
+    const uint64_t *entry = table->slot.bytes.data;
+    for (size_t i = 0; i < bj_instance_count(table); i++, entry += 3)
+        if (entry[2]) types[entry[0]]->drop(entry[1], entry[2]);
+    free(table->slot.bytes.data);
+}
+
 // A value that is not an instance of this class leaves *out empty.
 // Only the receiver of a method is known to be an object before this check.
 static bool bj_unwrap(napi_env env, napi_value value, bool object, const bj_class *type, bj_instance **out) {

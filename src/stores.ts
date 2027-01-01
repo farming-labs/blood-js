@@ -5,6 +5,10 @@
 // A constant key spares every call the hash that identifies the type of a box.
 export const keyOf = (name: string) => `BLOOD_JS_KEY_${name}`
 
+export function addState(namespace: string, name: string, store: string, state: string) {
+  return `blood_js_add<${namespace}.${name}>(${store}, ${keyOf(name)}, move ${state})`
+}
+
 export function storeHelpers(shared: boolean) {
   const needs = shared ? " needs { BloodJsThread }" : ""
   return `priv struct BloodJsSlot<T> { state: Vec<T>, next: u64 }

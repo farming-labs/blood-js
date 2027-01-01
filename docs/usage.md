@@ -226,7 +226,7 @@ Use one namespace per standalone file. The binding generator exposes explicit to
 | Fieldless enum                         | `string` or `number` | Exact names by default. [Numbers](#use-an-enum-at-runtime) on request    |
 | Enum with data                         | Union                | Tagged by default. Use `@js union` for distinct JavaScript types         |
 | Tuple                                  | Tuple                | Array with matching length, order and types                              |
-| [Class](#keep-state-in-blood)          | Instance             | A whole parameter or result. `Option<T>` adds `null`                     |
+| [Class](#keep-state-in-blood)          | Instance             | A whole parameter, or any part of a result. `Option<T>` adds `null`      |
 | `T -> R`, `(A, B) -> R`                | Function             | A parameter that [Blood calls](#call-javascript-from-blood)              |
 | `Result<T, E>`, `fails { E }`          | `T`                  | A failure throws or rejects. [Give it a code](#give-each-failure-a-code) |
 | `()`                                   | `undefined`          | Return only                                                              |
@@ -648,6 +648,16 @@ console.log(parseVersion("1.4")) // null
 
 Each result owns separate state, even after you dispose of the instance it came from. The binding uses the value returned by Blood without running `new` again. On Node versions without `using`, call `dispose()` in a `finally` block. For an [external](externals.md), pass each returned handle to its factory's `dispose` method.
 
+A result can also contain instances in an array, a record, a tuple, a map or an enum. Each one is separate, so disposing of one leaves the others usable.
+
+```js
+import { findVersions } from "./examples/instances.blood"
+
+const found = findVersions("We support 1.10.0 and 1.4.2")
+found.sort((a, b) => a.compare(b))
+console.log(found.map((version) => version.text)) // ["1.4.2", "1.10.0"]
+```
+
 Functions, methods and constructors can also take instances. Blood borrows each one for the call and you keep ownership.
 
 ```js
@@ -661,7 +671,7 @@ console.log(newest(installed, null).text) // 1.9.0
 
 Declare `mut key: Key` for a parameter that changes its instance. The call rejects the same instance as another argument or the receiver. Parameters that only read an instance can share one. An `Option<Version>` parameter accepts `null` and is read-only. Any other value, including an instance from another addon or WebAssembly module, throws `ERR_INVALID_ARG_TYPE`.
 
-Use a class as a whole parameter or result. Records, collections, callbacks and properties cannot contain one.
+Pass each instance as a parameter of its own. Blood only borrows its arguments, so an array or a record that you pass cannot contain one. Callbacks and properties cannot use instances.
 
 Mark a struct with `/// @js class` when only Blood should create its instances. It then needs no `Type.new`. In the [example](../examples/search.blood), each search returns a `Matches` instance that remembers its position.
 

@@ -6,6 +6,7 @@ import {
   classes,
   externalElements,
   snapshotElement,
+  owning,
   type Numeric,
   type Binding,
   type BloodModule,
@@ -15,7 +16,7 @@ import {
   type ScalarType,
 } from "./types.js"
 import { listHelper, listType, variant } from "./lists.js"
-import { keyOf, storeHelpers } from "./stores.js"
+import { addState, keyOf, storeHelpers } from "./stores.js"
 
 type Imports = Map<string, string>
 
@@ -34,6 +35,7 @@ function wrapper(
   imports: Imports,
   callbacks: Imports,
   lists: Map<string, { name: string; source: string }>,
+  owners: readonly string[],
   wasm: boolean,
   shared: boolean,
   snapshots?: Set<Numeric>,
@@ -54,7 +56,7 @@ function wrapper(
     let helper = lists.get(key)
     if (!helper) {
       const name = "blood_js_list_" + lists.size
-      helper = { name, source: listHelper(name, value, namespace, decode) }
+      helper = { name, source: listHelper(name, value, namespace, decode, owners, shared) }
       lists.set(key, helper)
     }
     return helper.name
@@ -256,6 +258,7 @@ function wrapper(
   }
 
   function emit(value: Shape, expression: string): string {
+    const source = owning(value) ? "move " + expression : expression
     if (value.kind === "tagged") {
       const tag = context()
       imports.set("put_u32", "context: u64, data: u32")
@@ -268,7 +271,7 @@ function wrapper(
         })
         return `.${pattern} => { ${writes.join("\n")} }`
       })
-      return `match ${expression} { ${arms.join(", ")} }`
+      return `match ${source} { ${arms.join(", ")} }`
     }
     if (value.kind !== "leaf") {
       return value.fields
@@ -284,6 +287,8 @@ function wrapper(
       return `BloodJsOutput.${op}(${ctx}, ${expression})`
     }
     const v = value.optional ? local("some") : expression
+    const table = value.owning ? local("table") : ""
+    const made = (value.owning ?? []).map((name) => stores.get(name))
     const data = value.view
       ? v + ".bytes"
       : value.encoding
@@ -291,7 +296,7 @@ function wrapper(
           "." +
           (value.encoding === "utf16" ? "units" : value.encoding === "latin1" ? "bytes" : "text")
         : value.list
-          ? `${list(value, false)}(${v})`
+          ? `${list(value, false)}(${table ? [`move ${v}`, `mut ${table}`, ...made].join(", ") : v})`
           : value.json
             ? `std.json.encode(${v})`
             : wireValue(value, v)
@@ -299,13 +304,22 @@ function wrapper(
     const op = variable ? "write_" + (value.element ?? "u8") : "put_" + value.type
     const t = variable ? `[${value.element ?? "u8"}]` : value.type
     imports.set(op, `context: u64, data: ${t}`)
-    const write = `BloodJsOutput.${op}(${ctx}, ${data})`
+    let write = `BloodJsOutput.${op}(${ctx}, ${data})`
+    if (table) {
+      imports.set("write_u64", "context: u64, data: [u64]")
+      write = [
+        `let ${table} = std.Vec.new<u64>()`,
+        write,
+        `BloodJsOutput.write_u64(${context()}, ${table})`,
+      ].join("\n")
+    }
     if (!value.optional) return write
     imports.set("none", "context: u64")
-    return `if ${expression} is .Some(${v}) { ${write} } else { BloodJsOutput.none(${ctx}) }`
+    return `if ${source} is .Some(${v}) { ${write} } else { BloodJsOutput.none(${ctx}) }`
   }
 
   function wireValue(value: Shape, expr: string) {
+    if (value.kind === "leaf" && value.instance) return keep(value.instance, expr)
     if (value.kind === "leaf" && value.encoded) return `${codec(value.encoded, false)}(${expr})`
     if (value.kind === "leaf" && value.date) return expr + ".milliseconds"
     if (value.kind === "leaf" && (value.opaque || value.reference)) return expr + ".slot"
@@ -315,8 +329,7 @@ function wrapper(
   }
 
   function keep({ name, optional }: ClassType, value: string) {
-    const add = (state: string) =>
-      `blood_js_add<${namespace}.${name}>(${stores.get(name)}, ${keyOf(name)}, move ${state})`
+    const add = (state: string) => addState(namespace, name, stores.get(name)!, state)
     if (!optional) return add(value)
     const state = local("state")
     return `if move ${value} is .Some(${state}) { ${add(state)} } else { 0u64 }`
@@ -365,14 +378,11 @@ function wrapper(
     !wasm && fn.externalElement && fn.result.kind === "leaf" && fn.result.owned ? "u64" : scalar
   const unit = fn.result.kind === "leaf" && fn.result.type === "()"
   const result = local("result")
-  const instance = fn.result.kind === "leaf" ? fn.result.instance : undefined
-  const success = instance
-    ? keep(instance, result)
-    : scalar
-      ? wireValue(fn.result, result)
-      : unit
-        ? "()"
-        : `provide { BloodJsOutput } {
+  const success = scalar
+    ? wireValue(fn.result, result)
+    : unit
+      ? "()"
+      : `provide { BloodJsOutput } {
 ${emit(fn.result, result)}
 }`
   let body: string
@@ -391,8 +401,8 @@ ${emit(fn.result, result)}
   } else if (
     unit ||
     (scalar &&
-      !instance &&
       fn.result.kind === "leaf" &&
+      !fn.result.instance &&
       !fn.result.enumeration &&
       !fn.result.date &&
       !fn.result.opaque &&
@@ -440,6 +450,7 @@ export function renderBridge(
       imports,
       callbacks,
       lists,
+      owners.map((type) => nameOf(type, true)),
       wasm,
       shared,
       !wasm && !canBorrowInputs(bound, async) ? snapshots : undefined,
