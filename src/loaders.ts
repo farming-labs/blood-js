@@ -342,7 +342,7 @@ function members(mod: BloodModule, owner: string) {
 }
 
 function memberResult(fn: BloodFunction) {
-  const result = declaration(fn.result)
+  const result = fn.member?.chain ? "this" : declaration(fn.result)
   return fn.member?.iterator
     ? `globalThis.IteratorResult<${iteratorItem(result)}, undefined>`
     : result

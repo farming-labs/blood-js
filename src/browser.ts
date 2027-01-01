@@ -936,7 +936,8 @@ export async function instantiateModule(
           const { tag: code, ...rest } = problem() as { tag: string; value?: unknown }
           throw Object.assign(new Error(failure), { code, ...rest })
         }
-        return read()
+        const value = read()
+        return member?.chain ? receiver!.instance : value
       } finally {
         handles = undefined
         outputs = []

@@ -175,6 +175,7 @@ type Settings = {
   constant?: boolean
   access?: Member["access"]
   iterator?: boolean
+  chain?: boolean
   async?: boolean
   awaited?: boolean
   tasks?: boolean
@@ -229,6 +230,7 @@ function annotation(comments: Token[], start: number, fail: Fail) {
       else if (word === "tasks" && !settings.tasks) settings.tasks = true
       else if (word === "const" && !settings.constant) settings.constant = true
       else if (word === "iterator" && !settings.iterator) settings.iterator = true
+      else if (word === "this" && !settings.chain) settings.chain = true
       else if ((word === "get" || word === "set") && !settings.access) settings.access = word
       else if (word.startsWith("name=") && !settings.alias && isExportName(word.slice(5)))
         settings.alias = word.slice(5)
@@ -241,7 +243,7 @@ function annotation(comments: Token[], start: number, fail: Fail) {
       } else
         fail(
           comment.start,
-          "Use `/// @js async name=publicName` with a valid JS name. Use `await` for Promise callbacks, `async tasks` for parallel work, `types=` on generics, `get` and `set` on properties, `iterator` on a class method or `const` on a constant. Specify each setting once.",
+          "Use `/// @js async name=publicName` with a valid JS name. Use `await` for Promise callbacks, `async tasks` for parallel work, `types=` on generics, `get` and `set` on properties, `iterator` or `this` on a class method or `const` on a constant. Specify each setting once.",
         )
     }
     if (settings.types) bindings.push(settings)
@@ -994,8 +996,8 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
   }
 
   function parseBinding(docs: string[], settings: Settings, before: number) {
-    const { constant, access, iterator, async, awaited, tasks, externalBuffer, eager, types } =
-      settings
+    const { constant, access, iterator, chain, async, awaited, tasks, types } = settings
+    const { externalBuffer, eager } = settings
     const start = tokens[cursor]?.start ?? source.length
     const owner = name("function")
     const misplaced = () =>
@@ -1035,6 +1037,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         ...(portable.has(owner) && { portable: true }),
         ...(access && { access }),
         ...(iterator && { iterator }),
+        ...(chain && { chain }),
       }
       id += "." + prop
     }
@@ -1218,6 +1221,11 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       }
     }
     if (iterator && (member?.kind !== "method" || params.length || !isOptional(result))) misplaced()
+    if (chain && (member?.kind !== "method" || member.external || access || result !== "()"))
+      fail(
+        start,
+        "Use `@js this` on a class method that returns nothing. JavaScript gets its instance.",
+      )
     const externalElement = externalBuffer
       ? (vectorElement(result) ?? sliceElement(result))
       : undefined

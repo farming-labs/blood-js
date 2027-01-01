@@ -688,6 +688,21 @@ console.log([...found]) // [3, 16]
 
 Mark an instance method with `/// @js get name=current` to expose a property. The getter takes only its receiver and returns a value. Optionally pair it with `/// @js set name=current` on a method with a mutable receiver, one argument of the same type and no return value. A getter alone creates a read-only property. The methods in [counter.blood](../examples/counter.blood) implement `current` and `isZero`.
 
+Mark a method that returns nothing with `/// @js this`, and JavaScript gets the instance back. This lets you chain calls. The [example](../examples/table.blood) builds a Markdown table.
+
+```js
+import { Table } from "./examples/table.blood"
+
+const table = new Table(["Package", "Tests"]).row(["core", "312"]).row(["cli", "48"])
+console.log(`${table}`)
+// | Package | Tests |
+// | --- | --- |
+// | core | 312 |
+// | cli | 48 |
+```
+
+The method can still fail with a `Result<(), str>` or a `fails` error, which ends the chain. On a worker, its Promise resolves with the instance. TypeScript declares the result as `this`, so a subclass keeps its own methods.
+
 Use `dispose()` or a `using` declaration where supported. Repeated disposal is safe. A later method call throws `ERR_BLOOD_DISPOSED`. Garbage collection is a backup for unreferenced instances. Only memory limits how many instances can exist at once.
 
 A native call that traps or lets a JavaScript exception escape closes its receiver and every instance among its arguments. Catch the original error and construct new ones. Blood cannot free the interrupted state, so that memory stays in use until the process exits. Declare a `Result` or `fails` error for a failure you expect, which leaves each instance usable. A WebAssembly trap closes the entire WebAssembly instance.

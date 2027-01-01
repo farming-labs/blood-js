@@ -500,7 +500,14 @@ function renderFunction(
     } else result = makeValue(value, item, table, list)
     return value.optional ? `${ref}.missing ? bj_make_null(env) : ${result}` : result
   }
-  let convert = output(fn.result, true)
+  // The object that JavaScript called the method on. A worker keeps it until the call ends.
+  function self() {
+    if (!async) return "bj_self(env, info)"
+    const slot = field("uint64_t")
+    checks.push(`bj_retain(env, ${table()}, bj_self(env, info), &${slot})`)
+    return `bj_lookup(env, ${table()}, ${slot})`
+  }
+  let convert = fn.member?.chain ? self() : output(fn.result, true)
   if (iterator) convert = `bj_step_result(env, ${convert})`
   if (fn.error) {
     const error = slot(true)
@@ -580,7 +587,7 @@ static void ${id}_run(void *data) {
 }
 
 static napi_value ${id}_value(napi_env env, void *data) {
-    ${fn.error || fn.result.kind !== "leaf" || fn.result.type !== "()" ? call : "(void)data;"}
+    ${convert === "bj_make_void(env)" ? "(void)data;" : call}
     return ${convert};
 }
 

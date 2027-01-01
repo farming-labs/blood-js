@@ -1,0 +1,27 @@
+namespace markdown
+
+/// A Markdown table that grows row by row.
+pub struct Table { priv columns: Vec<str>, priv rows: Vec<Vec<str>> }
+
+pub fn Table.new(columns: Vec<str>) -> Table {
+    Table { columns: columns.clone(), rows: Vec.new<Vec<str>>() }
+}
+
+/// Add one cell for each column.
+/// @js this
+pub fn Table.row(mut table: Table, cells: Vec<str>) -> Result<(), str> {
+    if cells.len() != table.columns.len() { return .Err("Pass one cell for each column.") }
+    table.rows.push(cells.clone())
+    .Ok(())
+}
+
+/// @js name=toString
+pub fn Table.format(table: Table) -> str {
+    let lines = Vec.new<str>()
+    lines.push(line(table.columns))
+    lines.push("|${" --- |".repeat(table.columns.len())}")
+    for row in table.rows { lines.push(line(row)) }
+    std.text.join(lines, "\n")
+}
+
+fn line(cells: Vec<str>) -> str { "| ${std.text.join(cells, " | ")} |" }

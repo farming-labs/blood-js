@@ -68,6 +68,7 @@ See the [Vite](test/vite.test.mjs), [optional value](test/option.test.mjs), [Web
 - [x] Return [instances of other classes](examples/instances.blood) from functions, methods, iterators and workers. [Check](test/instances.test.mjs) missing values, failures, separate environments and released state.
 - [x] Return [arrays, records, tuples, maps and enums](examples/instances.blood) that contain instances. [Check](test/instance-results.test.mjs) 70,000 in one result, separate disposal, failures, aborted workers and TypeScript.
 - [x] Pass [instances](examples/instances.blood) to functions, methods, constructors and workers. [Check](test/instance-arguments.test.mjs) shared and changed instances, wrong values, overlapping calls, traps and garbage collection.
+- [x] [Chain the calls](examples/table.blood) of methods that return nothing. [Check](test/chaining.test.mjs) subclasses, failures, workers, garbage collection and TypeScript.
 - [x] Keep the [constructor of a class](examples/search.blood) inside Blood. [Check](test/sealed-classes.test.mjs) construction, subclasses, tokens without members, workers and TypeScript.
 - [x] Run [portable methods and factories](examples/portable.blood) asynchronously with [exclusive access, cancellation and teardown checks](test/portable.test.mjs).
 - [x] Keep as many class instances as memory allows. [Check](test/instance-counts.test.mjs) 70,000 at once in Node and WebAssembly, with traps, callbacks, workers and threads that end.

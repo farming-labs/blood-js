@@ -151,6 +151,8 @@ export interface Member {
   portable?: boolean
   access?: "get" | "set"
   iterator?: boolean
+  // JavaScript gets the instance back, so that it can chain calls.
+  chain?: boolean
 }
 
 export function requiresOwnerThread({
