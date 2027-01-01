@@ -1,0 +1,42 @@
+namespace primes
+
+/// Visit each prime below a limit in ascending order.
+pub struct Primes { priv at: u32, priv limit: u32 }
+
+pub fn Primes.new(limit: u32) -> Primes { Primes { at: 1, limit: limit } }
+
+/// @js iterator
+pub fn Primes.next(mut primes: Primes) -> Option<u32> {
+    while primes.at + 1u32 < primes.limit {
+        primes.at += 1u32
+        if is_prime(primes.at) { return .Some(primes.at) }
+    }
+    .None
+}
+
+/// Collect primes in batches on a worker.
+/// @js portable
+pub struct Batches { priv primes: Primes, priv size: u32 }
+
+pub fn Batches.new(limit: u32, size: u32) -> Result<Batches, str> {
+    if size == 0u32 { return .Err("Pass a positive batch size.") }
+    .Ok(Batches { primes: Primes.new(limit), size: size })
+}
+
+/// @js async iterator
+pub fn Batches.next(mut batches: Batches) -> Option<Vec<u32>> {
+    let batch = Vec.new<u32>()
+    while batch.len() < batches.size.to_u64() {
+        if Primes.next(mut batches.primes) is .Some(prime) { batch.push(prime) } else { break }
+    }
+    if batch.len() == 0u64 { .None } else { .Some(batch) }
+}
+
+fn is_prime(n: u32) -> bool {
+    let divisor = 2u32
+    while divisor <= n / divisor {
+        if n % divisor == 0u32 { return false }
+        divisor += 1u32
+    }
+    n > 1u32
+}

@@ -59,11 +59,11 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
     "nullable",
     "collections",
     "constants",
+    "iterators",
   ].map((name) =>
-    readFileSync(new URL(`../examples/${name}.blood`, import.meta.url), "utf8").replace(
-      /^namespace \w+\s*/,
-      "",
-    ),
+    readFileSync(new URL(`../examples/${name}.blood`, import.meta.url), "utf8")
+      .replace(/^namespace \w+\s*/, "")
+      .replace("@js async iterator", "@js iterator"),
   )
   writeFileSync(entry, "namespace bindings\n" + examples.join("\n"))
   const page = await loadPage(t, entry)
@@ -104,6 +104,7 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
         [...api.merge(new Set(["z", "b"]), new Set(["a"]))],
       ],
       constants: [api.DEFAULT_SIZE, String(api.MAX_TOTAL)],
+      primes: [[...new api.Primes(20)], Array.from(new api.Batches(20, 5), (b) => b.length)],
       nullable: [api.display(api.lookup(false)), api.lookup(true)],
       union: [api.toggle(true), api.toggle(null), api.describeInput("ሰላም")],
       choices: [
@@ -132,6 +133,10 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
   assert.deepEqual(result, {
     collections: [{ b: 2, a: 1 }, "high", ["a", "b", "z"]],
     constants: [20, "1099511627776"],
+    primes: [
+      [2, 3, 5, 7, 11, 13, 17, 19],
+      [5, 3],
+    ],
     nullable: ["Guest", { name: "Ada", level: "Writer" }],
     union: [false, 0, "ሰላም"],
     choices: ["Ready", true, true],

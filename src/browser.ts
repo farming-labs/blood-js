@@ -605,6 +605,15 @@ function result(value: unknown, spec: Leaf) {
   return value
 }
 
+const iteratorPrototype = Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]()))
+// A null from the optional result ends the iteration. Delegating with yield* passes an argument.
+function step(method: (this: object) => unknown) {
+  return function (this: object) {
+    const value = method.call(this)
+    return value === null ? { value: undefined, done: true } : { value, done: false }
+  }
+}
+
 // This module ships in the browser package. Keep runtime dependencies out of it.
 export async function instantiateModule(
   bytes: ArrayBuffer | Uint8Array<ArrayBuffer>,
@@ -947,13 +956,15 @@ export async function instantiateModule(
               busy.delete(this)
             }
           }
+      const { iterator } = method.member
+      if (iterator) Object.setPrototypeOf(BloodClass.prototype, iteratorPrototype)
       Object.defineProperty(
         isStatic || external ? factory : BloodClass.prototype,
         method.member.name,
         method.member.access
           ? { [method.member.access]: invoke, configurable: true }
           : {
-              value: external && !isStatic ? explicit(invoke) : invoke,
+              value: iterator ? step(invoke) : external && !isStatic ? explicit(invoke) : invoke,
               configurable: true,
               writable: true,
             },

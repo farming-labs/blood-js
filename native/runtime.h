@@ -29,6 +29,12 @@ static inline bool bj_ok(napi_env env, napi_status status) {
     return false;
 }
 
+static inline bool bj_builtin(napi_env env, const char *name, napi_value *ctor) {
+    napi_value global;
+    return bj_ok(env, napi_get_global(env, &global)) &&
+           bj_ok(env, napi_get_named_property(env, global, name, ctor));
+}
+
 // Slots are scoped to a single invocation. No JS handles leave the JS thread.
 typedef struct {
     napi_ref table;

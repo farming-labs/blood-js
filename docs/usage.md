@@ -499,6 +499,27 @@ Each instance allows one operation at a time. Wait for the Promise before readin
 
 Aborting an active call rejects its Promise immediately. The instance stays busy until the native job finishes and any mutations can still take effect. If a callback throws or an interrupted callback causes a trap, the binding retires the affected instance. Create a new one to continue. WebAssembly calls stay synchronous and reject worker annotations at build time.
 
+### Loop over an instance
+
+Mark a method with `/// @js iterator` to use its class in a `for...of` loop. The method takes only its receiver and returns `Option<T>`. A missing value ends the loop. The [example](../examples/iterators.blood) visits prime numbers.
+
+```js
+import { Batches, Primes } from "./examples/iterators.blood"
+
+console.log([...new Primes(20)]) // [2, 3, 5, 7, 11, 13, 17, 19]
+console.log(new Primes(100).take(3).toArray()) // [2, 3, 5]
+
+let count = 0
+for await (const batch of new Batches(100_000, 1000)) count += batch.length
+console.log(count) // 9592
+```
+
+JavaScript calls the method `next`, whatever its name in Blood. An instance is its own iterator and keeps one position, like a generator. Leaving a loop early keeps that position, so a second loop continues from there. Create another instance to start over. A `Result<Option<T>, str>` can report a failure, which throws from the loop and leaves the instance usable.
+
+Use `/// @js async iterator` on a [portable class](#run-class-methods-on-a-worker) to run each step on a worker and loop with `for await`. Wait for one step before you request the next. Node's `Readable.from()` also accepts the instance. Each step crosses into Blood once, so return a vector of several items when each one is cheap to compute.
+
+A synchronous iterator inherits from JavaScript's `Iterator`, with helpers such as `map`, `filter` and `take` where the runtime has them. Its declaration needs TypeScript 5.6 or later. Use `name=` to rename a method of your own that has the same name as a helper.
+
 ## Vite server imports
 
 Install Vite 8.4.6 or a compatible 8.x release. Use the plugin in a Node SSR project.

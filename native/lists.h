@@ -59,12 +59,6 @@ static bool bj_list_text(napi_env env, bj_list_writer *writer, bj_bytes text) {
     return bj_list_length(env, writer, text.len) && bj_list_append(env, writer, text.data, text.len);
 }
 
-static bool bj_builtin(napi_env env, const char *name, napi_value *ctor) {
-    napi_value global;
-    return bj_ok(env, napi_get_global(env, &global)) &&
-           bj_ok(env, napi_get_named_property(env, global, name, ctor));
-}
-
 // A Map, Set or Date has no enumerable keys, so reading one as an object would lose its contents.
 static bool bj_plain_object(napi_env env, napi_value value, const char *path) {
     napi_valuetype type;

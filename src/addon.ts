@@ -154,7 +154,12 @@ function renderFunction(
   const handles: string[] = []
   const offset = fn.member?.external && fn.member.kind === "method" ? 1 : 0
   const count = fn.params.length + offset
-  const checks = [`${async ? "bj_async_args" : "bj_args"}(env, info, ${count}, argv)`]
+  const iterator = fn.member?.iterator
+  const checks = [
+    iterator && !async
+      ? "bj_step_args(env, info, argv)"
+      : `${async ? "bj_async_args" : "bj_args"}(env, info, ${count}, argv)`,
+  ]
   const args: string[] = []
   const owner = fn.member?.owner
   const ctor = fn.member?.kind === "new"
@@ -407,6 +412,7 @@ function renderFunction(
     return value.optional ? `${ref}.missing ? bj_make_null(env) : ${result}` : result
   }
   let convert = output(fn.result, true)
+  if (iterator) convert = `bj_step_result(env, ${convert})`
   if (async && fn.member?.factory) {
     if (factory) {
       fields.push("napi_ref receiver;")
@@ -556,6 +562,10 @@ ${imports}
       : [],
   )
   const owners = classes(mod)
+  function iteration(owner: string) {
+    const step = mod.functions.find((fn) => fn.member?.owner === owner && fn.member.iterator)
+    return step ? `, .iterator = "${asyncNames.has(step.name) ? "asyncIterator" : "iterator"}"` : ""
+  }
   const objects = owners.map((owner) => {
     const ctor = mod.functions.findIndex(
       (f) => f.member?.owner === owner && f.member.kind === "new",
@@ -597,7 +607,7 @@ ${mod.references ? '#include "reference.h"' : ""}
 ${lists.size ? '#include "lists.h"' : ""}
 ${Array.from(lists, ([spec, name]) => `static const bj_list_spec ${name} = ${spec};`).join("\n")}
 ${owners.length ? '#include "class.h"' : ""}
-${mod.functions.flatMap(({ member }) => (member?.kind === "new" ? [`static const bj_class bj_type_${member.owner} = { .drop = bj_drop_${member.owner}, .external = ${!!member.external}, .factories = ${!member.external && mod.functions.some((f) => f.member?.owner === member.owner && f.member.factory)} };`] : [])).join("\n")}
+${mod.functions.flatMap(({ member }) => (member?.kind === "new" ? [`static const bj_class bj_type_${member.owner} = { .drop = bj_drop_${member.owner}, .external = ${!!member.external}, .factories = ${!member.external && mod.functions.some((f) => f.member?.owner === member.owner && f.member.factory)}${iteration(member.owner)} };`] : [])).join("\n")}
 ${asyncNames.size ? '#include "async.h"' : ""}
 ${Array.from(snapshots, (element) => `BJ_CAPTURE(${element}, ${numeric[element][0]})`).join("\n")}
 

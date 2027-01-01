@@ -449,3 +449,11 @@
 **Decision.** `/// @js const` above a `pub const` exports its value under the same name or an alias. Leave unmarked constants out so that existing packages keep their export lists. Compile each constant as a zero-argument binding and call it once per environment when the addon loads. Blood evaluates derived values and the existing result conversions apply. Define an enumerable, read-only property. Accept scalars, `str` and fieldless enums. Refuse arrays and records because every importer would share one mutable object. List the names in the package manifest so that loaders and combined packages can tell a constant from a function.
 
 **Verification.** Read each supported type in Node and WebAssembly, including 64-bit limits and text with an embedded NUL. Check loaders, source imports, Vite, a worker, combined packages, changed manifests, conflicting names and strict TypeScript.
+
+## D055. Make an instance its own iterator.
+
+**Problem.** Reading a sequence from Blood state needs a hand-written loop around a method that returns null at the end. It does not work with `for...of`, spread or streams.
+
+**Decision.** `/// @js iterator` marks a class method that takes only its receiver and returns `Option<T>`. Expose it as `next`, the name that Blood's own `std.Iter` uses, and let `.None` end the iteration. A class holds one position, so the instance is its own iterator like a JavaScript generator. Inherit from `Iterator.prototype` for a synchronous method. For a worker method define only `Symbol.asyncIterator`, because disposal inherited from the async prototype would leave the Blood state open. Define no `return()`, so that leaving a loop keeps the instance usable. Ignore the argument that `yield*` passes to a synchronous `next()`. Refuse external values, aliases, extra parameters and other methods with the name of an inherited helper.
+
+**Verification.** Loop, spread, delegate and destructure in Node, WebAssembly and Chrome. Check falsy items, early exits, declared errors, traps, disposal, overlapping worker steps, cancellation, Node streams, garbage collection during a loop and strict TypeScript with and without the helper library. Compare memory across millions of steps.

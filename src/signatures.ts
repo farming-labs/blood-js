@@ -3,6 +3,7 @@ import {
   requiresOwnerThread,
   isOpaque,
   isScalar,
+  iteratorNames,
   referenceNames,
   jsonVector,
   type RecordType,
@@ -142,6 +143,7 @@ type Settings = {
   alias?: string
   constant?: boolean
   access?: Member["access"]
+  iterator?: boolean
   async?: boolean
   awaited?: boolean
   tasks?: boolean
@@ -160,6 +162,12 @@ function sliceElement(type: BloodType) {
   if (typeof type !== "string" || !type.startsWith("[")) return
   const element = type.slice(1, -1)
   return isNumeric(element) ? element : undefined
+}
+
+function isOptional(type: BloodType) {
+  return typeof type === "string"
+    ? type.startsWith("Option<")
+    : type.kind === "option" || (type.kind === "list" && !!type.optional)
 }
 
 function annotation(source: string, start: number, fail: Fail) {
@@ -183,6 +191,7 @@ function annotation(source: string, start: number, fail: Fail) {
         else if (word === "eager" && !settings.eager) settings.eager = true
         else if (word === "tasks" && !settings.tasks) settings.tasks = true
         else if (word === "const" && !settings.constant) settings.constant = true
+        else if (word === "iterator" && !settings.iterator) settings.iterator = true
         else if ((word === "get" || word === "set") && !settings.access) settings.access = word
         else if (word.startsWith("name=") && !settings.alias && isExportName(word.slice(5)))
           settings.alias = word.slice(5)
@@ -198,7 +207,7 @@ function annotation(source: string, start: number, fail: Fail) {
         } else
           fail(
             begin,
-            "Use `/// @js async name=publicName` with a valid JS name. Use `await` for Promise callbacks, `async tasks` for parallel work, `types=` on generics, or `get` and `set` on properties. Specify each setting once.",
+            "Use `/// @js async name=publicName` with a valid JS name. Use `await` for Promise callbacks, `async tasks` for parallel work, `types=` on generics, `get` and `set` on properties, `iterator` on a class method or `const` on a constant. Specify each setting once.",
           )
       }
       if (settings.types) bindings.unshift(settings)
@@ -723,13 +732,18 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     return value
   }
 
-  function parseBinding(
-    docs: string[],
-    { alias, constant, access, async, awaited, tasks, externalBuffer, eager, types }: Settings,
-    before: number,
-  ) {
+  function parseBinding(docs: string[], settings: Settings, before: number) {
+    const { constant, access, iterator, async, awaited, tasks, externalBuffer, eager, types } =
+      settings
     const start = tokens[cursor]?.start ?? source.length
     const owner = name("function")
+    const misplaced = () =>
+      fail(
+        start,
+        "Use `@js iterator` on a class method that takes only its receiver and returns Option<T>. JavaScript always calls it `next`.",
+      )
+    if (iterator && (settings.alias || access)) misplaced()
+    const alias = iterator ? "next" : settings.alias
     if (tasks && !async)
       fail(start, "Use `@js async tasks` on a function that needs `std.tasks.Tasks`.")
     let id = owner
@@ -740,11 +754,14 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
       if (definitions.get(owner)?.kind !== "record" || !classNames.has(owner))
         error(`Declare a public struct and a ${owner}.new constructor before exporting a method.`)
       const prop = take("new") ? "new" : name("function")
+      if (prop === "new" && iterator) misplaced()
       if (prop === "new" && alias) fail(start, "Remove the alias from this constructor.")
       const key = alias ?? prop
       const external = externals.has(owner)
       if (external && access)
         fail(start, "Use a method for an external value. Remove the property accessor annotation.")
+      if (external && iterator)
+        fail(start, "An external value cannot be iterable. Remove `@js external` from its struct.")
       if (["prototype", "constructor", "dispose", "caller"].includes(key))
         error(`Rename the reserved class member '${key}'.`)
       member = {
@@ -754,6 +771,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         ...(external && { external }),
         ...(portable.has(owner) && { portable: true }),
         ...(access && { access }),
+        ...(iterator && { iterator }),
       }
       id += "." + prop
     } else if (classNames.has(alias ?? owner))
@@ -927,6 +945,7 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
         setters.set(publicName, start)
       }
     }
+    if (iterator && (member?.kind !== "method" || params.length || !isOptional(result))) misplaced()
     const externalElement = externalBuffer
       ? (vectorElement(result) ?? sliceElement(result))
       : undefined
@@ -960,6 +979,20 @@ export function parseModule(source: string, filename = "entry.blood"): BloodModu
     const setter = functions.find((fn) => fn.name === key && fn.member?.access === "set")!
     if (!getter || JSON.stringify(getter.result) !== JSON.stringify(setter.params[0]!.type))
       fail(start, `Define a getter for '${key}' with the same type as its setter.`)
+  }
+  for (const { member } of functions) {
+    if (!member?.iterator) continue
+    const clash = functions.find(
+      (fn) =>
+        fn.member?.owner === member.owner &&
+        fn.member.kind === "method" &&
+        iteratorNames.includes(fn.member.name),
+    )
+    if (clash)
+      fail(
+        definitions.get(member.owner)!.body.start,
+        `Rename '${clash.name}' with \`name=\`. JavaScript iterators already have this method.`,
+      )
   }
   for (const [id, start] of unions) named(id, start)
   const enums: EnumType[] = []

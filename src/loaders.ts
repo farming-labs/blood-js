@@ -225,7 +225,15 @@ function members(mod: BloodModule, owner: string) {
 }
 
 function memberResult(fn: BloodFunction) {
-  return fn.member?.factory ? fn.member.owner : declaration(fn.result)
+  const result = fn.member?.factory ? fn.member.owner : declaration(fn.result)
+  return fn.member?.iterator
+    ? `globalThis.IteratorResult<${iteratorItem(result)}, undefined>`
+    : result
+}
+
+// The type of an optional result always ends with null, which marks the end here.
+function iteratorItem(result: string) {
+  return result.replace(/ \| null$/, "")
 }
 
 function memberSignature(fn: BloodFunction, asyncNames?: ReadonlySet<string>) {
@@ -334,9 +342,18 @@ function declarations(mod: BloodModule, wasm = false, asyncNames?: ReadonlySet<s
       return [`${documentation(fn, "  ")}  static ${member.name}${memberSignature(fn, asyncNames)}`]
     })
     methods.push("  dispose(): void", "  [globalThis.Symbol.dispose](): void")
+    const step = group.find((fn) => fn.member!.iterator)
+    let base = ""
+    if (step && asyncNames?.has(step.name))
+      methods.push("  [globalThis.Symbol.asyncIterator](): this")
+    else if (step)
+      base = ` extends globalThis.IteratorObject<${iteratorItem(declaration(step.result))}, undefined, unknown>`
     types.set(
       owner,
-      `export ${wasm ? "interface" : "declare class"} ${owner} {\n${methods.join("\n")}\n}\n`,
+      wasm
+        ? `export interface ${owner}${base} {\n${methods.join("\n")}\n}\n`
+        : (base && `export interface ${owner}${base} {}\n`) +
+            `export declare class ${owner} {\n${methods.join("\n")}\n}\n`,
     )
   }
   const disposable = mod.functions.some((fn) => fn.member && !fn.member.external)

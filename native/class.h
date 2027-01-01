@@ -7,6 +7,7 @@ typedef struct {
     bool (*drop)(uint64_t);
     bool external;
     bool factories;
+    const char *iterator;
 } bj_class;
 
 typedef struct {
@@ -201,6 +202,43 @@ static napi_value bj_close(napi_env env, napi_callback_info info) {
     return bj_make_void(env);
 }
 
+// Delegating with yield* passes an argument to next(), so accept one and ignore it.
+static inline bool bj_step_args(napi_env env, napi_callback_info info, napi_value *argv) {
+    size_t count = 1;
+    return bj_ok(env, napi_get_cb_info(env, info, &count, argv, NULL, NULL));
+}
+
+// A null from the optional result ends the iteration.
+static inline napi_value bj_step_result(napi_env env, napi_value value) {
+    napi_valuetype type;
+    napi_value done;
+    if (!value || !bj_ok(env, napi_typeof(env, value, &type)) ||
+        !bj_ok(env, napi_get_boolean(env, type == napi_null, &done))) return NULL;
+    if (type == napi_null) value = bj_make_void(env);
+    return bj_group_result(env, false, 2, (const char *[]){"value", "done"}, (napi_value[]){value, done});
+}
+
+static napi_value bj_self(napi_env env, napi_callback_info info) {
+    napi_value receiver;
+    return bj_ok(env, napi_get_cb_info(env, info, NULL, NULL, &receiver, NULL)) ? receiver : NULL;
+}
+
+// An instance is its own iterator, like a JavaScript generator.
+static bool bj_define_iterator(napi_env env, napi_value cls, const char *name) {
+    napi_value symbol, object, iterator, inherit, chain[2];
+    napi_property_descriptor self = { .method = bj_self, .attributes = napi_default_method };
+    if (!bj_ok(env, napi_get_named_property(env, cls, "prototype", &chain[0])) ||
+        !bj_builtin(env, "Symbol", &symbol) ||
+        !bj_ok(env, napi_get_named_property(env, symbol, name, &self.name)) ||
+        !bj_ok(env, napi_define_properties(env, chain[0], 1, &self))) return false;
+    if (strcmp(name, "iterator") != 0) return true;
+    // Inherit helpers such as map and take.
+    return bj_builtin(env, "Object", &object) && bj_builtin(env, "Iterator", &iterator) &&
+           bj_ok(env, napi_get_named_property(env, object, "setPrototypeOf", &inherit)) &&
+           bj_ok(env, napi_get_named_property(env, iterator, "prototype", &chain[1])) &&
+           bj_ok(env, napi_call_function(env, object, inherit, 2, chain, NULL));
+}
+
 static bool bj_define_class(napi_env env, napi_value exports, const char *name, const bj_binding *binding,
                             napi_callback constructor, napi_property_descriptor *members, size_t count) {
     napi_value global, symbol, dispose, cls;
@@ -232,6 +270,7 @@ static bool bj_define_class(napi_env env, napi_value exports, const char *name, 
     members[count - 1].name = dispose;
     return bj_ok(env, napi_define_class(env, name, NAPI_AUTO_LENGTH, constructor, (void *)binding, count, members, &cls)) &&
            (!factory || bj_ok(env, napi_create_reference(env, cls, 1, &factory->constructor))) &&
+           (!type->iterator || bj_define_iterator(env, cls, type->iterator)) &&
            bj_ok(env, napi_set_named_property(env, exports, name, cls));
 }
 

@@ -142,6 +142,7 @@ export interface Member {
   portable?: boolean
   factory?: boolean
   access?: "get" | "set"
+  iterator?: boolean
 }
 
 export function requiresOwnerThread(member?: Member) {
@@ -333,6 +334,10 @@ export function direct(value: Shape): value is Leaf & { type: ScalarType } {
 export function scalarCType(type: ScalarType) {
   return type === "bool" ? "bool" : numeric[type][0]
 }
+
+// Methods that an iterable instance inherits from Iterator.prototype.
+export const iteratorNames =
+  "map filter take drop flatMap reduce toArray forEach some every find".split(" ")
 
 export const referenceNames = ["createReference", "getReference", "disposeReference"]
 
