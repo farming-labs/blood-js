@@ -3,6 +3,7 @@ import {
   canBorrowInputs,
   classes,
   constructorOf,
+  disposerOf,
   externalElements,
   snapshotElement,
   type Numeric,
@@ -743,10 +744,15 @@ ${imports}
       member?.kind === "new" ? [] : instancesOf(result).map((type) => type.name),
     ),
   )
-  const classTypes = owners.map(({ name, external }, index) => {
+  const classTypes = owners.map((type, index) => {
+    const { name, external } = type
     const step = mod.functions.find((fn) => fn.member?.owner === name && fn.member.iterator)
     const symbol = step && (asyncNames.has(step.name) ? "asyncIterator" : "iterator")
-    return `static const bj_class bj_type_${name} = { .open = bj_store_${name}, .drop = bj_drop_${name}, .external = ${!!external}, .factories = ${!external && returned.has(name)}, .index = ${index}${symbol ? `, .iterator = "${symbol}"` : ""} };`
+    const closing = disposerOf(mod, type)
+    const dispose = closing < 0 ? "" : "bj_callback_" + closing
+    const declared =
+      dispose && `static napi_value ${dispose}(napi_env env, napi_callback_info info);\n`
+    return `${declared}static const bj_class bj_type_${name} = { .open = bj_store_${name}, .drop = bj_drop_${name}${dispose && `, .dispose = ${dispose}`}, .external = ${!!external}, .factories = ${!external && returned.has(name)}, .index = ${index}${symbol ? `, .iterator = "${symbol}"` : ""} };`
   })
   const objects = owners.map((type) => {
     const { name: owner, external } = type
@@ -755,6 +761,8 @@ ${imports}
     const methods = mod.functions.flatMap(({ member }, i) => {
       if (!member || member.owner !== owner || member.kind === "new" || member.access === "set")
         return []
+      // The method for `dispose()` calls this one, unless the instance has ended already.
+      if (member.dispose) return []
       if (member.access === "get") {
         const setter = mod.functions.findIndex(
           (f) =>

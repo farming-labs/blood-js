@@ -1,0 +1,22 @@
+namespace lines
+
+/// Reads a text file line by line. The file stays open until `dispose()`.
+pub linear struct LineReader { priv lines: std.io.FdLineReader }
+
+pub fn LineReader.new(path: str) -> LineReader needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.Fs.open(path, .Read)?
+    LineReader { lines: std.io.FdLineReader.new(move file, path, .{}) }
+}
+
+/// @js iterator
+pub fn LineReader.read(mut reader: LineReader) -> Option<str>
+    needs { std.sys.Fs } fails { std.sys.IoError, std.io.TooLong, Malformed } {
+    reader.lines.next_line()?
+}
+
+/// Close the file.
+/// @js dispose
+pub fn LineReader.close(move reader: LineReader) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let LineReader { lines } = move reader
+    lines.close()?
+}

@@ -82,7 +82,7 @@ function unionKind({ named, fields }: TaggedType["variants"][number]): UnionKind
     return "object"
 }
 
-type Token = { text: string; start: number; end?: number; docs?: Token[] }
+type Token = { text: string; start: number; end?: number; docs?: Token[]; linear?: true }
 type Fail = (start: number, message: string) => never
 export interface SourceFile {
   filename: string
@@ -217,7 +217,18 @@ function scan(source: string, fail: Fail, comments: Token[] = []): Token[] {
   }
 
   scanCode()
-  return withoutAttributes(tokens)
+  return withoutModifiers(withoutAttributes(tokens))
+}
+
+// Everything after `pub` stands at the same place in a linear type as in any other.
+function withoutModifiers(tokens: Token[]) {
+  return tokens.flatMap((token, i) => {
+    const next = tokens[i + 1]?.text
+    if (token.text === "linear" && (next === "struct" || next === "enum")) return []
+    return tokens[i - 1]?.text === "linear" && /^(?:struct|enum)$/.test(token.text)
+      ? [{ ...token, linear: true as const }]
+      : [token]
+  })
 }
 
 // Only Blood reads an attribute, such as `@derive(Show)` or `@std.Json(omit_empty)`. Documentation
@@ -249,6 +260,7 @@ type Settings = {
   access?: Member["access"]
   iterator?: boolean
   chain?: boolean
+  dispose?: boolean
   async?: boolean
   awaited?: boolean
   tasks?: boolean
@@ -332,6 +344,7 @@ function annotation(comments: Token[], start: number, fail: Fail) {
       else if (word === "const" && !settings.constant) settings.constant = true
       else if (word === "iterator" && !settings.iterator) settings.iterator = true
       else if (word === "this" && !settings.chain) settings.chain = true
+      else if (word === "dispose" && !settings.dispose) settings.dispose = true
       else if ((word === "get" || word === "set") && !settings.access) settings.access = word
       else if (/^name=(?!_$)[A-Za-z_]\w*$/.test(word) && !settings.alias)
         settings.alias = word.slice(5)
@@ -344,7 +357,7 @@ function annotation(comments: Token[], start: number, fail: Fail) {
       } else
         fail(
           comment.start,
-          "Use `/// @js async name=publicName` with a valid JS name. Use `await` for Promise callbacks, `async tasks` for parallel work, `types=` on generics, `get` and `set` on properties, `iterator` or `this` on a class method or `const` on a constant. Specify each setting once.",
+          "Use `/// @js async name=publicName` with a valid JS name. Use `await` for Promise callbacks, `async tasks` for parallel work, `types=` on generics, `get` and `set` on properties, `iterator`, `this` or `dispose` on a class method or `const` on a constant. Specify each setting once.",
         )
     }
     if (settings.types) bindings.push(settings)
@@ -472,6 +485,8 @@ export function parseModule(
   const portable = new Set<string>()
   const transparent = new Map<string, number>()
   const classNames = new Set<string>()
+  // Blood gives each of these values one owner, which has to end it.
+  const linear = new Set<string>()
   // The other types with public functions. JavaScript finds these on an object.
   const grouped = new Set<string>()
   const unions = new Map<string, number>()
@@ -564,13 +579,15 @@ export function parseModule(
 
   // Read the settings of a type. Its fields wait until something uses the type.
   function declare(index: number) {
-    const [{ docs: above = [] }, { text: kind }, { text: word }, body] = tokens.slice(index) as [
+    const [{ docs: above = [] }, head, { text: word }, body] = tokens.slice(index) as [
       Token,
       Token,
       Token,
       Token,
     ]
+    const { text: kind } = head
     const id = namespace === home ? word : namespace + "." + word
+    if (head.linear) linear.add(id)
     for (const line of above) unused.delete(line.start)
     const lines = above.filter(directive)
     const words = lines.flatMap((line) => directive(line)!)
@@ -955,6 +972,11 @@ export function parseModule(
         start,
         `'${id}' is a class. Pass an instance as a parameter of its own, alone or in an Option. Only a result can contain instances.`,
       )
+    if (linear.has(id)) {
+      const own = definitions.get(id)!.kind === "record" && !id.includes(".")
+      const advice = own ? "Put `/// @js class` above this struct" : "Keep the value inside a class"
+      fail(start, `${advice}. JavaScript cannot copy the linear type '${id}'.`)
+    }
     if (errors.has(id) && !thrown)
       fail(
         start,
@@ -1551,6 +1573,21 @@ export function parseModule(
     })
   }
 
+  // The linear class inside a value that Blood can only give up as a whole.
+  function trapped(type: BloodType, seen = new Set<BloodType>()): string | undefined {
+    if (typeof type === "string" || seen.has(type)) return
+    seen.add(type)
+    const whole =
+      type.kind === "recursive" || (type.kind === "list" && !!(type.collection || type.size))
+    const names = whole ? instancesOf(type).map((part) => nameOf(part, true)) : []
+    return (
+      names.find((id) => linear.has(id)) ??
+      partsOf(type)
+        .map((part) => trapped(part, seen))
+        .find(Boolean)
+    )
+  }
+
   const setters = new Map<string, number>()
   const opening = tokens.findIndex(({ text }) => text === "namespace")
   while (cursor < tokens.length) {
@@ -1597,7 +1634,7 @@ export function parseModule(
   }
 
   function parseBinding(docs: string[], settings: Settings, before: number) {
-    const { constant, access, iterator, chain, async, awaited, tasks, types } = settings
+    const { constant, access, iterator, chain, dispose, async, awaited, tasks, types } = settings
     const { externalBuffer, eager, template, returns: resultText, inputs } = settings
     const start = tokens[cursor]?.start ?? source.length
     const owner = name("function")
@@ -1607,7 +1644,13 @@ export function parseModule(
         "Use `@js iterator` on a class method that takes only its receiver and returns Option<T>. JavaScript always calls it `next`.",
       )
     if (iterator && (settings.alias || access)) misplaced()
-    const alias = iterator ? "next" : settings.alias
+    const closing = () =>
+      fail(
+        start,
+        "Use `/// @js dispose` alone, once in a class, such as above `pub fn Log.close(move log: Log)`. The function can fail, but it takes nothing else, returns nothing and has no `requires`.",
+      )
+    if (dispose && Object.keys(settings).length > 1) closing()
+    const alias = iterator ? "next" : dispose ? "dispose" : settings.alias
     if (tasks && !async)
       fail(start, "Use `@js async tasks` on a function that needs `std.tasks.Tasks`.")
     let id = owner
@@ -1639,8 +1682,12 @@ export function parseModule(
             "An external value cannot be iterable. Remove `@js external` from its struct.",
           )
         const fixed = ["prototype", "constructor", "dispose", "caller"]
-        if (fixed.includes(key) || (key === "new" && prop !== "new"))
-          error(`Rename the reserved class member '${key}'.`)
+        if ((fixed.includes(key) && !dispose) || (key === "new" && prop !== "new"))
+          error(
+            key === "dispose"
+              ? "Put `/// @js dispose` above this function, or rename it. Every class has a `dispose` method."
+              : `Rename the reserved class member '${key}'.`,
+          )
         member = {
           owner: holder,
           name: key,
@@ -1650,6 +1697,7 @@ export function parseModule(
           ...(access && { access }),
           ...(iterator && { iterator }),
           ...(chain && { chain }),
+          ...(dispose && { dispose }),
         }
       } else if (!isExportName(holder))
         fail(
@@ -1669,6 +1717,7 @@ export function parseModule(
     const exported = publicName.split(".")[0]!
     if (references() && referenceNames.includes(exported))
       fail(start, `Rename '${exported}'. The JSReference binding already exports this function.`)
+    if (dispose && functions.some((fn) => fn.name === publicName)) closing()
     if (
       functions.some(
         (fn, i) =>
@@ -1836,6 +1885,12 @@ export function parseModule(
     }
     if (access && instancesOf(result).length)
       fail(start, "Return a new instance from a method instead of a property.")
+    const stuck = trapped(result)
+    if (stuck)
+      fail(
+        start,
+        `Return '${stuck}' in a Vec instead. Blood cannot take a linear value out of a map, an array with a fixed length or a type that contains itself.`,
+      )
     if (member?.move && (access || iterator || chain))
       fail(start, "Remove `move` from the receiver. JavaScript still needs it after this call.")
     if ((async || awaited) && requiresOwnerThread({ member, params, result }))
@@ -1930,6 +1985,8 @@ export function parseModule(
       error(
         `Expected a body for '${id}'. Remove '${peek() ?? ""}' or wrap it in a plain public function.`,
       )
+    if (dispose && !(member?.move && !params.length && result === "()" && !required.length))
+      closing()
     if (access) {
       if (member?.kind !== "method") fail(start, "Use get or set on an instance method.")
       if (access === "get" && (params.length || result === "()"))
@@ -2016,6 +2073,14 @@ export function parseModule(
       refuse(
         id,
         `Nothing creates '${id}'. Return ${id} from a public function or add a public ${id}.new constructor.`,
+      )
+    if (
+      linear.has(id) &&
+      !functions.some((fn) => fn.member?.dispose && nameOf(fn, true).startsWith(id + "."))
+    )
+      refuse(
+        id,
+        `Put \`/// @js dispose\` above the function that ends a '${id}', such as \`pub fn ${id}.close(move value: ${id})\`. Blood never drops a linear value on its own.`,
       )
   }
   inResult = true

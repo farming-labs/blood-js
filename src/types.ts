@@ -200,6 +200,8 @@ export interface Member {
   iterator?: boolean
   // JavaScript gets the instance back, so that it can chain calls.
   chain?: boolean
+  // Ends an instance, for `dispose()` and for the garbage collector.
+  dispose?: boolean
 }
 
 export function requiresOwnerThread({
@@ -211,7 +213,7 @@ export function requiresOwnerThread({
   params: Parameter[]
   result: BloodType
 }) {
-  if (member?.kind === "new" || member?.access) return true
+  if (member?.kind === "new" || member?.access || member?.dispose) return true
   if (member?.kind === "method" && !member.portable) return true
   return [result, ...params.map((p) => p.type)].some((type) =>
     instancesOf(type).some((part) => !part.portable),
@@ -855,4 +857,9 @@ export function classes(mod: BloodModule) {
 
 export function constructorOf(mod: BloodModule, { name }: ClassType) {
   return mod.functions.findIndex((fn) => fn.member?.owner === name && fn.member.kind === "new")
+}
+
+// The function that ends an instance, in a class that has one.
+export function disposerOf(mod: BloodModule, { name }: ClassType) {
+  return mod.functions.findIndex((fn) => fn.member?.owner === name && fn.member.dispose)
 }

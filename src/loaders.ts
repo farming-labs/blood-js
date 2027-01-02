@@ -16,6 +16,7 @@ import {
   classes,
   constantNames,
   constructorOf,
+  disposerOf,
   exportedNames,
   type BloodFunction,
   type BloodModule,
@@ -388,7 +389,7 @@ function functionDocs(fn: BloodFunction) {
   const notes: string[] = []
   if (fn.externalElement)
     notes.push("In Node, copy a nonempty result before transferring its backing store.")
-  if (fn.member?.move)
+  if (fn.member?.move && !fn.member.dispose)
     notes.push(`Disposes of ${fn.member.external ? "$handle" : "this instance"}.`)
   for (const { name, type, mutable } of fn.params) {
     const instance = typeof type === "object" && type.kind === "class" ? type : undefined
@@ -426,7 +427,13 @@ function resultType(fn: BloodFunction) {
 }
 
 function members(mod: BloodModule, owner: string) {
-  return mod.functions.filter((fn) => fn.member?.owner === owner)
+  return mod.functions.filter((fn) => fn.member?.owner === owner && !fn.member.dispose)
+}
+
+function disposal(mod: BloodModule, type: ClassType, indent: string) {
+  const fn = mod.functions[disposerOf(mod, type)]
+  const handle = type.external ? "$handle: " + type.name : ""
+  return `${fn ? documentation(fn, indent) : ""}${indent}dispose(${handle}): void`
 }
 
 function memberResult(fn: BloodFunction) {
@@ -448,19 +455,19 @@ function memberSignature(fn: BloodFunction, asyncNames?: ReadonlySet<string>) {
 }
 
 function externalFactory(
-  methods: BloodFunction[],
-  owner: string,
+  mod: BloodModule,
+  type: ClassType,
   indent: string,
   asyncNames?: ReadonlySet<string>,
 ) {
   const pad = indent + "  "
-  const fields = methods.map((fn) => {
+  const fields = members(mod, type.name).map((fn) => {
     const member = fn.member!
     const factory = member.kind === "new"
     const name = factory ? "" : member.name
     return `${documentation(fn, pad)}${pad}${name}${memberSignature(fn, asyncNames)}\n`
   })
-  return `{\n${fields.join("")}${pad}dispose($handle: ${owner}): void\n${indent}}\n`
+  return `{\n${fields.join("")}${disposal(mod, type, pad)}\n${indent}}\n`
 }
 
 function declarations(mod: BloodModule, wasm = false, asyncNames?: ReadonlySet<string>) {
@@ -579,7 +586,7 @@ function declarations(mod: BloodModule, wasm = false, asyncNames?: ReadonlySet<s
         `declare const ${brand}: unique symbol\n${typeComment(mod, type)}export interface ${owner} { readonly [${brand}]: true }\n` +
           (wasm
             ? ""
-            : `export declare const ${owner}: ${externalFactory(group, owner, "", asyncNames)}`),
+            : `export declare const ${owner}: ${externalFactory(mod, type, "", asyncNames)}`),
       )
       continue
     }
@@ -596,7 +603,7 @@ function declarations(mod: BloodModule, wasm = false, asyncNames?: ReadonlySet<s
       return [`${documentation(fn, "  ")}  static ${member.name}${memberSignature(fn, asyncNames)}`]
     })
     if (!wasm && constructorOf(mod, type) < 0) methods.unshift("  private constructor()")
-    methods.push("  dispose(): void", "  [globalThis.Symbol.dispose](): void")
+    methods.push(disposal(mod, type, "  "), "  [globalThis.Symbol.dispose](): void")
     const step = group.find((fn) => fn.member!.iterator)
     let base = ""
     if (step && asyncNames?.has(step.name))
@@ -627,7 +634,7 @@ export function renderDeclarations(
     const { name: owner } = type
     const group = members(mod, owner)
     const open = `${typeComment(mod, type, [], "  ")}  readonly ${owner}: `
-    if (type.external) return open + externalFactory(group, owner, "  ")
+    if (type.external) return open + externalFactory(mod, type, "  ")
     const statics = group.flatMap((fn) => {
       const member = fn.member!
       if (member.kind === "method") return []

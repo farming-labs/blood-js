@@ -240,7 +240,7 @@ test("names that JavaScript cannot declare still fail at their source line", () 
     [
       shelf + "pub fn Shelf.dispose(shelf: Shelf) { }",
       4,
-      "Rename the reserved class member 'dispose'.",
+      "Put `/// @js dispose` above this function, or rename it. Every class has a `dispose` method.",
     ],
     [
       "pub struct r#match { pub n: i32 }\npub fn f(m: r#match) { }",

@@ -4,6 +4,7 @@ import {
   canBorrowInputs,
   direct,
   classes,
+  disposerOf,
   externalElements,
   forwards,
   snapshotElement,
@@ -263,8 +264,7 @@ function wrapper(
   // Put back a state that the function owns but did not get.
   function restore(loan: Loan) {
     const { put } = storage(loan)
-    if (!loan.type.optional) return put(`.Some(move ${loan.item})`)
-    return `if ${loan.handle} != 0u64 { ${put("move " + loan.state)} }`
+    return put("move " + (loan.type.optional ? loan.state : `.Some(move ${loan.item})`))
   }
 
   // Take the state out of its store for the call. Put it back afterwards, unless the function owns it.
@@ -281,8 +281,7 @@ function wrapper(
     const lines = [
       `let ${state}: ${option} = ${own ? `if ${own} { ${take} } else { .None }` : take}`,
     ]
-    if (!type.move)
-      lines.push(`defer ${own ? `if ${own} { ${put("move " + state)} }` : put("move " + state)}`)
+    if (!type.move) lines.push(`defer ${put("move " + state)}`)
     // A store lends a state once, so a repeated instance shows the state that is already out.
     if (peers.length) {
       const known = peers.map((p) => `if ${handle} == ${p.handle} { ${p.state} } else `)
@@ -325,9 +324,10 @@ function wrapper(
       return `match ${source} { ${arms.join(", ")} }`
     }
     if (value.kind !== "leaf") {
-      return value.fields
-        .map((field) => emit(field.value, `${expression}.${field.name}`))
-        .join("\n")
+      // Blood takes a linear part only out of a variable, which the name in a pattern is not.
+      const whole = owning(value) ? local("whole") : expression
+      const parts = value.fields.map((field) => emit(field.value, `${whole}.${field.name}`))
+      return [...(owning(value) ? [`let ${whole} = ${source}`] : []), ...parts].join("\n")
     }
     if (value.type === "()") return expression
     const ctx = slot ?? context()
@@ -588,6 +588,17 @@ export function renderBridge(
       !wasm && !canBorrowInputs(bound, async) ? snapshots : undefined,
     )
   })
+  // Nobody can handle a failure here. The garbage collector or the end of the environment asks for it.
+  function close(type: ClassType, ended: string) {
+    const fn = mod.functions[disposerOf(mod, type)]
+    if (!fn) return `let _ = ${ended}`
+    let call = `${namespace}.${nameOf(fn, true)}(move state)`
+    if (fn.error === "fails") call += " catch { _ => () }"
+    else if (fn.error) call = `match ${call} { .Ok(_) => {}, .Err(_) => {} }`
+    if (fn.needs)
+      call = `provide { ${fn.needs.map((name) => services[name].layer).join(", ")} } { ${call} }`
+    return `let states = ${ended}\n    for state in move states { ${call} }`
+  }
   const symbols = mod.functions.map((_, i) => `bj_fn_${i}`)
   const sections = [`namespace ${namespace}.blood_js_bridge`]
   if (shared) {
@@ -603,6 +614,7 @@ export function renderBridge(
     const key = keyOf(nameOf(type, true))
     const create = type.portable && !wasm ? "try_box_new_shared" : "try_box_new"
     const drop = `blood_js_drop<${state}>(store, ${key}, id)`
+    const ended = shared ? `provide { BloodJsThread } { ${drop} }` : drop
     symbols.push("bj_store_" + type.name, "bj_drop_" + type.name)
     sections.push(
       `priv const ${key}: std.hot.BoxKey<BloodJsStore<${state}>> = std.hot.box_key<BloodJsStore<${state}>>()`,
@@ -612,13 +624,18 @@ pub fn store_${type.name}() -> u64 {
     let store = BloodJsStore<${state}> { slots: Vec.new<BloodJsSlot<${state}>>(), free: 0u64, used: 0u64 }
     match move std.hot.${create}<BloodJsStore<${state}>>(move store) {
         .Ok(handle) => handle,
-        .Err(_) => 0u64,
+        .Err(unused) => {
+            let BloodJsStore { slots, free: _, used: _ } = move unused
+            blood_js_empty<BloodJsSlot<${state}>>(move slots)
+            0u64
+        },
     }
 }
 
 @export("bj_drop_${type.name}")
 pub fn drop_${type.name}(store: u64, id: u64) -> bool {
-    ${shared ? `provide { BloodJsThread } { ${drop} }` : drop}
+    ${close(type, ended)}
+    true
 }`)
   }
   for (const type of rules(mod)) {

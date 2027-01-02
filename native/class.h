@@ -6,8 +6,10 @@
 typedef struct {
     // Creates a store for the state of every instance.
     uint64_t (*open)(void);
-    // Drops one state, or the whole store if the handle is zero.
+    // Ends one state, or the whole store if the handle is zero.
     bool (*drop)(uint64_t store, uint64_t handle);
+    // Ends an instance and reports a failure, in a class with a function for it.
+    napi_callback dispose;
     bool external;
     bool factories;
     uint32_t index;
@@ -312,6 +314,7 @@ static inline bool bj_read_instance(napi_env env, napi_value value, const char *
 static napi_value bj_close(napi_env env, napi_callback_info info) {
     bj_instance *instance = bj_receiver(env, info, true);
     if (!instance || !bj_idle(env, instance)) return NULL;
+    if (instance->handle && instance->type->dispose) return instance->type->dispose(env, info);
     if (!bj_retire(instance)) {
         napi_throw_error(env, "ERR_BLOOD_DISPOSE", "Blood could not release the instance.");
         return NULL;

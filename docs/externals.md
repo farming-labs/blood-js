@@ -47,6 +47,6 @@ In TypeScript, `Counter` also names the handle type. Only a handle of that type 
 
 - Keep the handle in its originating addon environment or WebAssembly instance. An object shaped like a handle, another factory's handle or a handle from another instance raises `ERR_BLOOD_RECEIVER` from a method and `ERR_INVALID_ARG_TYPE` as any other argument. Create a separate value in each worker.
 - Treat a native external as opaque. Pass it to its factory's operations. Never use it as an object prototype. On Node 24, `Object.create(handle)` can terminate the process before any addon code runs.
-- Call `Counter.dispose(counter)` to drop the Blood value immediately. Calling it again is safe. Other operations on a disposed handle raise `ERR_BLOOD_DISPOSED`. A finalizer handles values left to garbage collection.
+- Call `Counter.dispose(counter)` to drop the Blood value immediately, and to [close what it holds](usage.md#close-a-resource). Calling it again is safe. Other operations on a disposed handle raise `ERR_BLOOD_DISPOSED`. A finalizer handles values left to garbage collection.
 - A callback cannot reenter or dispose the same handle while its method is running. Both attempts raise `ERR_BLOOD_BUSY`. A native trap closes [every handle of the call](usage.md#keep-state-in-blood). The WebAssembly runtime closes the instance after a trap.
 - A `JSReference` can retain a handle by identity. Disposing the reference releases its ownership of the handle. Disposing the Blood value invalidates every alias of the handle.

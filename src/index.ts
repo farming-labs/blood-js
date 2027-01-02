@@ -115,7 +115,7 @@ function readEntry(options: TypeOptions) {
     )
       throw new BuildError(
         "ERR_BLOOD_ASYNC",
-        `Keep '${name}' synchronous. A worker can only run methods and functions whose classes are all portable.`,
+        `Keep '${name}' synchronous. A worker runs functions and methods whose classes are all portable, but no constructor, property or \`dispose\`.`,
       )
     if (mod.functions.some((fn) => fn.name === name && fn.params.some((p) => p.mutable)))
       throw new BuildError(

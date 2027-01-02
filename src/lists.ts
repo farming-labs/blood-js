@@ -330,7 +330,9 @@ export function listHelper(
       }
       lines.push("}")
     } else if (v.kind !== "leaf") {
-      for (const field of v.fields) write(field.value, expr + "." + field.name, depth + 1)
+      // Blood takes a linear part only out of a variable, which the name in a pattern is not.
+      const whole = owning(v) ? bind(source) : expr
+      for (const field of v.fields) write(field.value, whole + "." + field.name, depth + 1)
     } else if (v.optional) {
       const some = local()
       lines.push(`if ${source} is .Some(${some}) {`, `${bytes}.push_byte(1u8)`)

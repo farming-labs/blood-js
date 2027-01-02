@@ -81,6 +81,15 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
       .replace(/^(\/\/\/ @js camelCase\n)?namespace \w+\s*/, "")
       .replace("@js async iterator", "@js iterator"),
   )
+  // The example for this needs a file, which a page cannot open.
+  examples.push(`
+pub linear struct Door { priv name: str }
+pub fn Door.new(name: str) -> Door { Door { name: name.clone() } }
+/// @js dispose
+pub fn Door.shut(move door: Door) -> Result<(), str> {
+    let Door { name } = move door
+    .Err("The $name sticks.")
+}`)
   writeFileSync(entry, "/// @js camelCase\nnamespace bindings\n" + examples.join("\n"))
   const page = await loadPage(t, entry)
   const result = await page.evaluate(async () => {
@@ -175,6 +184,15 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
           return [...titles, song.title, songs.length, error.code]
         }
       })(),
+      door: (() => {
+        const door = new api.Door("gate")
+        try {
+          door.dispose()
+        } catch (error) {
+          door.dispose()
+          return error.message
+        }
+      })(),
       ledger: (() => {
         const ledger = new api.Ledger()
         ledger.add(["tea", "bread"], (thing) => BigInt(thing.length))
@@ -243,6 +261,7 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
     signing: [64, true, ["139e", "3940", "e64b", "5491"]],
     orders: [5n],
     playlist: ["a", "b", "c", "a", 3, "ERR_BLOOD_DISPOSED"],
+    door: "The gate sticks.",
     ledger: ["RangeError", "No price.", ["No price."], 10n],
     nullable: ["Guest", { name: "Ada", level: "Writer" }],
     union: [false, 0, "ሰላም"],

@@ -108,7 +108,7 @@ console.log(router.find("/api/users")) // api.internal
 console.log(router.delete("/api/"), router.find("/api/users")) // true web.internal
 ```
 
-A function, a constant or a parameter needs a name that JavaScript can declare, so `default` or `return` stops the build there. Use `/// @js name=` to give a function or a constant another name. A public type cannot start with `r#`. The names `then`, `constructor`, `prototype`, `caller` and `dispose` do not work for a method.
+A function, a constant or a parameter needs a name that JavaScript can declare, so `default` or `return` stops the build there. Use `/// @js name=` to give a function or a constant another name. A public type cannot start with `r#`. The names `then`, `constructor`, `prototype` and `caller` do not work for a method. `dispose` is the name of [the one that ends an instance](#close-a-resource).
 
 ### Use camelCase for a whole file
 
@@ -1037,6 +1037,7 @@ A file on its own needs nothing else. A [package](projects.md#resolution-and-per
 - A call occupies its thread while it reads, sleeps or waits. Use `@js async` for everything that can take long, so that JavaScript keeps running.
 - `std.sys.Stdio` uses the streams of the process. Its output does not pass through `process.stdout`.
 - A failure has [the code that Node gives it](#give-each-failure-a-code).
+- Keep an open file or socket between calls in [a class that closes it](#close-a-resource).
 - Provide your own services inside the function. Their layers can use the services from this table.
 - Node handles the signals of the process, so the builder refuses `std.sys.Signals`.
 - WebAssembly has none of these services, and `buildWasm` refuses such a function.
@@ -1194,7 +1195,7 @@ console.log(`${table}`)
 
 The method can still fail with a `Result<(), str>` or a `fails` error, which ends the chain. On a worker, its Promise resolves with the instance. TypeScript declares the result as `this`, so a subclass keeps its own methods.
 
-Use `dispose()` or a `using` declaration where supported. Repeated disposal is safe. A later method call throws `ERR_BLOOD_DISPOSED`. Garbage collection is a backup for unreferenced instances. Only memory limits how many instances can exist at once.
+Use `dispose()` or a `using` declaration where supported. It can also [close a file](#close-a-resource) that the instance holds. Repeated disposal is safe. A later method call throws `ERR_BLOOD_DISPOSED`. Garbage collection is a backup for unreferenced instances. Only memory limits how many instances can exist at once.
 
 A native call that traps or lets a JavaScript exception escape closes its receiver and every instance among its arguments. Catch the original error and construct new ones. Blood cannot free the interrupted state, so that memory stays in use until the process exits. Declare a `Result` or `fails` error for a failure you expect, which leaves each instance usable. A WebAssembly trap closes the entire WebAssembly instance.
 
@@ -1221,6 +1222,35 @@ console.log(other.titles) // throws ERR_BLOOD_DISPOSED
 ```
 
 This works for a receiver, a parameter and an `Option` of a class. The call rejects an instance that another argument already uses. A wrong argument, a broken [condition](#check-the-conditions-of-a-call) or an already aborted signal leaves the instance usable, because the function never ran. An error from the function does not. The declarations say which calls dispose of an instance. A property, an iterator and a method with `@js this` need the instance afterwards, so the build refuses `move` there.
+
+### Close a resource
+
+Blood never drops a `linear` value on its own, because it stands for something that has to end, such as the open file in a `std.os.Fd`. Keep one in a `pub linear struct`, and put `/// @js dispose` above the function that ends it. The [example](../examples/lines.blood) reads a text file line by line.
+
+```blood
+pub linear struct LineReader { priv lines: std.io.FdLineReader }
+
+/// Close the file.
+/// @js dispose
+pub fn LineReader.close(move reader: LineReader) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let LineReader { lines } = move reader
+    lines.close()?
+}
+```
+
+```js
+import { LineReader } from "./examples/lines.blood"
+
+using reader = new LineReader("LICENSE")
+console.log(reader.next().value) // MIT License
+console.log([...reader].length) // 20
+```
+
+`dispose()` and `using` call this function, whatever its name in Blood. It takes only the instance, returns nothing and can fail with a `fails` clause or a `Result<(), E>`. `dispose()` throws that error, and the instance has ended all the same. An ordinary struct can have such a function too.
+
+End each instance yourself. The garbage collector and the end of a thread or process also call the function, but late, and nobody sees its error. Nothing calls it after a crash or after `process.exit()` on the main thread. A trap, or an exception from a callback without [`fails E`](#let-a-callback-throw), loses the resource along with the state, so it stays open until the process exits.
+
+Other functions can take and return these instances like any others, also [on a worker](#run-class-methods-on-a-worker). Only a map, an array of a fixed length and a type that contains itself cannot hold one, because Blood cannot take a linear value out of them. Return a `Vec` instead.
 
 ### Run class methods on a worker
 

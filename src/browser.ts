@@ -1124,8 +1124,14 @@ export async function instantiateModule(
       })
     const store = stores.get(owner)!
     const drop = `bj_drop_${owner}` as const
+    const closing = functions.findIndex((fn) => fn.member?.owner === owner && fn.member.dispose)
     const finalizers = new FinalizationRegistry<bigint>((handle) => {
-      runtime?.[drop]!(store, handle)
+      try {
+        runtime?.[drop]!(store, handle)
+      } catch {
+        // The function that ends an instance trapped. Nobody can catch that here.
+        runtime = undefined
+      }
     })
     const handles = new WeakMap<object, bigint>()
     function receiver(instance: object) {
@@ -1183,7 +1189,8 @@ export async function instantiateModule(
         idle(this)
         if (!handle) return
         if (callbacks) throw new Error("Do not dispose an instance during a WebAssembly callback.")
-        retire(this)
+        if (closing < 0) retire(this)
+        else calls[closing]!({ instance: this, handle })
       }
       [Symbol.dispose]() {
         this.dispose()
@@ -1203,7 +1210,7 @@ export async function instantiateModule(
       Object.defineProperty(factory, "dispose", { value: explicit(BloodClass.prototype.dispose) })
     Object.defineProperty(factory, "name", { value: owner })
     for (const [i, method] of functions.entries()) {
-      if (method.member?.owner !== owner || method.member.kind === "new") continue
+      if (method.member?.owner !== owner || method.member.kind === "new" || i === closing) continue
       const isStatic = method.member.kind === "static"
       const call = calls[i]!
       const invoke = isStatic
