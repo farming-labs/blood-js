@@ -165,7 +165,15 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
         const song = { title: "a", seconds: 1 }
         const list = new api.Playlist([song])
         list.add(api.Song.rename(song, "b"))
-        return [...list.titles, song.title]
+        const more = new api.Playlist([{ title: "c", seconds: 2 }])
+        list.append(more)
+        const titles = list.titles
+        const songs = list.finish()
+        try {
+          more.finish()
+        } catch (error) {
+          return [...titles, song.title, songs.length, error.code]
+        }
       })(),
       ledger: (() => {
         const ledger = new api.Ledger()
@@ -234,7 +242,7 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
     causes: { message: "a", cause: { message: "b", cause: null } },
     signing: [64, true, ["139e", "3940", "e64b", "5491"]],
     orders: [5n],
-    playlist: ["a", "b", "a"],
+    playlist: ["a", "b", "c", "a", 3, "ERR_BLOOD_DISPOSED"],
     ledger: ["RangeError", "No price.", ["No price."], 10n],
     nullable: ["Guest", { name: "Ada", level: "Writer" }],
     union: [false, 0, "ሰላም"],

@@ -15,6 +15,14 @@ pub fn Playlist.read_titles(list: Playlist) -> Vec<str> {
     [song.title.clone() for song in list.songs]
 }
 
+/// Add the songs of another playlist without a copy.
+pub fn Playlist.append(mut list: Playlist, move other: Playlist) {
+    for song in move other.songs { list.songs.push(move song) }
+}
+
+/// Return all songs.
+pub fn Playlist.finish(move list: Playlist) -> Vec<Song> { list.songs }
+
 /// Return a song with another title.
 pub fn Song.rename(move song: Song, move title: str) -> Song {
     song.title = move title

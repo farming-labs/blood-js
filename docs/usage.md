@@ -374,7 +374,7 @@ console.log(list.titles) // ["Tizita", "Tizita (live)"]
 console.log(song.title) // "Tizita"
 ```
 
-JavaScript passes the same values as without `move` and keeps its own. A slice such as `[u8]`, a callback and an [instance](#keep-state-in-blood) stay with JavaScript, so the build refuses `move` there. A callback can also own the values that it gets, as in `next: (move Song) -> ()`.
+JavaScript passes the same values as without `move` and keeps its own. A slice such as `[u8]` and a callback stay with JavaScript, so the build refuses `move` there. An instance of a class [ends with the call](#give-an-instance-to-blood). A callback can also own the values that it gets, as in `next: (move Song) -> ()`.
 
 ### Check a number with a rule
 
@@ -1197,6 +1197,30 @@ The method can still fail with a `Result<(), str>` or a `fails` error, which end
 Use `dispose()` or a `using` declaration where supported. Repeated disposal is safe. A later method call throws `ERR_BLOOD_DISPOSED`. Garbage collection is a backup for unreferenced instances. Only memory limits how many instances can exist at once.
 
 A native call that traps or lets a JavaScript exception escape closes its receiver and every instance among its arguments. Catch the original error and construct new ones. Blood cannot free the interrupted state, so that memory stays in use until the process exits. Declare a `Result` or `fails` error for a failure you expect, which leaves each instance usable. A WebAssembly trap closes the entire WebAssembly instance.
+
+### Give an instance to Blood
+
+Put `move` in front of an instance if the function needs its state for good. The call then disposes of the instance. The [example](../examples/playlist.blood) joins two playlists without a copy of their songs.
+
+```blood
+pub fn Playlist.append(mut list: Playlist, move other: Playlist) {
+    for song in move other.songs { list.songs.push(move song) }
+}
+
+pub fn Playlist.finish(move list: Playlist) -> Vec<Song> { list.songs }
+```
+
+```js
+import { Playlist } from "./examples/playlist.blood"
+
+const list = new Playlist([{ title: "Tizita", seconds: 254 }])
+const other = new Playlist([{ title: "Ambassel", seconds: 301 }])
+list.append(other)
+console.log(list.finish().length) // 2
+console.log(other.titles) // throws ERR_BLOOD_DISPOSED
+```
+
+This works for a receiver, a parameter and an `Option` of a class. The call rejects an instance that another argument already uses. A wrong argument, a broken [condition](#check-the-conditions-of-a-call) or an already aborted signal leaves the instance usable, because the function never ran. An error from the function does not. The declarations say which calls dispose of an instance. A property, an iterator and a method with `@js this` need the instance afterwards, so the build refuses `move` there.
 
 ### Run class methods on a worker
 

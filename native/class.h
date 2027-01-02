@@ -98,10 +98,13 @@ static void bj_finalize(napi_env env, void *data, void *hint) {
     free(instance);
 }
 
+// What a call does with an instance. After a move, the state belongs to the function.
+typedef enum { BJ_READ, BJ_CHANGE, BJ_MOVE } bj_use;
+
 // An instance that a call uses. Each call lists an instance once, and an empty entry ends the list.
 typedef struct {
     bj_instance *instance;
-    bool exclusive;
+    bj_use use;
     bool retired;
 } bj_hold;
 
@@ -111,22 +114,29 @@ static bool bj_idle(napi_env env, const bj_instance *instance) {
     return false;
 }
 
-static bool bj_hold_instance(napi_env env, bj_instance *instance, bool exclusive, bj_hold *held) {
+static bool bj_hold_instance(napi_env env, bj_instance *instance, bj_use use, bj_hold *held) {
     if (!instance->handle) {
         napi_throw_error(env, "ERR_BLOOD_DISPOSED", "This instance is disposed. Create a new instance.");
         return false;
     }
     if (!bj_idle(env, instance)) return false;
     while (held->instance) held++;
-    *held = (bj_hold){ .instance = instance, .exclusive = exclusive };
+    *held = (bj_hold){ .instance = instance, .use = use };
     instance->busy = true;
     return true;
 }
 
-// A trap loses the state of each instance, because Blood had moved it into the call.
-static inline void bj_retire_held(bj_hold *held) {
+// A trap loses the state of each instance, because Blood had moved it into the call. Any other call
+// only retires those that it has moved.
+static inline void bj_retire_held(bj_hold *held, bj_use least) {
     for (; held && held->instance; held++)
-        held->retired = held->instance->type->drop(held->instance->store, held->instance->handle);
+        if (held->use >= least)
+            held->retired = held->instance->type->drop(held->instance->store, held->instance->handle);
+}
+
+// The function did not run, so JavaScript keeps its instances.
+static inline void bj_keep_held(bj_hold *held) {
+    for (; held->instance; held++) held->use = BJ_READ;
 }
 
 static inline void bj_finish(bj_hold *held) {
@@ -279,22 +289,22 @@ static bj_instance *bj_receiver(napi_env env, napi_callback_info info, bool clos
     return instance;
 }
 
-static inline bool bj_hold_receiver(napi_env env, napi_callback_info info, bool exclusive, bj_hold *held) {
+static inline bool bj_hold_receiver(napi_env env, napi_callback_info info, bj_use use, bj_hold *held) {
     bj_instance *instance = bj_receiver(env, info, false);
-    return instance && bj_hold_instance(env, instance, exclusive, held);
+    return instance && bj_hold_instance(env, instance, use, held);
 }
 
 // Parameters that only read a class can name the same instance.
 static inline bool bj_read_instance(napi_env env, napi_value value, const char *name, const char *expected,
-                                    const bj_class *type, bool exclusive, bj_hold *held, uint64_t *out) {
+                                    const bj_class *type, bj_use use, bj_hold *held, uint64_t *out) {
     bj_instance *instance;
     if (!bj_unwrap(env, value, false, type, &instance)) return false;
     if (!instance) return bj_invalid(env, name, expected, false);
     const bj_hold *known = held;
     while (known->instance && known->instance != instance) known++;
-    if (known->instance && (exclusive || known->exclusive))
+    if (known->instance && (use != BJ_READ || known->use != BJ_READ))
         return bj_invalid(env, name, "a separate instance", false);
-    if (!known->instance && !bj_hold_instance(env, instance, exclusive, held)) return false;
+    if (!known->instance && !bj_hold_instance(env, instance, use, held)) return false;
     *out = instance->handle;
     return true;
 }

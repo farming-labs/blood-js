@@ -388,9 +388,13 @@ function functionDocs(fn: BloodFunction) {
   const notes: string[] = []
   if (fn.externalElement)
     notes.push("In Node, copy a nonempty result before transferring its backing store.")
-  for (const { name, type, mutable } of fn.params)
-    if (mutable || (typeof type === "object" && type.kind === "class" && type.mutable))
-      notes.push(`Mutates ${name} in place.`)
+  if (fn.member?.move)
+    notes.push(`Disposes of ${fn.member.external ? "$handle" : "this instance"}.`)
+  for (const { name, type, mutable } of fn.params) {
+    const instance = typeof type === "object" && type.kind === "class" ? type : undefined
+    if (mutable || instance?.mutable) notes.push(`Mutates ${name} in place.`)
+    if (instance?.move) notes.push(`Disposes of ${name}.`)
+  }
   for (const condition of fn.requires ?? []) notes.push(`Requires \`${condition}\`.`)
   const docs = insertBeforeTags(fn.docs ?? [], notes)
   if (!docs.some((line) => /^@throws\b/.test(line)))

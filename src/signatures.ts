@@ -1696,12 +1696,14 @@ export function parseModule(
     const readable: string[] = []
     if (member?.kind === "static") {
       const save = cursor
+      const move = take("move")
       const mutable = take("mut")
       cursor++
-      if (take(":") && lookup(typeName()) === owner) {
+      if (!(move && mutable) && take(":") && lookup(typeName()) === owner) {
         member.kind = "method"
         member.mutable = mutable
-        const { start } = tokens[save + Number(mutable)]!
+        if (move) member.move = true
+        const { start } = tokens[save + Number(move || mutable)]!
         readable.push(source.slice(start, tokens[cursor - 1]!.end))
         if (peek() !== ")") expect(",")
       } else cursor = save
@@ -1761,6 +1763,8 @@ export function parseModule(
           ...(awaited && { awaited }),
         }
       }
+      const kept: ClassType | undefined =
+        move && typeof input === "object" && input.kind === "class" ? { ...input, move } : undefined
       const instance =
         typeof input === "object" && input.kind === "class" && !input.optional ? input : undefined
       if (mutable && !instance && !(typeof input === "string" && input.startsWith("[")))
@@ -1774,17 +1778,8 @@ export function parseModule(
           paramStart,
           `Use \`move ${word}: Vec<${element}>\`. Blood only borrows a [${element}].`,
         )
-      if (
-        move &&
-        typeof input === "object" &&
-        (input.kind === "class" || input.kind === "callback")
-      )
-        fail(
-          paramStart,
-          input.kind === "class"
-            ? `Remove \`move\`. JavaScript can still use this ${nameOf(input, true)} after the call.`
-            : "Remove `move`. Blood can only borrow a callback.",
-        )
+      if (move && typeof input === "object" && input.kind === "callback")
+        fail(paramStart, "Remove `move`. Blood can only borrow a callback.")
       const typeText = source.slice(typeStart, tokens[cursor - 1]!.end)
       if (typeof input !== "object" || input.kind !== "callback")
         readable.push(source.slice(paramStart, tokens[cursor - 1]!.end))
@@ -1796,7 +1791,7 @@ export function parseModule(
         )
       params.push({
         name: param,
-        type: instance && mutable ? { ...instance, mutable } : input,
+        type: kept ?? (instance && mutable ? { ...instance, mutable } : input),
         ...(move && { move }),
         ...(mutable && !instance && { mutable }),
         ...(missing && { fallback: true }),
@@ -1841,6 +1836,8 @@ export function parseModule(
     }
     if (access && instancesOf(result).length)
       fail(start, "Return a new instance from a method instead of a property.")
+    if (member?.move && (access || iterator || chain))
+      fail(start, "Remove `move` from the receiver. JavaScript still needs it after this call.")
     if ((async || awaited) && requiresOwnerThread({ member, params, result }))
       fail(
         start,

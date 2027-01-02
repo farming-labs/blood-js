@@ -47,12 +47,6 @@ test("only an argument that Blood borrows cannot move", () => {
     ["fn f(pair: (move str, u32)) { }", inside],
     ["fn f(step: ((move str, u32)) -> ()) { }", inside],
     ["fn f() -> (move str, u32) { }", inside],
-    ...["Counter", "Option<Counter>"].map((type) => [
-      `struct Counter { priv n: u32 }
-pub fn Counter.new() -> Counter { }
-pub fn f(move counter: ${type}) { }`,
-      "Remove `move`. JavaScript can still use this Counter after the call.",
-    ]),
   ])
     assert.throws(
       () => parseModule(`namespace moves\npub ${declaration}`),

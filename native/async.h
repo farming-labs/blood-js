@@ -43,10 +43,10 @@ static void bj_execute(napi_env env, void *data) {
             task->trap = malloc(size);
             if (task->trap) memcpy(task->trap, msg, size);
         }
-#ifdef BLOOD_JS_CLASS_H
-        bj_retire_held(task->held);
-#endif
     }
+#ifdef BLOOD_JS_CLASS_H
+    bj_retire_held(task->held, task->trapped ? BJ_READ : BJ_MOVE);
+#endif
 }
 
 static void bj_dispose(napi_env env, bj_task *task) {

@@ -232,9 +232,10 @@ function wrapper(
   }
   const loans: Loan[] = []
   function borrow(type: ClassType) {
-    const peers = type.mutable
+    const own = ({ type }: { type: ClassType }) => type.mutable || type.move
+    const peers = own({ type })
       ? []
-      : loans.filter((l) => l.type.name === type.name && !l.type.mutable)
+      : loans.filter((loan) => loan.type.name === type.name && !own(loan))
     const state = local("state")
     const loan: Loan = {
       type,
@@ -249,26 +250,39 @@ function wrapper(
     return type.optional ? loan.shown : (type.mutable ? "mut " : "") + loan.item
   }
 
-  // Take the state out of its store for the call and put it back afterwards.
+  function storage({ type, handle }: Loan) {
+    const source = path(type.name)
+    const place = `${stores.get(type.name)}, ${keyOf(type.name)}, ${handle}`
+    return {
+      option: `Option<${source}>`,
+      take: `blood_js_take<${source}>(${place})`,
+      put: (value: string) => `blood_js_put<${source}>(${place}, ${value})`,
+    }
+  }
+
+  // Put back a state that the function owns but did not get.
+  function restore(loan: Loan) {
+    const { put } = storage(loan)
+    if (!loan.type.optional) return put(`.Some(move ${loan.item})`)
+    return `if ${loan.handle} != 0u64 { ${put("move " + loan.state)} }`
+  }
+
+  // Take the state out of its store for the call. Put it back afterwards, unless the function owns it.
   function lend(loan: Loan, body: string, otherwise: string) {
     const { type, handle, state, shown, item, peers } = loan
-    const source = path(type.name)
-    const option = `Option<${source}>`
-    const place = `${stores.get(type.name)}, ${keyOf(type.name)}, ${handle}`
-    const take = `blood_js_take<${source}>(${place})`
-    const put = (value: string) => `blood_js_put<${source}>(${place}, ${value})`
+    const { option, take, put } = storage(loan)
     if (!type.optional && !peers.length && !loans.some((l) => l.peers.includes(loan)))
       return `if ${take} is .Some(${item}) {
-    defer ${put(`.Some(move ${item})`)}
-    ${body}
+    ${type.move ? "" : `defer ${put(`.Some(move ${item})`)}\n    `}${body}
 } else ${otherwise}`
     const own = [...(type.optional ? ["0u64"] : []), ...peers.map((p) => p.handle)]
       .map((other) => `${handle} != ${other}`)
       .join(" && ")
     const lines = [
       `let ${state}: ${option} = ${own ? `if ${own} { ${take} } else { .None }` : take}`,
-      `defer ${own ? `if ${own} { ${put("move " + state)} }` : put("move " + state)}`,
     ]
+    if (!type.move)
+      lines.push(`defer ${own ? `if ${own} { ${put("move " + state)} }` : put("move " + state)}`)
     // A store lends a state once, so a repeated instance shows the state that is already out.
     if (peers.length) {
       const known = peers.map((p) => `if ${handle} == ${p.handle} { ${p.state} } else `)
@@ -396,9 +410,11 @@ function wrapper(
       kind: "class",
       name: source.split(".")[0]!,
       mutable: !!member.mutable,
+      move: !!member.move,
     }
-    args.push(borrow(type))
-    readable.push(args[0]!)
+    const receiver = borrow(type)
+    args.push((member.move ? "move " : "") + receiver)
+    readable.push(receiver)
   }
   for (const [i, { value, mutable, move, fallback }] of fn.params.entries()) {
     let arg: string
@@ -497,7 +513,7 @@ ${emit(fn.result, result)}
 if ${broken} == 0u32 {
 ${body}
 } else {
-    provide { BloodJsOutput } { BloodJsOutput.put_u32(${context()}, ${broken}) }
+    ${[...loans.filter((loan) => loan.type.move).map(restore), `provide { BloodJsOutput } { BloodJsOutput.put_u32(${context()}, ${broken}) }`].join("\n    ")}
     ${nothing}
 }`
   }

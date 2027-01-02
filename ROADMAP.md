@@ -83,6 +83,7 @@ See the [Vite](test/vite.test.mjs), [optional value](test/option.test.mjs), [Web
 - [x] Return [instances of other classes](examples/instances.blood) from functions, methods, iterators and workers. [Check](test/instances.test.mjs) missing values, failures, separate environments and released state.
 - [x] Return [arrays, records, tuples, maps and enums](examples/instances.blood) that contain instances. [Check](test/instance-results.test.mjs) 70,000 in one result, separate disposal, failures, aborted workers and TypeScript.
 - [x] Pass [instances](examples/instances.blood) to functions, methods, constructors and workers. [Check](test/instance-arguments.test.mjs) shared and changed instances, wrong values, overlapping calls, traps and garbage collection.
+- [x] Give an [instance](examples/playlist.blood) to a function that owns it with `move`, such as `list.finish()`. [Check](test/moved-instances.test.mjs) receivers, options, constructors, externals, workers, calls that never run, failures, traps, garbage collection and declarations.
 - [x] [Chain the calls](examples/table.blood) of methods that return nothing. [Check](test/chaining.test.mjs) subclasses, failures, workers, garbage collection and TypeScript.
 - [x] Keep the [constructor of a class](examples/search.blood) inside Blood. [Check](test/sealed-classes.test.mjs) construction, subclasses, tokens without members, workers and TypeScript.
 - [x] Run [portable methods and factories](examples/portable.blood) asynchronously with [exclusive access, cancellation and teardown checks](test/portable.test.mjs).

@@ -709,7 +709,8 @@ function explain(cause: unknown) {
 }
 
 type Receiver = { instance: object; handle: bigint } | undefined
-type Hold = { instance: object; exclusive: boolean }
+// An instance that a call uses. A function that moves it owns the state afterwards.
+type Hold = { instance: object; exclusive: boolean; moved?: string }
 type Callback = { call: Function; caught?: true }
 
 // This module ships in the browser package. Keep runtime dependencies out of it.
@@ -733,7 +734,11 @@ export async function instantiateModule(
   let reply: Uint8Array | undefined
   const registry = new Map<
     string,
-    { handles: WeakMap<object, bigint>; attach(handle: bigint): object }
+    {
+      handles: WeakMap<object, bigint>
+      attach(handle: bigint): object
+      retire(instance: object): void
+    }
   >()
   const busy = new WeakSet<object>()
   function idle(instance: object) {
@@ -743,14 +748,19 @@ export async function instantiateModule(
       })
   }
   // Keep an instance out of other calls until this one ends.
-  function hold(held: Hold[], instance: object, handle: bigint, exclusive: boolean) {
+  function hold(
+    held: Hold[],
+    instance: object,
+    handle: bigint,
+    { name, mutable, move }: Pick<ClassType, "name" | "mutable" | "move">,
+  ) {
     if (!handle)
       throw Object.assign(new Error("This instance is disposed. Create a new instance."), {
         code: "ERR_BLOOD_DISPOSED",
       })
     idle(instance)
     busy.add(instance)
-    held.push({ instance, exclusive })
+    held.push({ instance, exclusive: !!(mutable || move), ...(move && { moved: name }) })
   }
   function allows(type: string, value: Scalar) {
     if (!runtime) throw error("ERR_BLOOD_CLOSED")
@@ -940,7 +950,7 @@ export async function instantiateModule(
     function run(held: Hold[], receiver: Receiver, values: unknown[]) {
       const inputs: Scalar[] = used.map((owner) => stores.get(owner)!)
       if (receiver) {
-        hold(held, receiver.instance, receiver.handle, !!member!.mutable)
+        hold(held, receiver.instance, receiver.handle, { ...member!, name: member!.owner })
         inputs.push(receiver.handle)
       }
       if (!runtime) throw error("ERR_BLOOD_CLOSED")
@@ -987,7 +997,7 @@ export async function instantiateModule(
           checked.push(BigInt(borrowed.length))
           borrowed.push({ call: value, ...(caught && { caught }) })
         } else if (p.value.kind === "leaf" && p.value.instance) {
-          const { name, external, optional, mutable = false } = p.value.instance
+          const { name, external, optional, mutable, move } = p.value.instance
           if (optional && value === null) return checked.push(0n)
           const instance = value as object
           const handle = registry.get(name)!.handles.get(instance)
@@ -995,8 +1005,8 @@ export async function instantiateModule(
             invalid(p.name, `${external ? "a handle from" : "an instance of"} ${name}`)
           // Parameters that only read a class can name the same instance.
           const known = held.find((h) => h.instance === instance)
-          if (!known) hold(held, instance, handle, mutable)
-          else if (known.exclusive || mutable) invalid(p.name, "a separate instance")
+          if (!known) hold(held, instance, handle, p.value.instance)
+          else if (known.exclusive || mutable || move) invalid(p.name, "a separate instance")
           checked.push(handle)
         } else input(value, p.value, p.name, checked, refs)
       })
@@ -1049,6 +1059,7 @@ export async function instantiateModule(
           throw Object.assign(new RangeError(requires[(outputs[broken] as number) - 1]), {
             code: "ERR_BLOOD_REQUIRES",
           })
+        for (const { instance, moved } of held) if (moved) registry.get(moved)!.retire(instance)
         if (failure !== undefined) {
           const kind = faults.length > 1 ? (outputs[which] as number) : 0
           if (exception && faults[kind] === "thrown") throw exception.cause
@@ -1135,6 +1146,14 @@ export async function instantiateModule(
       finalizers.register(instance, handle, instance)
       return instance
     }
+    function retire(instance: object) {
+      if (runtime && !runtime[drop]!(store, handles.get(instance)!))
+        throw Object.assign(new Error("Blood could not release the instance."), {
+          code: "ERR_BLOOD_DISPOSE",
+        })
+      handles.set(instance, 0n)
+      finalizers.unregister(instance)
+    }
     function explicit(method: (this: object, ...args: unknown[]) => unknown) {
       return function (instance: object, ...args: unknown[]) {
         if (!arguments.length)
@@ -1164,12 +1183,7 @@ export async function instantiateModule(
         idle(this)
         if (!handle) return
         if (callbacks) throw new Error("Do not dispose an instance during a WebAssembly callback.")
-        if (runtime && !runtime[drop]!(store, handle))
-          throw Object.assign(new Error("Blood could not release the instance."), {
-            code: "ERR_BLOOD_DISPOSE",
-          })
-        handles.set(this, 0n)
-        finalizers.unregister(this)
+        retire(this)
       }
       [Symbol.dispose]() {
         this.dispose()
@@ -1181,7 +1195,7 @@ export async function instantiateModule(
         : Object.create(BloodClass.prototype)
       return attach(instance, handle)
     }
-    registry.set(owner, { handles, attach: wrapHandle })
+    registry.set(owner, { handles, attach: wrapHandle, retire })
     const factory = external
       ? (...args: unknown[]) => wrapHandle(create(undefined, ...args) as bigint)
       : BloodClass

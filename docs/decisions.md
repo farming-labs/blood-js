@@ -775,3 +775,15 @@ Create the error with the class from the global object of its environment. The f
 Name the class of each variant in the declarations. TypeScript sees the same shape in all of them, so a check of `code` still narrows the value. A setting above a variant has no effect unless the enum is an error, so the build stops and names the missing marker.
 
 **Verification.** Throw each class from functions, both kinds of results, constructors, methods and iterators, in Node and WebAssembly, and compare the prototype, name, message, stack and own properties. Use several error types in one clause. Reject from workers and awaited callbacks, and load the addon in a second thread. Compile a strict TypeScript consumer, and check the source line of each refusal. Compare the generated code of all existing examples with the code from before the change. Repeat failing calls and compare the memory. Run the example in Bun and Chrome. Link both Windows targets.
+
+## D090. Give an instance to a function that owns it.
+
+**Problem.** A function could only borrow an instance (D057). One that joins two lists had to copy the second, and a builder had to clone its content in the last step. Blood writes `move` for both, and the builder refused it, because JavaScript could still use the instance afterwards.
+
+**Decision.** Accept `move` on a receiver, a parameter and an `Option` of a class. The call takes the state out of the store and does not put it back. The host then frees the place of the instance and closes it, as `dispose()` does. A later call throws `ERR_BLOOD_DISPOSED`, and another `dispose()` does nothing.
+
+Keep the instance usable if the function never ran. That covers a wrong argument, a broken condition and a call that was aborted before it started. Once Blood has the state, nothing can bring it back. A function that fails therefore ends its instances too. Like a changed instance, a moved one has to differ from the others in the call.
+
+Refuse `move` on the receiver of a property, an iterator and a method with `@js this`. JavaScript uses each of these again after the call. Write into the declarations which instances a call disposes of, since a type cannot say it.
+
+**Verification.** Move receivers, parameters, options, externals and the arguments of constructors, in Node and WebAssembly. Return new instances and lists of them. Pass wrong values, one instance twice, disposed instances and broken conditions, and use the instances again. Fail with both kinds of `Result`, a clause and the exception of a callback. Use an instance while its call still runs. Repeat this on workers, with calls that abort before and after they start. Trap. Move, dispose and collect thousands of instances in turns, and compare the state of the remaining ones. Check the declarations and the source line of each refusal. Compare the generated code of all existing examples with the code from before the change. Repeat calls and compare the memory. Run the example in Bun and Chrome. Link both Windows targets.

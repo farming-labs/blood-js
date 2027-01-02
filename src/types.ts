@@ -166,6 +166,8 @@ export interface ClassType extends Named {
   external?: boolean
   portable?: boolean
   mutable?: boolean
+  // Blood keeps the state, so the call disposes of the instance.
+  move?: boolean
 }
 
 export function isNumeric(type: unknown): type is Numeric {
@@ -191,6 +193,7 @@ export interface Member {
   name: string
   kind: "new" | "method" | "static"
   mutable?: boolean
+  move?: boolean
   external?: boolean
   portable?: boolean
   access?: "get" | "set"

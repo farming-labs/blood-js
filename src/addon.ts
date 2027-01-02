@@ -28,6 +28,11 @@ function strings(values: string[]) {
   return `(const char*[]){${values.map((x) => JSON.stringify(x)).join(", ")}}`
 }
 
+// What a call does with an instance, as `bj_use`.
+function useOf({ mutable, move }: { mutable?: boolean; move?: boolean }) {
+  return move ? "BJ_MOVE" : mutable ? "BJ_CHANGE" : "BJ_READ"
+}
+
 // The values of an enum in JavaScript, as the arguments `names`, `numbers` and `count`.
 function choices({ variants, numbers }: EnumType) {
   const names = numbers ? "NULL" : strings(variants)
@@ -269,7 +274,7 @@ function renderFunction(
     args.push(store)
   }
   if (method) {
-    checks.unshift(`bj_hold_receiver(env, info, ${!!fn.member!.mutable}, ${held})`)
+    checks.unshift(`bj_hold_receiver(env, info, ${useOf(fn.member!)}, ${held})`)
     args.push(held + "[0].instance->handle")
   }
   let localStrings = 0
@@ -367,10 +372,10 @@ function renderFunction(
       return
     }
     if (value.instance) {
-      const { name, external, optional, mutable } = value.instance
+      const { name, external, optional } = value.instance
       const ref = field("uint64_t")
       const expected = `${external ? "a handle from" : "an instance of"} ${name}`
-      let read = `bj_read_instance(env, ${source}, "${path}", "${expected}", &bj_type_${name}, ${!!mutable}, ${held}, &${ref})`
+      let read = `bj_read_instance(env, ${source}, "${path}", "${expected}", &bj_type_${name}, ${useOf(value.instance)}, ${held}, &${ref})`
       if (optional) {
         const present = field("bool")
         checks.push(`bj_present(env, ${source}, &${present})`)
@@ -577,9 +582,12 @@ function renderFunction(
     const chosen = thrown.reduceRight((rest, call, i) => `(${which} == ${i} ? ${call} : ${rest})`)
     convert = `${error}.missing ? ${chosen} : ${convert}`
   }
+  const moves = !!fn.member?.move || instances.some((p) => p.move)
+  let after = moves && !async ? "bj_retire_held(held, BJ_MOVE);\n            " : ""
   if (fn.requires) {
     const broken = slot(false) + ".u32"
     convert = `${broken} ? bj_throw_requires(env, ${strings(fn.requires)}[${broken} - 1]) : ${convert}`
+    if (moves) after = async ? `if (${broken}) bj_keep_held(${held});` : `if (!${broken}) ${after}`
   }
   const invoke = `${directResult ? directResult + " = " : ""}bj_fn_${index}(${args.join(", ")});`
   const argv = `napi_value argv[${count + 1}]${handles.length ? ", " + handles.join(", ") : ""};`
@@ -593,7 +601,7 @@ function renderFunction(
       fields.push("bj_values values = {0};")
       cleanup.push("bj_clear_values(env, &values);")
     }
-    const retire = holds ? "bj_retire_held(held);" : ""
+    const retire = holds ? "bj_retire_held(held, BJ_READ);" : ""
     return `${callback} {
     ${argv}
     ${fields.join("\n    ")}
@@ -615,7 +623,7 @@ function renderFunction(
             ${exception ? "if (exception) bj_rethrow(env, exception);\n            else " : ""}napi_throw_error(env, "ERR_BLOOD_TRAP", blood_last_trap_msg());
             ${retire}
         } else {
-            value = ${convert};
+            ${after}value = ${convert};
         }
     }
     ${cleanup.join("\n    ")}
@@ -647,7 +655,7 @@ static bool ${id}_read(napi_env env, napi_callback_info info, void *data) {
 
 static void ${id}_run(void *data) {
     ${fields.length ? call : "(void)data;"}
-    ${invoke}
+    ${[invoke, after].filter(Boolean).join("\n    ")}
 }
 
 static napi_value ${id}_value(napi_env env, void *data) {
