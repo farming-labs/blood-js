@@ -1,0 +1,16 @@
+namespace ledger
+
+/// Adds up the prices of things.
+pub struct Ledger { priv total: u64 }
+
+pub fn Ledger.new() -> Ledger { Ledger { total: 0 } }
+
+/// Add the price of each thing. Nothing changes if `find` throws.
+pub fn Ledger.add(mut ledger: Ledger, things: Vec<str>, find: str -> u64 fails E) fails E {
+    let sum = 0
+    for thing in things { sum += find(thing)? }
+    ledger.total += sum
+}
+
+/// @js get name=total
+pub fn Ledger.read_total(ledger: Ledger) -> u64 { ledger.total }

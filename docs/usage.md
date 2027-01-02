@@ -833,7 +833,7 @@ console.log(names) // ["a.txt", "3.md"]
 
 Each value is copied. The addon checks the reply and names the wrong part, such as `callback result.value.to`. A reply can leave out [fields that have a default](#leave-out-a-value-that-has-a-default). Class instances, other functions and `FilePath` cannot cross a callback.
 
-If the callback throws, the caller gets the original exception. The native module stays usable, but Blood stops inside the function and never frees its local values. Return a value for a failure that you expect to happen often. A thrown callback closes its WebAssembly instance. Use a separate instance for nested WebAssembly calls. Return the answer synchronously unless the function uses `@js await`.
+If the callback throws, the caller gets the original exception. Write [`fails E`](#let-a-callback-throw) behind its type if that can happen. Without it, Blood stops inside the function and never frees its local values. The instances of the call are closed, and so is a WebAssembly instance. Use a separate WebAssembly instance for nested calls. Return the answer synchronously unless the function uses `@js await`.
 
 You can select a callback-taking function with `--async`. The Blood call runs in Node's pool. Each callback runs on the JS thread that started the call, in order. The worker waits for each reply. Choose coarse-grained callbacks to avoid a round trip for every element.
 
@@ -849,6 +849,44 @@ console.log(await twice(40, (n) => n + 1)) // 42
 
 Throwing rejects the current Promise with the original exception. Aborting suppresses later callbacks.
 
+### Let a callback throw
+
+Put `fails E` behind the type of a callback, as Blood's own library does, and an exception becomes an ordinary failure in Blood. Pass it on with `?`, and JavaScript gets the same exception back. The [example](../examples/ledger.blood) adds up prices that JavaScript looks up.
+
+```blood
+pub fn Ledger.add(mut ledger: Ledger, things: Vec<str>, find: str -> u64 fails E) fails E {
+    let sum = 0
+    for thing in things { sum += find(thing)? }
+    ledger.total += sum
+}
+```
+
+```js
+import { Ledger } from "./examples/ledger.blood"
+
+const prices = new Map([
+  ["tea", 3n],
+  ["bread", 2n],
+])
+function find(thing) {
+  if (!prices.has(thing)) throw new RangeError(`No price for ${thing}.`)
+  return prices.get(thing)
+}
+
+const ledger = new Ledger()
+ledger.add(["tea", "bread"], find)
+try {
+  ledger.add(["tea", "milk"], find)
+} catch (error) {
+  console.log(error.message) // No price for milk.
+}
+console.log(ledger.total) // 5n
+```
+
+Blood leaves the function as after any other failure. It runs each `defer` and frees the local values, and every instance stays usable. A reply of the wrong type and a rejected Promise count as an exception too. Blood cannot look into the exception or catch it. If a `defer` calls JavaScript and that throws as well, the caller gets the first exception.
+
+The function can also have errors of its own, as in `fails { OutOfStock, E }` or with a `Result`.
+
 ### Await JavaScript from Blood
 
 Use `/// @js await` on a worker-compatible function or method with callbacks. The [example](../examples/await.blood) invokes the same callback twice. Each call waits for the previous result.
@@ -860,7 +898,7 @@ const answer = await applyTwice(40, async (n) => n + 1)
 console.log(answer) // 42
 ```
 
-This Node-only export accepts an immediate value or a Promise. It runs Blood on a dedicated native thread so a callback can use Node's worker pool for I/O. Each outstanding call uses a thread. Limit concurrent calls and pass an `AbortSignal` as the last argument for work that might never settle. Aborting detaches a pending reply and suppresses later callbacks. Cancel any underlying JavaScript I/O separately. A rejected callback rejects the outer Promise with the same reason. A callback that returns the enclosing call directly rejects with `ERR_BLOOD_CALLBACK_CYCLE`. An indirect cycle can still hang, so make sure the callback can finish independently.
+This Node-only export accepts an immediate value or a Promise. It runs Blood on a dedicated native thread so a callback can use Node's worker pool for I/O. Each outstanding call uses a thread. Limit concurrent calls and pass an `AbortSignal` as the last argument for work that might never settle. Aborting detaches a pending reply and suppresses later callbacks. Cancel any underlying JavaScript I/O separately. A rejected callback rejects the outer Promise with the same reason, and [`fails E`](#let-a-callback-throw) lets Blood clean up before that. A callback that returns the enclosing call directly rejects with `ERR_BLOOD_CALLBACK_CYCLE`. An indirect cycle can still hang, so make sure the callback can finish independently.
 
 ### Pass strings and file paths
 
@@ -1107,7 +1145,7 @@ try {
 
 Each instance allows one operation at a time, as a receiver or as an argument. Wait for the Promise before reading properties, running another method, passing the instance to another call or disposing of it. Overlap raises `ERR_BLOOD_BUSY`. Other instances can run at the same time. The binding reserves each instance before it reads the arguments that follow. A conversion error, an already aborted signal or a declared Blood failure releases them without discarding the state.
 
-Aborting an active call rejects its Promise immediately. The instances stay busy until the native job finishes and any mutations can still take effect. If a callback throws or an interrupted callback causes a trap, the binding closes every instance of the call. Create new ones to continue. WebAssembly calls stay synchronous and reject worker annotations at build time.
+Aborting an active call rejects its Promise immediately. The instances stay busy until the native job finishes and any mutations can still take effect. A trap closes every instance of the call, and so does an exception from a callback without [`fails E`](#let-a-callback-throw). Create new ones to continue. WebAssembly calls stay synchronous and reject worker annotations at build time.
 
 ### Loop over an instance
 

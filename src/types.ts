@@ -79,6 +79,8 @@ export interface CallbackType {
   params: BloodType[]
   // The positions of the values that Blood gives away.
   moves?: number[]
+  // What JavaScript throws is a failure in Blood, which passes it on.
+  fails?: true
   result: BloodType
 }
 
@@ -367,6 +369,7 @@ export type Leaf = Layered & {
     symbol: string
     params: Leaf[]
     moves?: number[]
+    fails?: true
     result: Leaf
   }
   // A value in the encoding of a list element, which fits in one argument.
@@ -409,8 +412,9 @@ export interface Binding {
   result: Shape
   error?: BloodFunction["error"]
   // What each type of error adds to the message. An enum supplies the `code` and the `value`, and a
-  // record lists the properties. Missing if the only type adds nothing.
-  faults?: (Shape | null)[]
+  // record lists the properties. Missing if the only type adds nothing. The last one can be what a
+  // callback has thrown.
+  faults?: (Shape | "thrown" | null)[]
   member?: Member
   // The classes whose instances a call uses or creates. Their stores are its first arguments.
   stores?: string[]
@@ -542,7 +546,8 @@ export function shape(type: BloodType, argument = false, blood = false): Shape {
         optional: false,
         callback: {
           ...(type.awaited && { awaited: true }),
-          ...(type.moves && { moves: type.moves }),
+          ...(blood && type.moves && { moves: type.moves }),
+          ...(blood && type.fails && { fails: type.fails }),
           symbol: symbolOf(type),
           params: type.params.map((p) => callbackValue(p, false, blood)),
           result: callbackValue(type.result, true, blood),
@@ -702,7 +707,12 @@ function usage({ name, member }: BloodFunction) {
 // The bridge calls Blood, so it needs the names that the source uses.
 export function binding(fn: BloodFunction, blood = false): Binding {
   const stores = storesOf(fn, blood)
-  const faults = fn.errors?.map((error) => faultShape(error, blood)) ?? []
+  const faults: NonNullable<Binding["faults"]> =
+    fn.errors?.map((error) => faultShape(error, blood)) ?? []
+  if (forwards(fn)) {
+    if (fn.error === "result") faults.push(null)
+    faults.push("thrown")
+  }
   return {
     name: fn.name,
     ...(fn.member && { member: fn.member }),
@@ -728,6 +738,13 @@ export function binding(fn: BloodFunction, blood = false): Binding {
     })),
     result: shape(fn.result, false, blood),
   }
+}
+
+// A callback with `fails E` can throw. The function then fails with the same exception.
+export function forwards({ params }: Pick<BloodFunction, "params">) {
+  return params.some(
+    ({ type }) => typeof type === "object" && type.kind === "callback" && type.fails,
+  )
 }
 
 // Blood has to move an instance out of the value that contains it.

@@ -96,6 +96,8 @@ static void bj_channel_finalizer(napi_env env, void *data, void *hint) {
 }
 
 static void bj_capture(bj_channel *channel, napi_env env, napi_value error) {
+    // Blood fails with the first exception, even if it calls JavaScript again on the way out.
+    if (channel->exception) return;
     // Box the exception so undefined, symbols and other primitives keep their identity.
     napi_value box;
     napi_property_descriptor item = { .utf8name = "reason", .value = error };
@@ -258,10 +260,11 @@ static bool bj_worker_callback(napi_env env, napi_value value, const char *name,
     return true;
 }
 
-static void bj_restore_exception(napi_env env, bj_channel *channel) {
+static napi_value bj_rethrow_from(napi_env env, bj_channel *channel) {
     napi_value box, error;
     if (bj_ok(env, napi_get_reference_value(env, channel->exception, &box)) &&
-        bj_ok(env, napi_get_named_property(env, box, "reason", &error))) napi_throw(env, error);
+        bj_ok(env, napi_get_named_property(env, box, "reason", &error))) bj_rethrow(env, error);
+    return NULL;
 }
 
 static void bj_close_channel(napi_env env, bj_channel *channel) {

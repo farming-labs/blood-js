@@ -75,8 +75,8 @@ static void bj_complete(napi_env env, napi_status status, void *data) {
             napi_throw_error(env, "ERR_BLOOD_CANCELLED", "Node cancelled the Blood call.");
         } else if (status != napi_ok) {
             bj_ok(env, status);
-        } else if (task->channel && task->channel->exception) {
-            bj_restore_exception(env, task->channel);
+        } else if (task->trapped && task->channel && task->channel->exception) {
+            bj_rethrow_from(env, task->channel);
         } else if (task->trapped) {
             napi_throw_error(env, "ERR_BLOOD_TRAP", task->trap ? task->trap : "Blood trapped.");
         } else {

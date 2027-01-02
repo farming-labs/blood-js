@@ -24,6 +24,9 @@ const dns = {
   Platform: "ERR_BLOOD_RESULT",
 }
 
+// The failure of a callback that has thrown. JavaScript keeps the exception.
+const exception = "BloodJsThrown"
+
 const errno = `priv fn blood_js_errno(code: i32) -> str {
     let name = std.os.Errno { code }.name()
     if name == "" { "ERR_BLOOD_RESULT" } else { name }
@@ -65,6 +68,8 @@ export function systemHelper(error: SystemError) {
 
 // Blood has no text for two of its errors, and shows an `Errno` only as a number.
 const messages = new Map([
+  ["str", "problem"],
+  [exception, '""'],
   ["std.DivByZero", '"Division by zero"'],
   ["std.os.Errno", "problem.message()"],
   [
@@ -76,26 +81,47 @@ export function messageOf({ name }: ErrorType) {
   return messages.get(name) ?? '"$problem"'
 }
 
+export const thrown = {
+  error: { name: exception, parts: [{ variant: "Exception", fields: [], named: false }] },
+  source: `priv enum ${exception} { Exception }`,
+  raise: `fail ${exception}.Exception`,
+} satisfies { error: ErrorType; source: string; raise: string }
+
 /**
  * Put one of several errors into an enum of the bridge, which states its type. Blood only binds a
  * caught error to a name if no other type is left, so take the others apart and build them again.
+ * A `Result` already has its error, so only catch the exception of a callback beside it.
  */
-export function problemType(name: string, errors: ErrorType[], path: (name: string) => string) {
-  const arms = errors.map(({ name: type, parts }, i) => {
+export function problemType(
+  name: string,
+  errors: ErrorType[],
+  path: (name: string) => string,
+  result = false,
+) {
+  const typeOf = (error: ErrorType) =>
+    error === thrown.error || error.name === "str" ? error.name : path(error.name)
+  const arms = errors.map((error, i) => {
     const arm = (pattern: string) => `${pattern} => .Err(${name}.E${i}(${pattern}))`
-    if (!parts) return arm("problem")
-    return parts.map(({ variant, fields, named }) => {
+    if (result && error !== thrown.error) return []
+    if (!error.parts) return arm("problem")
+    return error.parts.map(({ variant, fields, named }) => {
       const items = fields.map((field, n) => `${named ? field + ": " : ""}item${n}`).join(", ")
       const data = named ? ` { ${items} }` : items && `(${items})`
-      return arm(path(type) + (variant ? "." + variant : "") + data)
+      return arm(typeOf(error) + (variant ? "." + variant : "") + data)
     })
   })
   const last = errors.findIndex(({ parts }) => !parts)
   if (last >= 0) arms.push(...arms.splice(last, 1))
+  const first = errors[0]!
+  const ok = result
+    ? `move value: Result<T, ${typeOf(first)}>) -> Result<T, ${name}> {
+    match move value { .Ok(item) => .Ok(move item), .Err(problem) => .Err(${name}.E0(problem)) }
+}`
+    : `move value: T) -> Result<T, ${name}> { .Ok(move value) }`
   return {
-    source: `priv enum ${name} { ${errors.map((error, i) => `E${i}(${path(error.name)})`).join(", ")} }
+    source: `priv enum ${name} { ${errors.map((error, i) => `E${i}(${typeOf(error)})`).join(", ")} }
 
-priv fn ${name}.ok<T: ?Discard>(move value: T) -> Result<T, ${name}> { .Ok(move value) }`,
+priv fn ${name}.ok<T: ?Discard>(${ok}`,
     wrap: (call: string) => `try { ${name}.ok(${call}) } catch {\n${arms.flat().join(",\n")},\n}`,
   }
 }

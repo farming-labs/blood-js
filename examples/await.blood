@@ -6,6 +6,6 @@ pub fn apply_twice(input: i32, transform: i32 -> i32) -> i32 {
 }
 
 /// @js await
-pub fn visit(items: [i16], notify: i16 -> ()) {
-    for item in items { notify(item) }
+pub fn visit(items: [i16], notify: i16 -> () fails E) fails E {
+    for item in items { notify(item)? }
 }

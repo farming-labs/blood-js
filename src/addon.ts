@@ -215,7 +215,7 @@ ${ret} bj_${symbol}(${["uint64_t ctx", ...args].join(", ")}) {
         .request = { .callback = cb, .invoke = deliver_${symbol}, .consume = consume_${symbol} },
         ${params.map((p, i) => `.a${i} = a${i},` + (direct(p) ? "" : ` .len${i} = len${i},`)).join("\n        ")}
     };
-    cb->failed = !(cb->send ? cb->send(&frame.request) : frame.request.invoke(&frame.request));
+    bj_call_back(cb, &frame.request);
     ${unit ? "" : bytes ? "return cb->reply.len;" : "return frame.result;"}
 }`
 }
@@ -252,6 +252,9 @@ function renderFunction(
           : `bj_args(env, info, ${count}, argv)`,
   ]
   const args: string[] = []
+  // What a callback has thrown, if Blood passes it on.
+  const exception = fn.faults?.includes("thrown") && (async ? "call->task.channel" : "exception")
+  if (exception && !async) fields.push("napi_value exception = NULL;")
   const owner = fn.member?.owner
   const ctor = fn.member?.kind === "new"
   const method = fn.member?.kind === "method"
@@ -347,7 +350,7 @@ function renderFunction(
     if (value.callback) {
       const { symbol, params, result } = value.callback
       const ref = field("bj_callback")
-      borrowed.push(ref + ".failed")
+      if (!exception) borrowed.push(ref + ".failed")
       if (result.type === "str" || result.type === "array") cleanup.push(`free(${ref}.reply.data);`)
       bridges.set(symbol, callbackBridge(value.callback, list))
       checks.push(
@@ -355,6 +358,7 @@ function renderFunction(
           ? `bj_worker_callback(env, ${source}, "${path}", &${ref}, &call->task.channel, ${!!value.callback.awaited})`
           : `bj_read_callback(env, ${source}, "${path}", &${ref})`,
       )
+      if (exception && !async) checks.push(`((${ref}.exception = &${exception}), true)`)
       if ([...params, result].some((v) => v.encoded || v.opaque || v.reference))
         checks.push(`((${ref}.values = ${table()}), true)`)
       args.push(`(uint64_t)(uintptr_t)&${ref}`)
@@ -556,6 +560,7 @@ function renderFunction(
     const faults = fn.faults ?? [null]
     const which = faults.length > 1 ? slot(false) + ".u32" : ""
     const thrown = faults.map((fault) => {
+      if (fault === "thrown") return `bj_rethrow${async ? "_from" : ""}(env, ${exception})`
       if (fault?.kind === "tagged") return `bj_throw_fault(env, ${error}.bytes, ${tagged(fault)})`
       if (fault?.kind !== "record") return `bj_throw_result(env, ${error}.bytes)`
       const keys = strings(fault.fields.map((f) => f.name))
@@ -600,7 +605,7 @@ function renderFunction(
         } else `
             : ""
         }if (blood_last_trap_code() != 0) {
-            napi_throw_error(env, "ERR_BLOOD_TRAP", blood_last_trap_msg());
+            ${exception ? "if (exception) bj_rethrow(env, exception);\n            else " : ""}napi_throw_error(env, "ERR_BLOOD_TRAP", blood_last_trap_msg());
             ${retire}
         } else {
             value = ${convert};

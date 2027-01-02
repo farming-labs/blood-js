@@ -711,7 +711,9 @@ export async function instantiateModule(
   let handles: Handles | undefined
   let failure: string | undefined
   let callbacks: Function[] | undefined
+  // Blood can call JavaScript again after a failure. It fails with the first exception.
   let thrown: { cause: unknown } | undefined
+  let failed = false
   let reply: Uint8Array | undefined
   const registry = new Map<
     string,
@@ -754,7 +756,7 @@ export async function instantiateModule(
       return 1
     },
     bj_callback_ok() {
-      return Number(!thrown)
+      return Number(!failed)
     },
     bj_none(ctx: bigint) {
       outputs[Number(ctx)] = null
@@ -782,6 +784,7 @@ export async function instantiateModule(
       // WebAssembly expects a bigint for 64-bit numbers and for the size of a reply.
       const wide = /^(?:[iu]64|str|array)$/.test(cb.result.type)
       env["bj_" + cb.symbol] = (ctx: bigint, ...args: Scalar[]) => {
+        failed = false
         try {
           let index = 0
           const values = cb.params.map((spec) => {
@@ -801,7 +804,8 @@ export async function instantiateModule(
           reply = answer.data
           return BigInt(reply.byteLength)
         } catch (cause) {
-          thrown = { cause }
+          failed = true
+          thrown ??= { cause }
           return wide ? 0n : 0
         }
       }
@@ -907,7 +911,7 @@ export async function instantiateModule(
     const which = contexts.length
     if (faults.length > 1) contexts.push(BigInt(which))
     const problems = faults.map((fault) =>
-      fault ? reader(fault) : () => ({ tag: "ERR_BLOOD_RESULT" }),
+      fault && fault !== "thrown" ? reader(fault) : () => ({ tag: "ERR_BLOOD_RESULT" }),
     )
     // A result that the call returns directly has the first place without a context.
     const broken = contexts.length + 1
@@ -977,6 +981,7 @@ export async function instantiateModule(
       handles = refs
       callbacks = borrowed
       const allocations: [number, number, Uint8Array | undefined][] = []
+      let exception: typeof thrown
       failure = undefined
       try {
         for (const value of checked) {
@@ -1011,6 +1016,7 @@ export async function instantiateModule(
         if (thrown) throw thrown.cause
         throw error("ERR_BLOOD_TRAP", cause)
       } finally {
+        exception = thrown
         callbacks = undefined
         thrown = undefined
         reply = undefined
@@ -1022,9 +1028,10 @@ export async function instantiateModule(
             code: "ERR_BLOOD_REQUIRES",
           })
         if (failure !== undefined) {
+          const kind = faults.length > 1 ? (outputs[which] as number) : 0
+          if (exception && faults[kind] === "thrown") throw exception.cause
           // An enum gives its variant as the tag. A system error has its own code.
-          const problem = problems[faults.length > 1 ? (outputs[which] as number) : 0]!
-          const { tag: code, ...rest } = problem() as { tag?: string }
+          const { tag: code, ...rest } = problems[kind]!() as { tag?: string }
           throw Object.assign(new Error(failure), { code, ...rest })
         }
         const value = read()

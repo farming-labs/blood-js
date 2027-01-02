@@ -75,6 +75,7 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
     "signing",
     "orders",
     "playlist",
+    "ledger",
   ].map((name) =>
     readFileSync(new URL(`../examples/${name}.blood`, import.meta.url), "utf8")
       .replace(/^(\/\/\/ @js camelCase\n)?namespace \w+\s*/, "")
@@ -161,6 +162,17 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
         list.add(api.Song.rename(song, "b"))
         return [...list.titles, song.title]
       })(),
+      ledger: (() => {
+        const ledger = new api.Ledger()
+        ledger.add(["tea", "bread"], (thing) => BigInt(thing.length))
+        try {
+          ledger.add(["tea", "milk"], () => {
+            throw new RangeError("No price.")
+          })
+        } catch (error) {
+          return [error.name, error.message, ledger.total]
+        }
+      })(),
       nullable: [api.display(api.lookup(false)), api.lookup(true)],
       union: [api.toggle(true), api.toggle(null), api.describeInput("ሰላም")],
       choices: [
@@ -213,6 +225,7 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
     signing: [64, true, ["139e", "3940", "e64b", "5491"]],
     orders: [5n],
     playlist: ["a", "b", "a"],
+    ledger: ["RangeError", "No price.", 8n],
     nullable: ["Guest", { name: "Ada", level: "Writer" }],
     union: [false, 0, "ሰላም"],
     choices: ["Ready", true, true, 202],

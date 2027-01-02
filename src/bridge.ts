@@ -5,6 +5,7 @@ import {
   direct,
   classes,
   externalElements,
+  forwards,
   snapshotElement,
   owning,
   peel,
@@ -25,7 +26,7 @@ import {
 } from "./types.js"
 import { listHelper, listType, open, variant, wrap, type ListContext, type Names } from "./lists.js"
 import { addState, keyOf, storeHelpers } from "./stores.js"
-import { messageOf, problemType, systemHelper, systemHelpers } from "./errors.js"
+import { messageOf, problemType, systemHelper, systemHelpers, thrown } from "./errors.js"
 
 type Imports = Map<string, string>
 
@@ -107,7 +108,7 @@ function wrapper(
       return record
     }
     if (value.callback) {
-      const { symbol, params: domain, moves, result } = value.callback
+      const { symbol, params: domain, moves, fails, result } = value.callback
       const ctx = context()
       const vars = domain.map(() => local("param"))
       const args = ["context: u64", ...domain.map((p, i) => `arg${i}: ${wireType(p)}`)]
@@ -118,7 +119,8 @@ function wrapper(
       const block = vars.map((v, i) => (moves?.includes(i) ? "move " + v : v)).join(", ")
       const wire = vars.map((v, i) => wireValue(domain[i]!, v))
       const invoke = `BloodJsInput.${symbol}(${[ctx, ...wire].join(", ")})`
-      const verify = `assert BloodJsInput.ok(${ctx})`
+      const ok = `BloodJsInput.ok(${ctx})`
+      const verify = fails ? `if !${ok} { ${thrown.raise} }` : "assert " + ok
       if (unit) return `{ ${block} => ${invoke}; ${verify} }`
       const raw = local("raw")
       const inLayers = (value: string) =>
@@ -356,8 +358,13 @@ function wrapper(
   const source = nameOf(fn, true)
   const name = `${namespace}.${source}`
   const typeArgs = fn.typeArgs ? `<${fn.typeArgs.join(", ")}>` : ""
-  const { errors = [] } = fn
-  const several = errors.length > 1 && problemType("BloodJsProblem" + index, errors, path)
+  // What a callback throws is one more failure of the function.
+  const errors: ErrorType[] = [
+    ...(fn.error === "result" ? [{ name: "str" }] : (fn.errors ?? [])),
+    ...(fn.faults?.includes("thrown") ? [thrown.error] : []),
+  ]
+  const several =
+    errors.length > 1 && problemType("BloodJsProblem" + index, errors, path, fn.error !== "fails")
   // The values that the conditions of the function can read.
   const readable: string[] = []
   if (member?.kind === "method") {
@@ -417,13 +424,14 @@ ${emit(fn.result, result)}
     const report = (error: ErrorType, i: number) => {
       const lines = [`BloodJsOutput.failure(${ctx}, ${messageOf(error)})`]
       const fault = fn.faults?.[i]
-      if (fault && isSystemError(error.name)) {
+      if (!fault || fault === "thrown") return lines[0]!
+      if (isSystemError(error.name)) {
         const known = local("known")
         lines.push(`let ${known} = ${systemHelper(error.name)}(problem)`, emit(fault, known))
-      } else if (fault) lines.push(emit(fault, "problem"))
+      } else lines.push(emit(fault, "problem"))
       return lines.join("\n")
     }
-    let failure = `BloodJsOutput.failure(${ctx}, problem)`
+    let failure
     if (several) {
       const which = context()
       imports.set("put_u32", "context: u64, data: u32")
@@ -432,7 +440,7 @@ ${emit(fn.result, result)}
           `.E${i}(problem) => { BloodJsOutput.put_u32(${which}, ${i}u32)\n${report(error, i)} }`,
       )
       failure = `match problem {\n${arms.join(",\n")},\n}`
-    } else if (errors[0]) failure = report(errors[0], 0)
+    } else failure = report(errors[0]!, 0)
     body = `match ${call} {
     .Ok(${unit ? "_" : result}) => { ${success} },
     .Err(problem) => {
@@ -546,8 +554,9 @@ export function renderBridge(
     symbols.push("bj_pause")
     sections.push('priv extern service BloodJsThread {\n    fn pause() = "bj_pause"\n}')
   }
-  const thrown = mod.functions.flatMap(({ errors = [] }) => errors.map(({ name }) => name))
-  sections.push(...systemHelpers(new Set(thrown.filter(isSystemError))))
+  const problems = mod.functions.flatMap(({ errors = [] }) => errors.map(({ name }) => name))
+  sections.push(...systemHelpers(new Set(problems.filter(isSystemError))))
+  if (mod.functions.some(forwards)) sections.push(thrown.source)
   if (owners.length) sections.push(storeHelpers(shared))
   for (const type of owners) {
     const state = path(nameOf(type, true))

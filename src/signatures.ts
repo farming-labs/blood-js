@@ -11,6 +11,7 @@ import {
   partsOf,
   referenceNames,
   enumKeys,
+  forwards,
   jsonVector,
   services,
   libraryErrors,
@@ -1685,6 +1686,9 @@ export function parseModule(
         const args = input === "()" ? [] : (list?.map((f) => f.type) ?? [input])
         const moves = list?.flatMap((f, i) => (f.move ? [i] : [])) ?? []
         const result = type("return")
+        const fails = take("fails")
+        if (fails && !take("E"))
+          error("Write `fails E` behind this callback. Blood has no other name for its failures.")
         for (const t of [...args, result]) {
           if (typeof t === "object" && t.kind === "class")
             fail(
@@ -1697,6 +1701,7 @@ export function parseModule(
           kind: "callback",
           params: args,
           ...(moves.length && { moves }),
+          ...(fails && { fails }),
           result,
           ...(awaited && { awaited }),
         }
@@ -1825,23 +1830,33 @@ export function parseModule(
     }
     if (needs.includes("std.tasks.Tasks") !== !!tasks)
       fail(start, "Use `@js async tasks` together with `needs { std.tasks.Tasks }`.")
-    if (take("fails")) {
+    // In a clause, `E` stands for everything that the callbacks throw.
+    const forwarded = forwards({ params })
+    if (take("fails") && !(forwarded && take("E"))) {
       const row = tokens[cursor]
-      if (failure || row?.text !== "{") error("Use either a fails clause or a Result, not both.")
+      if (row?.text !== "{")
+        error(
+          "Put the error types of this function in braces. Only `fails E` of a callback has none.",
+        )
       expect("{")
       inside(row!, () => {
         while (peek() !== undefined) {
           const at = tokens[cursor]!.start
+          if (forwarded && take("E")) {
+            if (peek() !== undefined) expect(",")
+            continue
+          }
+          if (failure) fail(at, "Use either a fails clause or a Result, not both.")
           const fault = errorType()
           if (!fault || failures.includes(fault))
             return fail(at, "Use public error types with Show in `fails`, each of them once.")
           failures.push(fault)
           if (peek() !== undefined) expect(",")
         }
-        if (!failures.length) error("Name a public error type with Show in `fails`.")
+        if (!failures.length && !forwarded) error("Name a public error type with Show in `fails`.")
       })
-      failure = "fails"
     }
+    failure ??= failures.length || forwarded ? "fails" : undefined
     const thrown = failures.map((name): ErrorType => {
       const parts = failures.length > 1 && errorParts(name)
       return {

@@ -44,8 +44,8 @@ Build the [worker example](../examples/await.blood) with `node dist/cli.js build
 namespace async_example
 
 /// @js await
-pub fn visit(items: [i16], notify: i16 -> ()) {
-    for item in items { notify(item) }
+pub fn visit(items: [i16], notify: i16 -> () fails E) fails E {
+    for item in items { notify(item)? }
 }
 ```
 
@@ -58,7 +58,7 @@ const values = createReadableStream({ produce: visit.bind(null, items) })
 for await (const value of values) console.log(value)
 ```
 
-A producer gets `(emit, signal)`. The first read starts the producer. Await every `emit(value)` before sending another item. The next read lets the producer continue, even after the final value. Read until `done` or use `for await` to finish the stream. Cancel the stream or pass an external `signal` to release a waiting producer. A synchronous callback cannot pause generation for its consumer.
+A producer gets `(emit, signal)`. The first read starts the producer. Await every `emit(value)` before sending another item. The next read lets the producer continue, even after the final value. Read until `done` or use `for await` to finish the stream. Cancel the stream or pass an external `signal` to release a waiting producer. With [`fails E`](usage.md#let-a-callback-throw), Blood then also frees the values of the producer. A synchronous callback cannot pause generation for its consumer.
 
 ## Verify the adapter
 
