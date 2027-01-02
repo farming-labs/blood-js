@@ -34,13 +34,209 @@ test("move consumes a numeric vector and preserves the JS argument type", () => 
   assert.match(bridge, /std.hot.try_box_into_inner<Vec<u8>>/)
   assert.doesNotMatch(renderBridge(mod, true).bridge, /bj_snapshot|try_box_into_inner/)
   assert.equal(bridge.match(/@export\("bj_vector_drop_u8"\)/g)?.length, 1)
-  for (const type of ["[u8]", "str", "Option<Vec<u8>>", "Vec<Vec<u8>>", "Vec<str>", "u8"]) {
+})
+
+test("only an argument that Blood borrows cannot move", () => {
+  const borrowed = "Remove `move`. Blood can only borrow a callback."
+  const inside = "Remove `move` from this tuple. Put it in front of the whole parameter."
+  for (const [declaration, expected] of [
+    ["fn f(move data: [u8]) { }", "Use `move data: Vec<u8>`. Blood only borrows a [u8]."],
+    ["fn f(move step: u32 -> u32) { }", borrowed],
+    ["fn f(move step: () -> ()) { }", borrowed],
+    ["fn f(move mut data: Vec<u8>) { }", "Use `move` or `mut` on a parameter, never both."],
+    ["fn f(pair: (move str, u32)) { }", inside],
+    ["fn f(step: ((move str, u32)) -> ()) { }", inside],
+    ["fn f() -> (move str, u32) { }", inside],
+    ...["Counter", "Option<Counter>"].map((type) => [
+      `struct Counter { priv n: u32 }
+pub fn Counter.new() -> Counter { }
+pub fn f(move counter: ${type}) { }`,
+      "Remove `move`. JavaScript can still use this Counter after the call.",
+    ]),
+  ])
     assert.throws(
-      () => parseModule(source.replace("bytes: Vec<u8>", "bytes: " + type)),
-      /move.*Vec/,
+      () => parseModule(`namespace moves\npub ${declaration}`),
+      ({ message }) => message.replace(/^entry\.blood:\d+:\d+: /, "") === expected,
+      declaration,
     )
+})
+
+// A Blood type, and values that arrive unchanged.
+const contents = {
+  Number: ["f64", [1.5, -0]],
+  Whole: ["u32", [0, 4294967295]],
+  Big: ["i64", [-(2n ** 63n), 7n]],
+  Flag: ["bool", [true, false]],
+  Text: ["str", ["", "ሰላም\0", "a".repeat(200)]],
+  Bytes: ["Vec<u8>", [Buffer.of(), Buffer.of(1, 2)]],
+  Floats: ["Vec<f64>", [new Float64Array(), Float64Array.of(1.5, -2)]],
+  Key: ["[u8; 3]", [Buffer.of(1, 2, 3)]],
+  Names: ["[str; 2]", [["a", "b"]]],
+  Words: ["Vec<str>", [[], ["a", "海"]]],
+  Hue: ["Color", ["Red", "Green"]],
+  Gain: ["Volume", [0, 0.25]],
+  Day: ["JSDate", [new Date(-5)]],
+  Units: ["UTF16String", ["", "\ud800a"]],
+  Latin: ["Latin1String", ["", "é"]],
+  Memory: ["ArrayBuffer", [new ArrayBuffer(0), Uint8Array.of(1, 2).buffer]],
+  Pair: ["(u32, str)", [[3, "b"]]],
+  Rows: ["Vec<Vec<Row>>", [[[{ id: 1, name: "a" }], []]]],
+  Lookup: ["Map<str, Row>", [{ b: { id: 1, name: "" } }, {}]],
+  Unique: ["Set<str>", [new Set(["b", "a"])]],
+  Sorted: ["std.BTreeMap<str, u64>", [{ a: 1n, b: 2n }]],
+  Line: ["Row", [{ id: 9, name: "x" }]],
+  News: ["Event", [{ tag: "Idle" }, { tag: "Sent", value: { id: 1, name: "n" } }]],
+  Chain: ["Node", [{ value: 1, next: { value: 2, next: null } }]],
+  Hidden: ["Box<Row>", [{ id: 2, name: "y" }]],
+  Title: ["Title", ["", "b"]],
+  Either: ["Key", [3, "c"]],
+  Data: ["std.json.Value", [null, 1.5, { a: [true, "b"] }]],
+  Perhaps: ["Option<Row>", [null, { id: 3, name: "z" }]],
+  Possibly: ["Option<Vec<u8>>", [null, Buffer.of(), Buffer.of(5)]],
+}
+const kinds = Object.entries(contents)
+const everything = `namespace moving
+
+/// @js date
+pub struct JSDate { pub milliseconds: i64 }
+/// @js latin1
+pub struct Latin1String { pub bytes: Vec<u8> }
+/// @js utf16
+pub struct UTF16String { pub units: Vec<u16> }
+/// @js arraybuffer
+pub struct ArrayBuffer { pub bytes: Vec<u8> }
+/// @js path
+pub struct FilePath { pub text: str }
+/// @js opaque
+pub struct JSValue { pub slot: u64 }
+/// @js reference
+pub struct JSReference { pub slot: u64 }
+/// @js transparent
+pub struct Title { pub text: str }
+/// @js union
+pub enum Key { Id(u32), Name(str) }
+pub enum Color { Red, Green }
+pub type Volume = f64 where self >= 0.0 && self <= 1.0
+pub struct Row { pub id: u32, pub name: str }
+pub enum Event { Idle, Sent(Row) }
+pub struct Node { pub value: u32, pub next: Option<Box<Node>> = .None }
+priv fn seen<T>(value: T) -> bool { true }
+
+${kinds
+  .map(
+    ([name, [type]]) => `pub fn one${name}(move value: ${type}) -> ${type} { value }
+/// @js async
+pub fn later${name}(move value: ${type}) -> ${type} { value }
+pub fn checked${name}(move value: ${type}, go: bool) -> ${type} requires seen(value) && go { value }
+pub fn call${name}(
+    move value: ${type}, move other: ${type}, change: (move ${type}) -> ${type},
+) -> (${type}, ${type}) {
+    let first = change(move value)
+    (move first, change(move other))
+}`,
+  )
+  .join("\n")}
+
+/// A list of rows.
+pub struct Shelf { priv title: str, priv rows: Vec<Row> }
+pub fn Shelf.new(move title: str = "none", move rows: Vec<Row> = [Row { id: 7, name: "first" }]) -> Shelf {
+    Shelf { title: move title, rows: move rows }
+}
+pub fn Shelf.put(mut shelf: Shelf, move row: Row) -> u64 requires row.id > 0 {
+    shelf.rows.push(move row)
+    shelf.rows.len()
+}
+/// @js get name=title
+pub fn Shelf.read(shelf: Shelf) -> str { shelf.title.clone() }
+/// @js set name=title
+pub fn Shelf.write(mut shelf: Shelf, move title: str) { shelf.title = move title }
+pub fn Shelf.rows(shelf: Shelf) -> Vec<Row> { shelf.rows.clone() }
+pub fn Shelf.of(move row: Row) -> Shelf { Shelf { title: "", rows: [move row] } }
+
+pub fn Row.rename(move row: Row, move name: str) -> Row { row.name = move name; row }
+pub fn join(move parts: Vec<str> = ["a", "b"], move last: str = "c") -> Vec<str> {
+    parts.push(move last)
+    parts
+}
+/// @js types=Row name=lastRow
+/// @js types=str name=lastText
+pub fn last<T>(move items: Vec<T>) -> Option<T> { items.try_pop() }
+pub fn known(move row: Row) -> Result<Row, str> {
+    if row.id == 0 { return .Err("Row '\${row.name}' has no id.") }
+    .Ok(move row)
+}
+pub fn place(move path: FilePath) -> FilePath { path }
+pub fn same(move value: JSValue, see: (move JSValue, str) -> JSValue) -> JSValue { see(move value, "x") }
+pub fn hold(move reference: JSReference) -> JSReference { reference }
+/// Write a number of copies.
+pub fn fill(move by: f64, move times: Volume, mut out: [f64]) {
+    for i in 0u64..out.len { out[i] = by * times }
+}
+`
+
+test("every other argument can move", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "blood-moving-"))
+  t.after(() => rmSync(root, { force: true, recursive: true }))
+  const entry = join(root, "moving.blood")
+  writeFileSync(entry, everything)
+  const native = createRequire(import.meta.url)(build({ entry, outDir: join(root, "node") }).binary)
+  const webEntry = join(root, "web.blood")
+  writeFileSync(webEntry, everything.replace(/^\/\/\/ @js async\n/gm, ""))
+  const wasm = buildWasm({ entry: webEntry, outDir: join(root, "web") })
+  const web = await (await import(pathToFileURL(wasm.esm))).instantiate(readFileSync(wasm.binary))
+  const plain = (value) => (Buffer.isBuffer(value) ? new Uint8Array(value) : value)
+  for (const api of [native, web]) {
+    for (const [name, [, values]] of kinds)
+      for (const value of values) {
+        const before = structuredClone(value)
+        // WebAssembly returns a plain Uint8Array instead of a Buffer.
+        const expected = api === web ? plain(value) : value
+        const seen = []
+        const change = (item) => (seen.push(item), item)
+        assert.deepEqual(api["one" + name](value), expected, name)
+        assert.deepEqual(api["checked" + name](value, true), expected, name)
+        assert.throws(() => api["checked" + name](value, false), { code: "ERR_BLOOD_REQUIRES" })
+        assert.deepEqual(api["call" + name](value, value, change), [expected, expected], name)
+        assert.deepEqual(seen, [expected, expected], name)
+        if (api === native) assert.deepEqual(await api["later" + name](value), expected, name)
+        assert.deepEqual(plain(value), before, name)
+      }
+
+    const row = { id: 1, name: "a" }
+    const shelf = new api.Shelf()
+    assert.equal(shelf.title, "none")
+    assert.equal(shelf.put(row), 2n)
+    assert.throws(() => shelf.put({ id: 0, name: "" }), { code: "ERR_BLOOD_REQUIRES" })
+    shelf.title = "ሰ"
+    assert.equal(shelf.title, "ሰ")
+    assert.deepEqual(shelf.rows(), [{ id: 7, name: "first" }, row])
+    assert.deepEqual(new api.Shelf("b", [row, row]).rows(), [row, row])
+    assert.deepEqual(api.Shelf.of(row).rows(), [row])
+    assert.deepEqual(api.Row.rename(row, "b"), { id: 1, name: "b" })
+    assert.deepEqual(row, { id: 1, name: "a" })
+    assert.deepEqual(api.join(), ["a", "b", "c"])
+    assert.deepEqual(api.join(undefined, "d"), ["a", "b", "d"])
+    assert.deepEqual(api.join([]), ["c"])
+    assert.deepEqual(api.lastRow([row, { id: 2, name: "" }]), { id: 2, name: "" })
+    assert.equal(api.lastText([]), null)
+    assert.deepEqual(api.known(row), row)
+    assert.throws(() => api.known({ id: 0, name: "x" }), {
+      code: "ERR_BLOOD_RESULT",
+      message: "Row 'x' has no id.",
+    })
+    assert.equal(api.place("/tmp"), "/tmp")
+    const value = {}
+    assert.equal(
+      api.same(value, (item, text) => (assert.equal(text, "x"), item)),
+      value,
+    )
+    const reference = api.createReference(value)
+    assert.equal(api.getReference(api.hold(reference)), value)
+    api.disposeReference(reference)
+    const out = new Float64Array(2)
+    api.fill(3, 0.5, out)
+    assert.deepEqual(out, Float64Array.of(1.5, 1.5))
   }
-  assert.throws(() => parseModule(source.replace("move bytes", "move mut bytes")), /move/)
 })
 
 test("moving a fresh vector leaves even overlapping JS inputs intact", async (t) => {

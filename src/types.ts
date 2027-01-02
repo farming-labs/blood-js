@@ -77,6 +77,8 @@ export interface CallbackType {
   awaited?: boolean
   kind: "callback"
   params: BloodType[]
+  // The positions of the values that Blood gives away.
+  moves?: number[]
   result: BloodType
 }
 
@@ -360,7 +362,13 @@ export type Leaf = Layered & {
   enumeration?: EnumType
   // A type with a rule. If JavaScript supplies the value, this also says what an error expects.
   refined?: { name: string; expected?: string }
-  callback?: { awaited?: boolean; symbol: string; params: Leaf[]; result: Leaf }
+  callback?: {
+    awaited?: boolean
+    symbol: string
+    params: Leaf[]
+    moves?: number[]
+    result: Leaf
+  }
   // A value in the encoding of a list element, which fits in one argument.
   encoded?: Shape
 }
@@ -534,6 +542,7 @@ export function shape(type: BloodType, argument = false, blood = false): Shape {
         optional: false,
         callback: {
           ...(type.awaited && { awaited: true }),
+          ...(type.moves && { moves: type.moves }),
           symbol: symbolOf(type),
           params: type.params.map((p) => callbackValue(p, false, blood)),
           result: callbackValue(type.result, true, blood),

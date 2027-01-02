@@ -1426,11 +1426,16 @@ export function parseModule(
         }
         const fields: Parameter[] = []
         do {
-          fields.push({ name: String(fields.length), type: type(position, depth) })
+          const move = take("move")
+          const field = { name: String(fields.length), type: type(position, depth) }
+          fields.push({ ...field, ...(move && { move }) })
         } while (take(",") && peek() !== ")")
         expect(")")
-        if (fields.length < 2 && !(position === "parameter" && peek() === "->"))
-          fail(start, "A tuple needs at least two fields.")
+        if (position !== "parameter" || peek() !== "->") {
+          if (fields.some((field) => field.move))
+            fail(start, "Remove `move` from this tuple. Put it in front of the whole parameter.")
+          if (fields.length < 2) fail(start, "A tuple needs at least two fields.")
+        }
         return { kind: "tuple", fields }
       }
       default:
@@ -1675,12 +1680,10 @@ export function parseModule(
       if (take("->")) {
         if (tasks)
           fail(paramStart, "Remove the JS callback from this task export. Pass input data instead.")
-        const args =
-          input === "()"
-            ? []
-            : listed && typeof input === "object" && input.kind === "tuple"
-              ? input.fields.map((f) => f.type)
-              : [input]
+        const list =
+          listed && typeof input === "object" && input.kind === "tuple" ? input.fields : undefined
+        const args = input === "()" ? [] : (list?.map((f) => f.type) ?? [input])
+        const moves = list?.flatMap((f, i) => (f.move ? [i] : [])) ?? []
         const result = type("return")
         for (const t of [...args, result]) {
           if (typeof t === "object" && t.kind === "class")
@@ -1690,7 +1693,13 @@ export function parseModule(
             )
           if (t === "FilePath") fail(paramStart, "Use str for a path in a callback.")
         }
-        input = { kind: "callback", params: args, result, ...(awaited && { awaited }) }
+        input = {
+          kind: "callback",
+          params: args,
+          ...(moves.length && { moves }),
+          result,
+          ...(awaited && { awaited }),
+        }
       }
       const instance =
         typeof input === "object" && input.kind === "class" && !input.optional ? input : undefined
@@ -1699,10 +1708,22 @@ export function parseModule(
           paramStart,
           "Use mut only on a class instance or a numeric slice such as mut bytes: [u8].",
         )
-      if (move && (member || !vectorElement(input)))
+      const element = move && sliceElement(input)
+      if (element)
         fail(
           paramStart,
-          "Use `move` on a numeric vector of a free function, such as `move bytes: Vec<u8>`.",
+          `Use \`move ${word}: Vec<${element}>\`. Blood only borrows a [${element}].`,
+        )
+      if (
+        move &&
+        typeof input === "object" &&
+        (input.kind === "class" || input.kind === "callback")
+      )
+        fail(
+          paramStart,
+          input.kind === "class"
+            ? `Remove \`move\`. JavaScript can still use this ${nameOf(input, true)} after the call.`
+            : "Remove `move`. Blood can only borrow a callback.",
         )
       const typeText = source.slice(typeStart, tokens[cursor - 1]!.end)
       if (typeof input !== "object" || input.kind !== "callback")

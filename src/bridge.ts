@@ -107,7 +107,7 @@ function wrapper(
       return record
     }
     if (value.callback) {
-      const { symbol, params: domain, result } = value.callback
+      const { symbol, params: domain, moves, result } = value.callback
       const ctx = context()
       const vars = domain.map(() => local("param"))
       const args = ["context: u64", ...domain.map((p, i) => `arg${i}: ${wireType(p)}`)]
@@ -115,7 +115,7 @@ function wrapper(
       const bytes = result.type === "str" || result.type === "array"
       const returns = unit ? "" : " -> " + (bytes ? "u64" : result.type)
       callbacks.set(symbol, `(${args.join(", ")})${returns}`)
-      const block = vars.join(", ")
+      const block = vars.map((v, i) => (moves?.includes(i) ? "move " + v : v)).join(", ")
       const wire = vars.map((v, i) => wireValue(domain[i]!, v))
       const invoke = `BloodJsInput.${symbol}(${[ctx, ...wire].join(", ")})`
       const verify = `assert BloodJsInput.ok(${ctx})`
@@ -374,11 +374,6 @@ function wrapper(
     // A missing instance has no handle, which already means `.None`.
     if (!fallback || (value.kind === "leaf" && value.instance)) {
       arg = input(value, mutable)
-      if (move) {
-        const owned = local("owned")
-        prelude.push(`let ${owned} = ${arg}`)
-        arg = owned
-      }
     } else {
       const { present, body } = given(() => input(value))
       const standard = `${namespace}.blood_js_default_${index}_${i}${typeArgs}()`
@@ -387,14 +382,13 @@ function wrapper(
         `let ${arg}: ${listType(value, path)} = if ${present} {\n${body}\n} else { ${standard} }`,
       )
     }
-    if (fn.requires && !(value.kind === "leaf" && value.callback)) {
-      if (!/^(?:mut )?\w+$/.test(arg)) {
-        const id = local("value")
-        prelude.push(`let ${id}: ${listType(value, path)} = ${arg}`)
-        arg = id
-      }
-      readable.push(arg)
+    const read = fn.requires && !(value.kind === "leaf" && value.callback)
+    if ((read || move) && !/^(?:mut )?\w+$/.test(arg)) {
+      const id = local("value")
+      prelude.push(`let ${id}: ${listType(value, path)} = ${arg}`)
+      arg = id
     }
+    if (read) readable.push(arg)
     args.push((move ? "move " : "") + arg)
   }
   let call = fn.constant ? name : `${name}${typeArgs}(${args.join(", ")})`

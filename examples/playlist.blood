@@ -1,0 +1,22 @@
+namespace playlist
+
+pub struct Song { pub title: str, pub seconds: u32 }
+
+/// Keeps songs in order.
+pub struct Playlist { priv songs: Vec<Song> }
+
+pub fn Playlist.new(move songs: Vec<Song> = []) -> Playlist { Playlist { songs: move songs } }
+
+/// Add a song at the end.
+pub fn Playlist.add(mut list: Playlist, move song: Song) { list.songs.push(move song) }
+
+/// @js get name=titles
+pub fn Playlist.read_titles(list: Playlist) -> Vec<str> {
+    [song.title.clone() for song in list.songs]
+}
+
+/// Return a song with another title.
+pub fn Song.rename(move song: Song, move title: str) -> Song {
+    song.title = move title
+    song
+}

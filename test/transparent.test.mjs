@@ -686,11 +686,6 @@ test("mistakes with a transparent struct fail at their source line", () => {
       "Remove the default of 'a'. Only JavaScript can supply this value.",
     ],
     [
-      mark + "pub struct T { pub a: Vec<u8> }\npub fn f(move a: T) { }",
-      4,
-      /^Use `move` on a numeric vector/,
-    ],
-    [
       mark + "pub struct T { pub a: str }\npub fn f(a: T, mut b: [u8]) { }",
       4,
       "Use only scalar and slice arguments alongside a mutable slice.",

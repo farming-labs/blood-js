@@ -566,7 +566,6 @@ test("mistakes with an array fail at their source line", () => {
     ["pub fn f(a: Option<Option<[f64; 2]>>) { }", 2, /^Use Option<T> with a scalar/],
     ["pub fn f(a: Set<[u8; 2]>) { }", 2, "Use a scalar, string or fieldless enum in a set."],
     ["pub fn f(mut a: [f64; 2]) { }", 2, /^Use mut only on a class instance or a numeric slice/],
-    ["pub fn f(move a: [f64; 2]) { }", 2, /^Use `move` on a numeric vector/],
     [
       "pub fn f(mut a: [f64], b: [str; 2]) { }",
       2,

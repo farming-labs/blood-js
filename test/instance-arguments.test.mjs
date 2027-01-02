@@ -464,7 +464,10 @@ pub fn Moved.new() -> Moved { Moved { n: 1 } }
   )
   assert.throws(() => parse("pub fn read(run: i32 -> Plain) { }"), /'Plain' is a class\./)
   assert.throws(() => parse("pub fn read(mut plain: Option<Plain>) { }"), /Use mut only on/)
-  assert.throws(() => parse("pub fn read(move plain: Plain) { }"), /Use `move` on/)
+  assert.throws(
+    () => parse("pub fn read(move plain: Plain) { }"),
+    /Remove `move`\. JavaScript can still use this Plain/,
+  )
   assert.throws(
     () => parse("pub fn fill(mut out: [u8], plain: Plain) { }"),
     /Use only scalar and slice arguments/,

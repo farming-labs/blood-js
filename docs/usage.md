@@ -349,6 +349,32 @@ Blood evaluates the defaults, so they can use private constants and functions of
 
 A record that Blood returns always has all of its fields. If the same struct is also a parameter, the declarations contain a second type for the result, such as `$Layout` beside `Layout`.
 
+### Store or change an argument
+
+Blood borrows an argument, so a function that stores or changes one has to clone it first. Put `move` in front of the parameter to own the value instead. The binding makes a new one for every call anyway. The [example](../examples/playlist.blood) declares these functions.
+
+```blood
+pub fn Playlist.add(mut list: Playlist, move song: Song) { list.songs.push(move song) }
+
+pub fn Song.rename(move song: Song, move title: str) -> Song {
+    song.title = move title
+    song
+}
+```
+
+```js
+import { Playlist, Song } from "./examples/playlist.blood"
+
+const song = { title: "Tizita", seconds: 254 }
+const list = new Playlist()
+list.add(song)
+list.add(Song.rename(song, "Tizita (live)"))
+console.log(list.titles) // ["Tizita", "Tizita (live)"]
+console.log(song.title) // "Tizita"
+```
+
+JavaScript passes the same values as without `move` and keeps its own. A slice such as `[u8]`, a callback and an [instance](#keep-state-in-blood) stay with JavaScript, so the build refuses `move` there. A callback can also own the values that it gets, as in `next: (move Song) -> ()`.
+
 ### Check a number with a rule
 
 A Blood type can add a rule to a number or a `bool`. Blood then checks each value from JavaScript before the call starts. The [example](../examples/mixer.blood) limits the volume of a channel.
@@ -490,7 +516,7 @@ A `Map` or `Set` keeps insertion order until you call `remove` in Blood. JavaScr
 
 A `[f64]` parameter accepts a `Float64Array`, and `Vec<i64>` returns a `BigInt64Array`. A `[u8]` parameter also accepts a Node `Buffer`. A synchronous native free function with plain inputs reads a `[T]` view directly. For `Vec<T>` and present `Option<Vec<T>>` arguments it copies the selected range once into a private Blood vector. For workers, callbacks, methods and object arguments, the native adapter captures each owned vector before another argument can run JavaScript. It uses a temporary native copy if the Blood handle table is full. Borrowed slices in those calls and WebAssembly inputs still need a separate copy. Use `Vec<T>` for an owned copy in Blood. Pass `null` for a missing `Option<Vec<T>>` or a zero-length typed array for an empty vector. Typed arrays preserve their binary contents. Floating-point scalar arguments require finite values.
 
-Use [`move bytes: Vec<u8>`](../examples/move.blood) when a free function needs to edit, consume or return a private copy. The adapter copies the selected range into a Blood vector and moves that vector into the function. The original JS view stays attached and unchanged. All numeric vector element types work. For example, `withFirst(Buffer.of(1, 2), 42)` returns a Buffer containing `42, 2`. Use a mutable slice to change the caller's storage.
+Use [`move bytes: Vec<u8>`](../examples/move.blood) when a function needs to edit, [store](#store-or-change-an-argument) or return a private copy. The adapter copies the selected range into a Blood vector and moves that vector into the function. The original JS view stays attached and unchanged. All numeric vector element types work. For example, `withFirst(Buffer.of(1, 2), 42)` returns a Buffer containing `42, 2`. Use a mutable slice to change the caller's storage.
 
 For a large owned result, mark a free function with [`/// @js external`](../examples/owned.blood). Return `Vec<T>` or `Result<Vec<T>, str>` with any of the ten numeric element types. Node exposes nonempty `Vec<u8>` results as writable Buffers and other vectors as the corresponding typed array. For example, [`scale(Float64Array.of(-0.5, 21), 2)`](../examples/move.blood) returns a `Float64Array` containing `-1, 42`. Blood releases it when the last view goes away. This saves the copy from Blood to Node while Blood has a free handle. If all handles are busy, the adapter copies into independent native storage with the same transfer rules. An async call still copies its input, and WebAssembly still returns a fresh typed array.
 
@@ -568,7 +594,7 @@ publicKey(Buffer.alloc(31)) // RangeError: Pass a Uint8Array with 32 elements fo
 
 Another length throws before Blood runs, with the code `ERR_OUT_OF_RANGE`. Numbers use the same typed arrays as in a `Vec`, and other items an ordinary array. TypeScript declares a tuple such as `[string, string, string, string]` for up to 8 of them, and `string[]` beyond that. It cannot see the length of a typed array.
 
-An array fits into options, records, maps, callbacks and workers like a `Vec`. Only `move` and [`@js external`](#buffers-and-typed-arrays) need a vector. Blood keeps an array on the stack, so the build refuses one that can take more than 32 KB, such as `[f64; 5000]`. All arrays in one level of a [tree](#pass-a-tree) can take 512 bytes. Use a `Vec` for more.
+An array fits into options, records, maps, callbacks and workers like a `Vec`. Only [`@js external`](#buffers-and-typed-arrays) needs a vector. Blood keeps an array on the stack, so the build refuses one that can take more than 32 KB, such as `[f64; 5000]`. All arrays in one level of a [tree](#pass-a-tree) can take 512 bytes. Use a `Vec` for more.
 
 ### Use an enum at runtime
 
