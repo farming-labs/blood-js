@@ -10,3 +10,14 @@ pub fn add_minutes(start: JSDate, minutes: i32) -> JSDate {
 }
 
 pub fn timestamp(value: JSDate) -> i64 { value.milliseconds }
+
+pub struct Trial {
+    pub start: std.time.Timestamp
+    pub end: std.time.Timestamp
+}
+
+/// A trial that lasts some days.
+/// @js name=startTrial
+pub fn start_trial(start: std.time.Timestamp, days: u16) -> Trial fails { std.Overflow } {
+    Trial { start, end: std.time.add(start, std.time.seconds(days.to_i64() * 86400))? }
+}

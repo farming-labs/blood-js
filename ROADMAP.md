@@ -52,6 +52,7 @@ See the [Vite](test/vite.test.mjs), [optional value](test/option.test.mjs), [Web
 ## 7. Expand the bindings
 
 - [x] Convert [Date values](examples/dates.blood) in worker calls, callbacks, records and arrays. [Check](test/dates.test.mjs) invalid dates and the exact millisecond limits.
+- [x] Use Blood's own [`std.time.Timestamp`](examples/dates.blood) as a Date. [Check](test/timestamps.test.mjs) the limits of its nanoseconds, rounding before 1970, 15 kinds of values, callbacks, workers, the clock and TypeScript.
 - [x] Map all ten numeric typed arrays, owned vectors, optional strings and vectors, records, tuples and fieldless enums to checked JS values.
 - [x] Export [string and numeric enum objects](examples/enums.blood) with [checked inputs and read-only TypeScript declarations](test/enums.test.mjs). Choose the number of a variant.
 - [x] Export [constants](examples/constants.blood) as read-only values. [Check](test/constants.test.mjs) each supported type, name conflicts and mismatched packages.

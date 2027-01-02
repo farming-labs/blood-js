@@ -289,6 +289,7 @@ Use one namespace per standalone file. The binding generator exposes explicit to
 | `i8`, `u8`, `i16`, `u16`, `i32`, `u32` | `number`             | Whole numbers in range                                                   |
 | `f32`, `f64`                           | `number`             | Finite inputs, rounded to the selected precision                         |
 | `i64`, `u64`                           | `bigint`             | Exact 64-bit range                                                       |
+| `std.time.Timestamp`                   | `Date`               | From 1677 to 2262. [Results round down](#pass-a-date) to milliseconds    |
 | `JSDate`                               | `Date`               | Signed milliseconds since the Unix epoch                                 |
 | `JSBigInt`                             | `bigint`             | Pass any size through Blood. JavaScript handles arithmetic               |
 | `bool`                                 | `boolean`            | No coercion                                                              |
@@ -480,7 +481,31 @@ The binding asks Blood before the call and throws a `RangeError` with the first 
 
 ### Pass a Date
 
-The [date example](../examples/dates.blood) declares `/// @js date` above `pub struct JSDate { pub milliseconds: i64 }`. Use the wrapper in parameters, results, optional fields, arrays and JavaScript callbacks.
+JavaScript passes a `Date` for Blood's own `std.time.Timestamp`. The [date example](../examples/dates.blood) adds some days to one.
+
+```blood
+pub struct Trial {
+    pub start: std.time.Timestamp
+    pub end: std.time.Timestamp
+}
+
+/// A trial that lasts some days.
+/// @js name=startTrial
+pub fn start_trial(start: std.time.Timestamp, days: u16) -> Trial fails { std.Overflow } {
+    Trial { start, end: std.time.add(start, std.time.seconds(days.to_i64() * 86400))? }
+}
+```
+
+```js
+import { startTrial } from "./examples/dates.blood"
+
+const { end } = startTrial(new Date("2027-01-01T09:30:00Z"), 14)
+console.log(end.toISOString()) // 2027-01-15T09:30:00.000Z
+```
+
+Blood counts nanoseconds in 64 bits, which reach from 1677 to 2262. Any other Date throws a `RangeError` before the call. A Date has no smaller unit than the millisecond, so results round down.
+
+For the whole range of a Date, declare `/// @js date` above `pub struct JSDate { pub milliseconds: i64 }`. Use either type in parameters, results, optional fields, arrays and JavaScript callbacks.
 
 ```js
 import { addMinutes, timestamp } from "./examples/dates.blood"

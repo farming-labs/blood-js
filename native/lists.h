@@ -12,7 +12,7 @@ typedef struct bj_list_spec {
 #ifdef BLOOD_JS_REFERENCE_H
         BJ_L_reference,
 #endif
-        BJ_L_recursive, BJ_L_instance, BJ_L_checked, BJ_L_date, BJ_L_bool, BJ_L_i8, BJ_L_u8, BJ_L_i16, BJ_L_u16, BJ_L_i32, BJ_L_u32,
+        BJ_L_recursive, BJ_L_instance, BJ_L_checked, BJ_L_date, BJ_L_timestamp, BJ_L_bool, BJ_L_i8, BJ_L_u8, BJ_L_i16, BJ_L_u16, BJ_L_i32, BJ_L_u32,
         BJ_L_i64, BJ_L_u64, BJ_L_f32, BJ_L_f64
     } kind;
     bool optional;
@@ -323,6 +323,7 @@ static BJ_OUTLINE bool bj_list_write_part(napi_env env, napi_value value, bj_lis
                bj_list_append(env, writer, &n, sizeof(n));                         \
     }
     BJ_LIST_WRITE(date, int64_t)
+    BJ_LIST_WRITE(timestamp, int64_t)
     BJ_LIST_WRITE(bool, bool)
     BJ_LIST_WRITE(i8, int8_t)
     BJ_LIST_WRITE(u8, uint8_t)
@@ -497,6 +498,7 @@ static BJ_OUTLINE napi_value bj_list_read_part(napi_env env, bj_list_reader *in,
         if (!bj_list_take(env, in, &n, sizeof(n))) return NULL;                    \
         return bj_make_##tag(env, n);                                              \
     }
+    case BJ_L_timestamp:
     BJ_LIST_READ(date, int64_t)
     BJ_LIST_READ(bool, bool)
     BJ_LIST_READ(i8, int8_t)

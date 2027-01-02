@@ -403,6 +403,8 @@ function input(value: unknown, spec: Shape, name: string, args: Input[], refs: H
 }
 
 const dateTime = Date.prototype.getTime
+// The milliseconds whose nanoseconds fit in 64 bits.
+const maxTimestamp = 9223372036854
 const textSpec: Leaf = { kind: "leaf", type: "str", optional: false }
 
 function scalar(value: unknown, spec: Leaf, name: string): Scalar {
@@ -413,7 +415,10 @@ function scalar(value: unknown, spec: Leaf, name: string): Scalar {
     } catch {
       return invalid(name, "a Date")
     }
-    return Number.isFinite(ms) ? BigInt(ms) : invalid(name, "a valid Date", true)
+    if (!Number.isFinite(ms)) return invalid(name, "a valid Date", true)
+    return spec.date === "ns" && Math.abs(ms) > maxTimestamp
+      ? invalid(name, "a Date from 1677 to 2262", true)
+      : BigInt(ms)
   }
   const { type, enumeration } = spec
   const expected = "a valid " + type

@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util"
 import {
+  isDate,
   isNumeric,
   instancesOf,
   plainName,
@@ -74,7 +75,7 @@ function unionKind({ named, fields }: TaggedType["variants"][number]): UnionKind
     type === "ArrayBuffer" ||
     type === "DataView" ||
     type === "Uint8ClampedArray" ||
-    type === "JSDate"
+    isDate(type)
   )
     return "object"
 }
@@ -1155,7 +1156,7 @@ export function parseModule(
       if (element.kind === "box") return listDepth(element.inner) + 1
       return element.kind === "list" ? element.depth + 1 : 1
     }
-    if (wrapperNames.has(element) || element.startsWith("Option<"))
+    if (wrapperNames.has(element) || isDate(element) || element.startsWith("Option<"))
       return 1 + (element.match(/Vec</g)?.length ?? 0)
     return element.startsWith("Vec<") && isNumeric(element.slice(4, -1)) ? 2 : 0
   }
@@ -1193,7 +1194,7 @@ export function parseModule(
     if (type === "bool") return 1
     if (isNumeric(type)) return Number(type.slice(1)) / 8
     if (type === "std.json.Value") return 56
-    if (isOpaque(type) || type === "JSDate" || type === "JSReference") return 8
+    if (isOpaque(type) || isDate(type) || type === "JSReference") return 8
     // A text or a vector. The type of an option around a number is a string, too.
     if (typeof type === "string") return 24
     const sum = (fields: Parameter[]) =>
@@ -1350,6 +1351,7 @@ export function parseModule(
       case "std.BTreeSet":
         return collection(word.replace("std.", "") as Collection, start, position, depth)
       case "std.json.Value":
+      case "std.time.Timestamp":
         return word
       case "Option":
       case "std.Option": {

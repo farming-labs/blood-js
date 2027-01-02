@@ -24,7 +24,17 @@ import {
   isSystemError,
   type ErrorType,
 } from "./types.js"
-import { listHelper, listType, open, variant, wrap, type ListContext, type Names } from "./lists.js"
+import {
+  listHelper,
+  listType,
+  makeDate,
+  milliseconds,
+  open,
+  variant,
+  wrap,
+  type ListContext,
+  type Names,
+} from "./lists.js"
 import { addState, keyOf, storeHelpers } from "./stores.js"
 import {
   caughtText,
@@ -199,10 +209,11 @@ function wrapper(
   }
 
   // The value that a single number stands for.
-  function typed({ reference, opaque, date, enumeration, refined }: Leaf, raw: string) {
+  function typed(value: Leaf, raw: string) {
+    const { reference, opaque, enumeration, refined } = value
     if (reference) return `${path("JSReference")} { slot: ${raw} }`
     if (opaque) return `${path(opaque)} { slot: ${raw} }`
-    if (date) return `${path("JSDate")} { milliseconds: ${raw} }`
+    if (value.date) return makeDate(value, raw, path)
     if (refined) return `${path(refined.name)}(${raw})`
     if (!enumeration) return raw
     const name = path(enumeration.name)
@@ -352,7 +363,7 @@ function wrapper(
     if (outer) return wireValue(outer.content, open(outer.layer, outer.content, expr, path))
     if (value.kind === "leaf" && value.instance) return keep(value.instance, expr)
     if (value.kind === "leaf" && value.encoded) return `${codec(value.encoded, false)}(${expr})`
-    if (value.kind === "leaf" && value.date) return expr + ".milliseconds"
+    if (value.kind === "leaf" && value.date) return milliseconds(value, expr)
     if (value.kind === "leaf" && (value.opaque || value.reference)) return expr + ".slot"
     if (value.kind !== "leaf" || !value.enumeration) return expr
     const arms = value.enumeration.variants.map((variant, i) => `.${variant} => ${i}u32`)

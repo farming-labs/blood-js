@@ -147,6 +147,12 @@ static inline bool bj_read_date(napi_env env, napi_value value, const char *name
     return true;
 }
 
+// Blood counts the nanoseconds of its own timestamps in 64 bits.
+static inline bool bj_read_timestamp(napi_env env, napi_value value, const char *name, int64_t *out) {
+    if (!bj_read_date(env, value, name, out)) return false;
+    return llabs(*out) <= INT64_MAX / 1000000 || bj_invalid(env, name, "a Date from 1677 to 2262", true);
+}
+
 static inline napi_value bj_make_date(napi_env env, int64_t ms) {
     if (ms < -INT64_C(8640000000000000) || ms > INT64_C(8640000000000000)) {
         napi_throw_error(env, "ERR_BLOOD_RESULT", "Blood returned a timestamp outside the Date range.");

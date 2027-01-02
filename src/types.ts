@@ -49,12 +49,17 @@ export function isOpaque(type: unknown): type is OpaqueType {
   return typeof type === "string" && Object.hasOwn(opaqueTypes, type)
 }
 type ByteView = "ArrayBuffer" | "DataView" | "Uint8ClampedArray"
+// Blood's own timestamp counts nanoseconds, and `JSDate` milliseconds.
+type DateType = "JSDate" | "std.time.Timestamp"
+export function isDate(type: unknown): type is DateType {
+  return type === "JSDate" || type === "std.time.Timestamp"
+}
 export type BloodType =
   | ByteView
   | AtomicType
   | OpaqueType
-  | "JSDate"
-  | "Option<JSDate>"
+  | DateType
+  | `Option<${DateType}>`
   | "JSReference"
   | "std.json.Value"
   | "Latin1String"
@@ -351,7 +356,8 @@ export type Leaf = Layered & {
   // The layers inside the `Option` of an optional value.
   inner?: Layer[]
   opaque?: OpaqueType
-  date?: boolean
+  // Milliseconds since 1970. Blood's own timestamp has a smaller range, because it counts nanoseconds.
+  date?: true | "ns"
   reference?: boolean
   encoding?: "latin1" | "utf16" | "path"
   view?: ByteView
@@ -622,7 +628,8 @@ export function shape(type: BloodType, argument = false, blood = false): Shape {
     }
   const optional = type.startsWith("Option<")
   const plain = optional ? type.slice(7, -1) : type
-  if (plain === "JSDate") return { kind: "leaf", type: "i64", optional, date: true }
+  if (isDate(plain))
+    return { kind: "leaf", type: "i64", optional, date: plain === "JSDate" || "ns" }
   const json = jsonVector(plain)
   if (json) return { kind: "leaf", type: "str", optional, json }
   if (plain === "()" || plain === "str" || isScalar(plain))

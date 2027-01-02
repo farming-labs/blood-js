@@ -69,7 +69,7 @@ function listSpec(value: Shape, settings = ""): string {
     return `${open}.kind = BJ_L_recursive, .fields = &bj_layout_${value.recursive.layout} }`
   const start = `${open}.optional = ${value.optional}, .kind = BJ_L_`
   const fixed = value.size ? `.fixed = true, .count = ${value.size}, ` : ""
-  if (value.date) return start + "date }"
+  if (value.date) return start + (value.date === "ns" ? "timestamp }" : "date }")
   if (value.reference) return start + "reference }"
   if (value.view) return start + value.view + " }"
   if (value.encoding) return start + value.encoding + " }"
@@ -146,7 +146,7 @@ function readValue(
   if (items) return `bj_read_list(${params}, ${list(items)}, ${values()})`
   if (value.opaque) return `bj_read_opaque(${params}, ${values()}, BJ_${value.opaque})`
   if (value.reference) return `bj_read_reference(env, ${source}, ${values()}, ${target})`
-  if (value.date) return `bj_read_date(${params})`
+  if (value.date) return `bj_read_${value.date === "ns" ? "timestamp" : "date"}(${params})`
   if (value.json)
     return `bj_read_json(${params}, ${jsonKind(value.json.element)}, ${value.json.depth})`
   if (value.encoding === "path") return `bj_read_path(${params})`

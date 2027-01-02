@@ -71,6 +71,16 @@ export function open(layer: Layer, content: Shape, outer: string, path: Path) {
   return `std.Box.view<${type}>(${outer})${range ? "[..]" : ""}`
 }
 
+// JavaScript counts the time in milliseconds. Round down, also before 1970.
+export function makeDate({ date }: Leaf, ms: string, path: Path) {
+  return date === "ns"
+    ? `std.time.Timestamp { ns: ${ms} * 1000000i64 }`
+    : `${path("JSDate")} { milliseconds: ${ms} }`
+}
+export function milliseconds({ date }: Leaf, expr: string) {
+  return date === "ns" ? `std.i64.div_floor(${expr}.ns, 1000000i64)` : expr + ".milliseconds"
+}
+
 export function listType(value: Shape, path: Path): string {
   const outer = peel(value)
   if (outer) {
@@ -83,7 +93,7 @@ export function listType(value: Shape, path: Path): string {
     return "(" + value.fields.map((f) => listType(f.value, path)).join(", ") + ")"
   if (value.kind !== "leaf") return path(value.name!)
   if (value.optional) return `Option<${listType(present(value), path)}>`
-  if (value.date) return path("JSDate")
+  if (value.date) return value.date === "ns" ? "std.time.Timestamp" : path("JSDate")
   if (value.reference) return path("JSReference")
   if (value.recursive) return path(value.recursive.name)
   const name = wrapper(value)
@@ -207,7 +217,7 @@ export function listHelper(
       const field = v.encoding === "utf16" ? "units" : "bytes"
       return bind(`${path(wrapped)} { ${field}: ${data} }`)
     }
-    if (v.date) return bind(`${path("JSDate")} { milliseconds: ${number("i64")} }`)
+    if (v.date) return bind(makeDate(v, number("i64"), path))
     if (v.reference) return bind(`${path("JSReference")} { slot: ${number("u64")} }`)
     if (v.collection) {
       const count = number("u64")
@@ -381,7 +391,7 @@ export function listHelper(
     } else if (v.enumeration) {
       const cases = v.enumeration.variants.map((variant, i) => `.${variant} => ${i}u32`)
       put("u32", `match ${expr} { ${cases.join(", ")} }`)
-    } else if (v.date) put("i64", expr + ".milliseconds")
+    } else if (v.date) put("i64", milliseconds(v, expr))
     else if (v.opaque || v.reference) put("u64", expr + ".slot")
     else if (v.type === "bool") put("u8", `if ${expr} { 1u8 } else { 0u8 }`)
     else if (v.type !== "array" && v.type !== "()") put(v.type, expr)
