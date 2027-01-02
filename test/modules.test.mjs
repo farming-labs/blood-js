@@ -322,7 +322,7 @@ test("mistakes name the file that contains them", () => {
         "b.blood": model + "\npub struct A { a: u8 }",
       },
       "b.blood:3:16",
-      "Expose every field of 'bad.model.A' with pub. A class belongs into the entry with its methods.",
+      "Expose every field of 'bad.model.A' with pub. For a class, also put `/// @js export bad.model` above the namespace of the entry.",
     ],
     [
       {
@@ -330,7 +330,7 @@ test("mistakes name the file that contains them", () => {
         "b.blood": model + "/// @js class\npub struct A { a: u8 }",
       },
       "b.blood:3:14",
-      "Declare 'bad.model.A' in the namespace of the entry. Only functions of the entry become its methods.",
+      "Put `/// @js export bad.model` above the namespace of the entry. 'bad.model.A' needs the functions of this file as its methods.",
     ],
     [
       {

@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process"
-import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
+import { appendFileSync, existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { delimiter, dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -166,8 +166,13 @@ function prepare(
   const { manifest, bridge } = renderBridge(mod, wasm, project, asyncNames)
   const dir = project?.adapter ?? cwd
   writeFileSync(join(dir, "package.blood"), manifest)
-  const helpers = (mod.helpers ?? []).map((helper) => `\n${helper}\n`)
-  writeFileSync(project?.entry ?? join(dir, "entry.blood"), source + helpers.join(""))
+  const entry = project?.entry ?? join(dir, "entry.blood")
+  writeFileSync(entry, source)
+  for (const { text, filename, namespace } of mod.helpers ?? []) {
+    // Another file can end in a different namespace.
+    if (filename) appendFileSync(project!.copyOf(filename), `\nnamespace ${namespace}\n${text}\n`)
+    else appendFileSync(entry, `\n${text}\n`)
+  }
   writeFileSync(join(dir, "bridge.blood"), bridge)
 }
 

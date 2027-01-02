@@ -6,6 +6,7 @@ import {
   enumKeys,
   groups,
   nameOf,
+  ownerOf,
   numeric,
   isNumeric,
   isOpaque,
@@ -677,7 +678,7 @@ export function renderDeclarations(
       .join("") +
     Array.from(held, ([name, [first]]) => {
       if (mod.enums?.some((type) => type.name === name)) return ""
-      const [bloodName] = nameOf(mod.functions[first!.index]!, true).split(".") as [string]
+      const bloodName = ownerOf(mod.functions[first!.index]!, true)
       // The type has the documentation already, unless it only holds functions.
       const docs = declared?.types.has(name) ? [] : docsOf(mod, { name, bloodName })
       return `${comment(docs, indent)}${constant}${name}: ${objectType(functionsOf(name), indent, true)}\n`

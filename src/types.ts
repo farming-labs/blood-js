@@ -315,6 +315,8 @@ export interface ErrorType {
 export interface BloodFunction {
   name: string
   bloodName?: string
+  // Missing for a function in the namespace of the entry.
+  namespace?: string
   typeArgs?: string[]
   externalElement?: Numeric
   eager?: boolean
@@ -335,19 +337,26 @@ export interface BloodFunction {
   declared?: string
 }
 
+// A function that the bridge calls. It joins the file of the function that needs it, because only
+// that namespace can use its private names, and the names in a default mean the same there.
+export interface Helper {
+  text: string
+  // Missing for the entry.
+  filename?: string
+  namespace?: string
+}
+
 export interface BloodModule {
   namespace: string
   functions: BloodFunction[]
-  // Functions that the bridge calls. They join the source of the entry, because only its own
-  // namespace can use private names, and the names in a default mean the same there.
-  helpers?: string[]
+  helpers?: Helper[]
   classes?: ClassType[]
   enums?: EnumType[]
   // Documentation of types and their members, such as `Layout`, `Layout.width` or `Event.Batch.label`.
   docs?: Map<string, string[]>
   // The full names of wrappers outside the namespace, such as `app.model.JSDate`.
   wrappers?: Record<string, string>
-  // The other sources that declare types of these functions.
+  // The other sources that declare these functions or their types.
   files?: string[]
   references?: boolean
 }
@@ -419,6 +428,7 @@ export type Shape =
 export interface Binding {
   name: string
   bloodName?: string
+  namespace?: string
   typeArgs?: string[]
   externalElement?: Numeric
   eager?: boolean
@@ -713,10 +723,16 @@ export function capabilities(mod: BloodModule) {
   )
 }
 
+// The type of a method or of another function that belongs to a type.
+export function ownerOf(fn: BloodFunction | Binding, blood: boolean) {
+  const [owner] = nameOf(fn, blood).split(".") as [string]
+  return blood && fn.namespace ? `${fn.namespace}.${owner}` : owner
+}
+
 function storesOf(fn: BloodFunction, blood: boolean) {
   const types = [...fn.params.map((p) => p.type), fn.result]
   const names = types.flatMap((type) => classNames(type, blood))
-  if (fn.member?.kind === "method") names.unshift(nameOf(fn, blood).split(".")[0]!)
+  if (fn.member?.kind === "method") names.unshift(ownerOf(fn, blood))
   return [...new Set(names)]
 }
 
@@ -750,6 +766,7 @@ export function binding(fn: BloodFunction, blood = false): Binding {
     ...((faults.length > 1 || faults[0]) && { faults }),
     ...(blood && fn.errors && { errors: fn.errors }),
     ...(fn.bloodName && { bloodName: fn.bloodName }),
+    ...(blood && fn.namespace && { namespace: fn.namespace }),
     ...(fn.typeArgs && { typeArgs: fn.typeArgs }),
     ...(fn.constant && { constant: true }),
     ...(blood && fn.needs && { needs: fn.needs }),

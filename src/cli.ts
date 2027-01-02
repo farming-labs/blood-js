@@ -12,12 +12,12 @@ import {
 } from "node:fs"
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
-import { basename, dirname, join, resolve, sep } from "node:path"
+import { basename, dirname, join, resolve } from "node:path"
 import { parseArgs } from "node:util"
 import { build, buildWasm, collectArtifacts, generateTypes } from "./index.js"
 import { bloodVersion, nodeHeaders, platformTag } from "./compiler.js"
 import { isNativeTarget, targets } from "./targets.js"
-import { findProject } from "./project.js"
+import { findProject, isIgnored } from "./project.js"
 
 const help = `Compile Blood functions into a native Node.js addon.
 
@@ -185,7 +185,7 @@ function watchEntry(entry: string, compile: () => void) {
       if (!name || name === basename(file)) rebuild()
       return
     }
-    if (name.split(sep).some((part) => part.startsWith(".") || part === "node_modules")) return
+    if (isIgnored(name)) return
     if (name.endsWith(".blood") || name === "package.lock") rebuild(resolve(root, name))
   })
   function close() {

@@ -1,6 +1,7 @@
 import {
   binding,
   nameOf,
+  ownerOf,
   canBorrowInputs,
   direct,
   classes,
@@ -59,7 +60,7 @@ function wireType({ type, element }: Leaf) {
 function wrapper(
   fn: Binding,
   index: number,
-  { namespace, path, prefix }: Names,
+  { namespace: home, path, prefix }: Names,
   imports: Imports,
   callbacks: Imports,
   codec: (value: Shape, decode: boolean) => string,
@@ -393,8 +394,8 @@ function wrapper(
 
   const member = fn.member
   const args: string[] = []
-  const source = nameOf(fn, true)
-  const name = `${namespace}.${source}`
+  const namespace = fn.namespace ?? home
+  const name = `${namespace}.${nameOf(fn, true)}`
   const typeArgs = fn.typeArgs ? `<${fn.typeArgs.join(", ")}>` : ""
   // What a callback throws is one more failure of the function.
   const errors: ErrorType[] = [
@@ -408,7 +409,7 @@ function wrapper(
   if (member?.kind === "method") {
     const type: ClassType = {
       kind: "class",
-      name: source.split(".")[0]!,
+      name: ownerOf(fn, true),
       mutable: !!member.mutable,
       move: !!member.move,
     }
@@ -592,7 +593,7 @@ export function renderBridge(
   function close(type: ClassType, ended: string) {
     const fn = mod.functions[disposerOf(mod, type)]
     if (!fn) return `let _ = ${ended}`
-    let call = `${namespace}.${nameOf(fn, true)}(move state)`
+    let call = `${fn.namespace ?? namespace}.${nameOf(fn, true)}(move state)`
     if (fn.error === "fails") call += " catch { _ => () }"
     else if (fn.error) call = `match ${call} { .Ok(_) => {}, .Err(_) => {} }`
     if (fn.needs)

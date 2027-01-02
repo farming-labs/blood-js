@@ -1,0 +1,20 @@
+namespace weather.station
+
+/// Collects the readings of one place.
+/// @js class
+pub struct Station { priv name: str, priv readings: Vec<weather.model.Reading> }
+
+pub fn Station.new(name: str) -> Station {
+    Station { name: name.clone(), readings: Vec.new() }
+}
+
+/// Add a reading and return how many there are.
+pub fn Station.add(mut station: Station, celsius: i32, move sky: weather.model.Sky = .Clear) -> u32 {
+    station.readings.push(weather.model.Reading { station: station.name.clone(), celsius, sky })
+    station.readings.len().to_u32()
+}
+
+/// @js get
+pub fn Station.warmest(station: Station) -> Option<weather.model.Reading> {
+    weather.api.warmest(station.readings)
+}

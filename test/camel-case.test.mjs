@@ -218,7 +218,7 @@ test("names stay as written without the setting, and converted names cannot coll
   assert(!JSON.stringify(plain.functions).includes("bloodName"))
   const parse = (text, marker = "camelCase") =>
     parseModule(`/// Docs.\n/// @js ${marker}\nnamespace bad\n${text}`, "bad.blood")
-  const only = "Use only `/// @js camelCase` above a namespace."
+  const only = "Use only `/// @js camelCase` and `/// @js export image.filters` above a namespace."
   for (const [text, line, message, marker] of [
     ["pub fn f() {}", 2, only, "camelcase"],
     ["pub fn f() {}", 2, only, "camelCase async"],

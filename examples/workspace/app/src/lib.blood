@@ -1,3 +1,4 @@
+/// @js export weather.station
 namespace weather.api
 
 pub fn fahrenheit(celsius: i32) -> i32 {

@@ -121,6 +121,7 @@ See [artifact selection](test/artifacts.test.mjs), [packed installation](test/pa
 
 - [x] Build an entry with sibling files, path dependencies and nested workspace packages. Follow changes through the CLI watcher and Vite.
 - [x] Use [types from other files](examples/workspace/app/src/model.blood) and packages of the workspace in public functions. [Check](test/modules.test.mjs) every kind of type, indirect packages, workspace members, unloaded files, refusals and the watcher.
+- [x] Export the functions and [classes of other files](examples/workspace/app/src/station.blood) and packages with a line above the namespace of the entry. [Check](test/several-files.test.mjs) private names, every kind of class, generics, callbacks, services, workers, names that clash, test files, new files and refusals.
 - [x] Specialize one generic function for multiple concrete JS names and TypeScript declarations.
 - [x] Preserve UTF-16 code units, validate Latin-1 and accept local file URLs and UTF-8 path bytes. See the [text example](examples/text.blood).
 - [x] Decode `std.json.Value` and nested vectors of text, booleans or JSON on native and browser builds with matching TypeScript declarations.

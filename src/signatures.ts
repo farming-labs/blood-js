@@ -28,6 +28,7 @@ import {
   type ClassType,
   type RecursiveType,
   type Service,
+  type Helper,
   type ErrorClass,
   type ErrorPart,
   type ErrorType,
@@ -393,7 +394,7 @@ function declareType(into: Settings, word: string, text: string, start: number, 
 
 /**
  * Read the public functions of an entry. `others` are the other sources of its project, which can
- * declare the types of these functions. The first group is the package of the entry.
+ * declare their types and more exports. The first group is the package of the entry.
  */
 export function parseModule(
   source: string,
@@ -410,7 +411,7 @@ export function parseModule(
   let tokens = scan(source, fail, comments)
   let unused = new Set(comments.filter(directive).map((line) => line.start))
   const functions: BloodFunction[] = []
-  const helpers: string[] = []
+  const helpers: Helper[] = []
   // The namespace of the entry, and that of the declaration being read.
   let home = ""
   let namespace = ""
@@ -427,6 +428,8 @@ export function parseModule(
     namespace: string
     camelCase: boolean
   }
+  // One namespace in another file, with the end of its source and its `@js` lines.
+  type Part = Place & { end: number; lines: number[] }
   const here = (): Place => ({ source, filename, tokens, unused, namespace, camelCase })
   function within<T>(place: Place, read: () => T): T {
     const outer = { ...here(), cursor, limit }
@@ -504,6 +507,8 @@ export function parseModule(
   const definitions = new Map<string, Definition>()
   const publicTypes = new Map<string, string>()
   const aliases = new Map<string, { name: string; start: number }>()
+  // The namespaces whose functions become exports, besides the entry itself.
+  const exported = new Map<string, number>()
   const docs = new Map<string, string[]>()
   function describe(path: string, above: Token[] | undefined) {
     const lines = prose(above)
@@ -560,17 +565,28 @@ export function parseModule(
     return { base: lineOf(index, index + where), rule: lineOf(index + where + 1, end) }
   }
 
-  // A namespace lasts until the next one. The line above it applies to all of its names, and the
-  // one in the entry also to the types that the entry uses from other files.
+  // A namespace lasts until the next one. The lines above it apply to all of its names, and those
+  // in the entry also to what it uses from other files. Returns the lines that export more of them.
   function openNamespace(index: number, convert = false) {
-    const lines = (tokens[index]!.docs ?? []).filter(directive)
-    if (lines.length && lines.flatMap((line) => directive(line)!).join(" ") !== "camelCase")
-      fail(lines[0]!.start, "Use only `/// @js camelCase` above a namespace.")
-    for (const line of lines) unused.delete(line.start)
+    const exports: { start: number; paths: string[] }[] = []
+    camelCase = convert
+    for (const line of (tokens[index]!.docs ?? []).filter(directive)) {
+      const [setting, ...paths] = directive(line)!
+      const { start } = line
+      if (setting === "camelCase" && !paths.length) camelCase = true
+      else if (setting === "export" && paths.every((path) => /^[A-Za-z_]\w*(?:\.\w+)*$/.test(path)))
+        exports.push({ start, paths })
+      else
+        fail(
+          start,
+          "Use only `/// @js camelCase` and `/// @js export image.filters` above a namespace.",
+        )
+      unused.delete(start)
+    }
     cursor = index + 1
     namespace = name("namespace")
     while (take(".")) namespace += "." + name("namespace")
-    camelCase = convert || lines.length > 0
+    return exports
   }
 
   function isType(index: number) {
@@ -578,6 +594,9 @@ export function parseModule(
     const fields = (kind === "struct" || kind === "enum") && body === "{"
     return pub === "pub" && !!id && (fields || (kind === "type" && body === "="))
   }
+
+  // The key in `definitions` of a type in the current namespace.
+  const idOf = (word: string) => (namespace === home ? word : namespace + "." + word)
 
   // Read the settings of a type. Its fields wait until something uses the type.
   function declare(index: number) {
@@ -588,7 +607,7 @@ export function parseModule(
       Token,
     ]
     const { text: kind } = head
-    const id = namespace === home ? word : namespace + "." + word
+    const id = idOf(word)
     if (head.linear) linear.add(id)
     for (const line of above) unused.delete(line.start)
     const lines = above.filter(directive)
@@ -659,10 +678,10 @@ export function parseModule(
           body.start,
           "Use `@js class`, `@js portable`, `@js external` or `@js external portable` on a public struct.",
         )
-      if (id !== word)
+      if (id !== word && !exported.has(namespace))
         fail(
           body.start,
-          `Declare '${id}' in the namespace of the entry. Only functions of the entry become its methods.`,
+          `Put \`/// @js export ${namespace}\` above the namespace of the entry. '${id}' needs the functions of this file as its methods.`,
         )
       classNames.add(id)
       if (marker.startsWith("external")) externals.add(id)
@@ -720,43 +739,66 @@ export function parseModule(
     publicTypes.set(name, id)
   }
 
+  // A public function or constant, which takes the lines above it.
+  const isBinding = (index: number) =>
+    tokens[index]!.text === "pub" && /^(?:fn|const)$/.test(tokens[index + 1]?.text ?? "")
+
+  // Every other line stands inside a type, which reads it once something uses the type.
+  function attached(lines: Iterable<number>, bodies: Token[]) {
+    for (const start of lines)
+      if (!bodies.some((body) => body.start < start && start < body.end!))
+        fail(
+          start,
+          "Nothing uses this `@js` line. Put it directly above a public function, constant, type, or concrete struct or enum.",
+        )
+  }
+
   // The first pass over the entry. Functions can use the types below them.
   for (let i = 0; i < tokens.length; i++) {
-    const token = tokens[i]!
-    if (token.text === "namespace") {
+    if (tokens[i]!.text === "namespace") {
       if (home) fail(tokens[i + 1]?.start ?? limit, "Use one namespace per entry file.")
-      openNamespace(i)
+      const lines = openNamespace(i)
       home = namespace
+      for (const { start, paths } of lines)
+        for (const path of paths.length ? paths : [home]) exported.set(path, start)
     } else if (home && isType(i)) declare(i)
-    else if (token.text === "pub" && /^(?:fn|const)$/.test(tokens[i + 1]?.text ?? ""))
-      for (const line of token.docs ?? []) unused.delete(line.start)
+    else if (isBinding(i)) for (const line of tokens[i]!.docs ?? []) unused.delete(line.start)
   }
   cursor = 0
-  const bodies = [...definitions.values()].map(({ body }) => body)
-  for (const start of unused)
-    if (!bodies.some((body) => body.start < start && start < body.end!))
-      fail(
-        start,
-        "Nothing uses this `@js` line. Put it directly above a public function, constant, type, or concrete struct or enum.",
-      )
+  attached(
+    unused,
+    Array.from(definitions.values(), ({ body }) => body),
+  )
 
   // The declarations in another file of the project, by their full names.
   type Found = { place: Place; index: number; settings: number[] }
+  type Catalog = { found: Map<string, Found>; parts: Part[] }
   const entry = here()
-  const catalogs = new Map<SourceFile, Map<string, Found>>()
+  const catalogs = new Map<SourceFile, Catalog>()
   function catalog(file: SourceFile) {
     const known = catalogs.get(file)
     if (known) return known
-    const found = new Map<string, Found>()
-    catalogs.set(file, found)
+    const found: Catalog["found"] = new Map()
+    const parts: Part[] = []
+    const result = { found, parts }
+    catalogs.set(file, result)
     within({ ...entry, ...file, unused: new Set() }, () => {
       const comments: Token[] = []
       tokens = scan(source, fail, comments)
       limit = source.length
       const settings = comments.filter(directive).map((line) => line.start)
+      const openings = tokens.flatMap(({ text }, i) => (text === "namespace" ? [i] : []))
       tokens.forEach(({ text }, i) => {
-        if (text === "namespace") openNamespace(i, entry.camelCase)
-        else if (/^(?:fn|const|struct|enum|type)$/.test(text) && tokens[i + 2]?.text !== ".")
+        if (text === "namespace") {
+          openNamespace(i, entry.camelCase)
+          const next = openings[openings.indexOf(i) + 1] ?? tokens.length
+          const end = tokens[next]?.start ?? source.length
+          const others = tokens[next]?.docs?.map((line) => line.start) ?? []
+          const lines = settings.filter(
+            (line) => tokens[i]!.start < line && line < end && !others.includes(line),
+          )
+          parts.push({ ...here(), tokens: tokens.slice(i, next), end, lines })
+        } else if (/^(?:fn|const|struct|enum|type)$/.test(text) && tokens[i + 2]?.text !== ".")
           found.set(`${namespace}.${tokens[i + 1]?.text}`, {
             place: here(),
             index: i - 1,
@@ -764,22 +806,28 @@ export function parseModule(
           })
       })
     })
-    return found
+    return result
   }
   let library: SourceFile[][] | undefined
-  function find(path: string): Found | undefined {
+  // The package of the entry comes first. Only the files that mention a name need a scan.
+  function search<T>(path: string, read: (file: Catalog) => T | T[]): T[] {
     const word = path.slice(path.lastIndexOf(".") + 1)
     library ??= others()
     for (const files of library) {
       const found = files
         .filter((file) => file.source.includes(word))
-        .flatMap((file) => catalog(file).get(path) ?? [])
-      if (found.length > 1) {
-        const places = found.map(({ place }) => place.filename).join(" and ")
-        error(`'${path}' is declared in ${places}. Keep one of them.`)
-      }
-      if (found[0]) return found[0]
+        .flatMap((file) => read(catalog(file)))
+      if (found.length) return found
     }
+    return []
+  }
+  function find(path: string): Found | undefined {
+    const found = search(path, (file) => file.found.get(path) ?? [])
+    if (found.length > 1) {
+      const places = found.map(({ place }) => place.filename).join(" and ")
+      error(`'${path}' is declared in ${places}. Keep one of them.`)
+    }
+    return found[0]
   }
 
   // The declaration behind the name of a type, in the entry or in another file of the project.
@@ -955,17 +1003,61 @@ export function parseModule(
   const visiting = new Map<string, RecursiveType | undefined>()
   type NamedType = RecordType | EnumType | RefinedType | TaggedType | RecursiveType
   const cache = new Map<string, NamedType>()
-  for (; cursor < tokens.length; cursor++) {
-    const [pub, fn, word, dot, method] = tokens.slice(cursor, cursor + 5).map(({ text }) => text)
-    if (pub !== "pub" || fn !== "fn" || dot !== ".") continue
-    const id = lookup(word) ?? word!
-    const kind = definitions.get(id)?.kind
-    if (method === "new" && kind !== "enum" && kind !== "type" && !transparent.has(id))
-      classNames.add(id)
-    grouped.add(id)
+
+  // The namespaces that the entry exports from other files.
+  const parts = [...exported].flatMap(([path, start]) => {
+    const found = search(path, ({ parts }) => parts.filter((part) => part.namespace === path))
+    if (!found.length)
+      fail(
+        start,
+        library?.length
+          ? `No other file of this project has \`namespace ${path}\`.`
+          : "Add a `package.blood` above this file to export from others.",
+      )
+    return found
+  })
+  function eachPart(read: (part?: Part) => void) {
+    for (const part of parts)
+      within(part, () => {
+        cursor = 0
+        limit = part.end
+        read(part)
+      })
   }
+  eachPart((part) => {
+    const lines = new Set(part!.lines)
+    const bodies: Token[] = []
+    for (; cursor < tokens.length; cursor++) {
+      const found = isType(cursor)
+      if (!found && !isBinding(cursor)) continue
+      const own = (tokens[cursor]!.docs ?? []).filter(directive)
+      for (const line of own) lines.delete(line.start)
+      if (!found) continue
+      bodies.push(tokens[cursor + 3]!)
+      // A setting such as `@js enum` counts even if no function uses the type.
+      if (own.length) lookup(tokens[cursor + 2]!.text)
+    }
+    attached(lines, bodies)
+  })
+
+  function findClasses() {
+    for (; cursor < tokens.length; cursor++) {
+      const [pub, fn, word, dot, method] = tokens.slice(cursor, cursor + 5).map(({ text }) => text)
+      if (pub !== "pub" || fn !== "fn" || dot !== ".") continue
+      const id = lookup(word) ?? word!
+      const kind = definitions.get(id)?.kind
+      if (method === "new" && kind !== "enum" && kind !== "type" && !transparent.has(id))
+        classNames.add(id)
+      grouped.add(id)
+    }
+  }
+  findClasses()
+  eachPart(findClasses)
   cursor = 0
   for (const id of classNames) grouped.delete(id)
+  // Whether the functions in the namespace of this type become exports.
+  const isExported = (id: string) =>
+    !id.includes(".") || exported.has(definitions.get(id)!.place.namespace)
   function named(id: string, start: number): NamedType
   function named(id: string, start: number, thrown: true): TaggedType
   function named(id: string, start: number, thrown = false): NamedType {
@@ -975,7 +1067,7 @@ export function parseModule(
         `'${id}' is a class. Pass an instance as a parameter of its own, alone or in an Option. Only a result can contain instances.`,
       )
     if (linear.has(id)) {
-      const own = definitions.get(id)!.kind === "record" && !id.includes(".")
+      const own = definitions.get(id)!.kind === "record" && isExported(id)
       const advice = own ? "Put `/// @js class` above this struct" : "Keep the value inside a class"
       fail(start, `${advice}. JavaScript cannot copy the linear type '${id}'.`)
     }
@@ -1054,9 +1146,9 @@ export function parseModule(
         const above = first.docs
         if (def.kind === "record" && !take("pub"))
           error(
-            id.includes(".")
-              ? `Expose every field of '${id}' with pub. A class belongs into the entry with its methods.`
-              : `Expose every field of '${id}' with pub, or keep its state in Blood with \`@js class\` above the struct.`,
+            isExported(id)
+              ? `Expose every field of '${id}' with pub, or keep its state in Blood with \`@js class\` above the struct.`
+              : `Expose every field of '${id}' with pub. For a class, also put \`/// @js export ${namespace}\` above the namespace of the entry.`,
           )
         const field = name("field")
         const member = numbers
@@ -1560,8 +1652,10 @@ export function parseModule(
           tokens
             .slice(start, cursor)
             .map(({ text }, i, all) =>
-              // A name after a dot belongs to the standard library.
-              definitions.has(text) && all[i - 1]?.text !== "." ? namespace + "." + text : text,
+              // A name after a dot has its namespace already.
+              definitions.has(idOf(text)) && all[i - 1]?.text !== "."
+                ? namespace + "." + text
+                : text,
             )
             .join(""),
         )
@@ -1590,36 +1684,40 @@ export function parseModule(
     )
   }
 
-  const setters = new Map<string, number>()
-  const opening = tokens.findIndex(({ text }) => text === "namespace")
-  while (cursor < tokens.length) {
-    const kind = peek() === "pub" ? tokens[cursor + 1]?.text : undefined
-    if (kind !== "fn" && kind !== "const") {
-      cursor++
-      continue
-    }
-    const { start, docs: above = [] } = tokens[cursor]!
-    const { docs, bindings } = annotation(above, start, fail)
-    const keys = bindings.flatMap((settings) => Object.keys(settings))
-    if (kind === "const") {
-      // A public constant can be meant for other Blood modules, so only a marked one is exported.
-      if (!keys.length) {
-        cursor += 2
+  const setters = new Map<string, { place: Place; start: number }>()
+  function readBindings() {
+    const opening = tokens.findIndex(({ text }) => text === "namespace")
+    while (cursor < tokens.length) {
+      const kind = isBinding(cursor) ? tokens[cursor + 1]!.text : undefined
+      if (!kind) {
+        cursor++
         continue
       }
-      if (!keys.includes("constant") || keys.some((key) => key !== "constant" && key !== "alias"))
-        fail(start, "Use `/// @js const name=publicName` above this constant.")
-    } else if (keys.includes("constant"))
-      fail(start, "Put `@js const` above a `pub const` declaration.")
-    if (opening < 0 || cursor < opening) error("Declare a namespace before the first export.")
-    cursor += 2
-    const declaration = cursor
-    const before = functions.length
-    for (const settings of bindings) {
-      cursor = declaration
-      parseBinding(docs, settings, before)
+      const { start, docs: above = [] } = tokens[cursor]!
+      const { docs, bindings } = annotation(above, start, fail)
+      const keys = bindings.flatMap((settings) => Object.keys(settings))
+      if (kind === "const") {
+        // A public constant can be meant for other Blood modules, so only a marked one is exported.
+        if (!keys.length) {
+          cursor += 2
+          continue
+        }
+        if (!keys.includes("constant") || keys.some((key) => key !== "constant" && key !== "alias"))
+          fail(start, "Use `/// @js const name=publicName` above this constant.")
+      } else if (keys.includes("constant"))
+        fail(start, "Put `@js const` above a `pub const` declaration.")
+      if (opening < 0 || cursor < opening) error("Declare a namespace before the first export.")
+      cursor += 2
+      const declaration = cursor
+      const before = functions.length
+      for (const settings of bindings) {
+        cursor = declaration
+        parseBinding(docs, settings, before)
+      }
     }
   }
+  readBindings()
+  eachPart(readBindings)
 
   // JavaScript reads a constant once, so only an immutable value can stand for it.
   function constantType(): BloodType {
@@ -1641,6 +1739,10 @@ export function parseModule(
     const { externalBuffer, eager, template, returns: resultText, inputs } = settings
     const start = tokens[cursor]?.start ?? source.length
     const owner = name("function")
+    const elsewhere = namespace !== home && { namespace }
+    // The bridge calls these functions where the private names of this file mean the same.
+    const addHelper = (text: string) =>
+      helpers.push({ text, ...(filename !== entry.filename && { filename, namespace }) })
     const misplaced = () =>
       fail(
         start,
@@ -1657,23 +1759,28 @@ export function parseModule(
     if (tasks && !async)
       fail(start, "Use `@js async tasks` on a function that needs `std.tasks.Tasks`.")
     let id = owner
+    // The name of its type in `definitions`.
+    let ownerId = owner
     let member: Member | undefined
     let publicName = alias ?? publicMember(owner)
     if (constant && peek() === ".") error(`Use a plain name for the constant in '${owner}'.`)
     if (take(".")) {
-      if (marked.has(owner)) fail(start, "Keep binding wrappers separate from exported classes.")
-      if (!lookup(owner))
-        fail(
+      const found = lookup(owner)
+      if (found && marked.has(found))
+        fail(start, "Keep binding wrappers separate from exported classes.")
+      if (!found)
+        return fail(
           start,
           `Declare '${owner}' as a public type without type parameters before exporting its functions.`,
         )
+      ownerId = found
       const prop = name("method")
       const key = alias ?? publicMember(prop)
-      const holder = publicType(owner)
-      if (classNames.has(owner)) {
+      const holder = publicType(ownerId)
+      if (classNames.has(ownerId)) {
         if (prop === "new" && iterator) misplaced()
         if (prop === "new" && alias) fail(start, "Remove the alias from this constructor.")
-        const external = externals.has(owner)
+        const external = externals.has(ownerId)
         if (external && access)
           fail(
             start,
@@ -1696,7 +1803,7 @@ export function parseModule(
           name: key,
           kind: prop === "new" ? "new" : "static",
           ...(external && { external }),
-          ...(portable.has(owner) && { portable: true }),
+          ...(portable.has(ownerId) && { portable: true }),
           ...(access && { access }),
           ...(iterator && { iterator }),
           ...(chain && { chain }),
@@ -1721,17 +1828,19 @@ export function parseModule(
     if (references() && referenceNames.includes(exported))
       fail(start, `Rename '${exported}'. The JSReference binding already exports this function.`)
     if (dispose && functions.some((fn) => fn.name === publicName)) closing()
-    if (
-      functions.some(
-        (fn, i) =>
-          (i < before && (fn.bloodName ?? fn.name) === id) ||
-          (fn.name === publicName && !(access && fn.member?.access && fn.member.access !== access)),
-      )
+    const twin = functions.find(
+      (fn, i) =>
+        (i < before && nameOf(fn, true) === id && (fn.namespace ?? home) === namespace) ||
+        (fn.name === publicName && !(access && fn.member?.access && fn.member.access !== access)),
     )
-      fail(start, `Duplicate export '${publicName}'. Rename one of them.`)
+    if (twin) {
+      const hint = (twin.namespace ?? home) === namespace ? "" : " with `/// @js name=`"
+      fail(start, `Duplicate export '${publicName}'. Rename one of them${hint}.`)
+    }
     if (constant) {
       functions.push({
         ...label(id, publicName),
+        ...elsewhere,
         ...(docs.length && { docs }),
         constant,
         params: [],
@@ -1751,7 +1860,7 @@ export function parseModule(
       const move = take("move")
       const mutable = take("mut")
       cursor++
-      if (!(move && mutable) && take(":") && lookup(typeName()) === owner) {
+      if (!(move && mutable) && take(":") && lookup(typeName()) === ownerId) {
         member.kind = "method"
         member.mutable = mutable
         if (move) member.move = true
@@ -1839,7 +1948,7 @@ export function parseModule(
       const missing = fallback(param, input, mutable)
       // A missing instance has no handle, which already means `.None`.
       if (missing && !(typeof input === "object" && input.kind === "class"))
-        helpers.push(
+        addHelper(
           `pub fn blood_js_default_${functions.length}_${params.length}${generics}() -> ${typeText} {\n${missing}\n}`,
         )
       params.push({
@@ -1885,11 +1994,11 @@ export function parseModule(
     let result: BloodType
     if (member?.kind === "new") {
       const at = cursor
-      if (!returns || lookup(typeName()) !== owner) {
+      if (!returns || lookup(typeName()) !== ownerId) {
         cursor = at
         error(`Return ${owner} or Result<${owner}, str> from its constructor.`)
       }
-      result = classType(owner)
+      result = classType(ownerId)
     } else {
       inResult = true
       result = returns ? type("return", 0, params) : "()"
@@ -1989,7 +2098,7 @@ export function parseModule(
     const required = conditions()
     if (required.length) {
       const checks = required.map(({ text }, i) => `if (${text}) { } else { return ${i + 1}u32 }\n`)
-      helpers.push(
+      addHelper(
         `pub fn blood_js_requires_${functions.length}${generics}(${readable.join(", ")}) -> u32 {\n${checks.join("")}0u32\n}`,
       )
     }
@@ -2006,7 +2115,7 @@ export function parseModule(
       if (access === "set") {
         if (!member?.mutable || params.length !== 1 || params[0]!.fallback || result !== "()")
           fail(start, "A setter needs a mutable receiver and one value and must return unit.")
-        setters.set(publicName, start)
+        setters.set(publicName, { place: here(), start })
       }
     }
     if (iterator && (member?.kind !== "method" || params.length || !isOptional(result))) misplaced()
@@ -2042,6 +2151,7 @@ export function parseModule(
       )
     functions.push({
       ...label(id, publicName),
+      ...elsewhere,
       ...(externalElement && { externalElement }),
       ...(eager && { eager }),
       ...(docs.length && { docs }),
@@ -2058,11 +2168,13 @@ export function parseModule(
       ...(resultText && { declared: resultText }),
     })
   }
-  for (const [key, start] of setters) {
+  for (const [key, { place, start }] of setters) {
     const getter = functions.find((fn) => fn.name === key && fn.member?.access === "get")
     const setter = functions.find((fn) => fn.name === key && fn.member?.access === "set")!
     if (!getter || !isDeepStrictEqual(getter.result, setter.params[0]!.type))
-      fail(start, `Define a getter for '${key}' with the same type as its setter.`)
+      within(place, () =>
+        fail(start, `Define a getter for '${key}' with the same type as its setter.`),
+      )
   }
   const made = new Set<string>()
   for (const { member, result } of functions) {
@@ -2088,7 +2200,7 @@ export function parseModule(
       )
     if (
       linear.has(id) &&
-      !functions.some((fn) => fn.member?.dispose && nameOf(fn, true).startsWith(id + "."))
+      !functions.some(({ member }) => member?.dispose && publicTypes.get(member.owner) === id)
     )
       refuse(
         id,
@@ -2141,7 +2253,8 @@ export function parseModule(
   const wrapperPaths = [...marked]
     .filter(([id, name]) => id !== name)
     .map(([id, name]) => [name, id])
-  const files = new Set(Array.from(definitions.values(), (def) => def.place.filename))
+  const places = [...parts, ...Array.from(definitions.values(), (def) => def.place)]
+  const files = new Set(places.map((place) => place.filename))
   files.delete(filename)
   return {
     namespace,

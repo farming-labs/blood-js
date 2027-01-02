@@ -15,9 +15,10 @@ export interface Project {
   cwd: string
   // The copy of the entry that Blood compiles.
   entry: string
+  copyOf: (file: string) => string
   adapter: string
   name: string
-  // The package of the entry and those of the types that it uses.
+  // The package of the entry, and those whose functions or types it uses.
   dependencies: string[]
   caps: string[]
   sources: string[]
@@ -50,12 +51,16 @@ export function findProject(entry: string) {
   if (owner) return { owner, root: owner, workspace: false }
 }
 
+// Hidden folders and node_modules never belong to a project, nor does a path that starts with `..`.
+export function isIgnored(path: string) {
+  return path.split(sep).some((part) => part.startsWith(".") || part === "node_modules")
+}
+
 // The sources of a package end where another package starts.
 function* sourcesIn(dir: string, skipped: readonly string[] = []): Generator<string> {
   for (const item of readdirSync(dir, { withFileTypes: true })) {
-    if (item.name.startsWith(".") || item.name === "node_modules") continue
     const path = join(dir, item.name)
-    if (skipped.includes(path)) continue
+    if (isIgnored(item.name) || skipped.includes(path)) continue
     if (item.isDirectory()) {
       if (!regular(join(path, "package.blood")) && !regular(join(path, "workspace.blood")))
         yield* sourcesIn(path, skipped)
@@ -102,6 +107,9 @@ function sourceSettings(dir: string) {
   return { root: src ? confined(dir, src) : dir, unloaded }
 }
 
+// Blood leaves the files with these names out of a build.
+const testFile = /(?:^|\/)tests(?:\/|\.blood$)|_(?:tests?|spec)\.blood$/
+
 function* folders(dir: string, deep: boolean): Generator<string> {
   for (const item of readdirSync(dir, { withFileTypes: true })) {
     if (!item.isDirectory() || item.name.startsWith(".")) continue
@@ -137,13 +145,16 @@ export function otherSources(entry: string): SourceFile[][] {
       const path = relative(project!.root, filename).split(sep).join("/")
       const manifest = /^(?:package|workspace)\.blood$/.test(basename(filename))
       if (filename === entry || manifest || unloaded.some((rule) => rule.test(path))) continue
+      if (testFile.test(relative(root, filename).split(sep).join("/"))) continue
       if (regular(filename)) files.push({ filename, source: readFileSync(filename, "utf8") })
     }
     return files
   }
   const members = project.workspace ? memberFolders(project.root) : new Set<string>()
   members.delete(project.owner)
-  return [read(project.owner), [...members].flatMap(read)]
+  // Exports keep this order, and every system lists a folder in its own.
+  const byName = (a: SourceFile, b: SourceFile) => (a.filename < b.filename ? -1 : 1)
+  return [read(project.owner), [...members].flatMap(read)].map((files) => files.sort(byName))
 }
 
 function strings(value: unknown): value is string[] {
@@ -226,7 +237,7 @@ export function stageProject(
   entry: string,
   // The sources that the declarations came from, as they were at that time.
   known: ReadonlyMap<string, string>,
-  // The files that declare types of the entry.
+  // The files that declare exports or their types.
   used: readonly string[],
   outDir: string,
 ): Project | undefined {
@@ -284,10 +295,12 @@ export function stageProject(
   }
   writeFileSync(join(cwd, "workspace.blood"), addAdapter(original, name))
   const sourceHash = digest(JSON.stringify([relative(root, entry).split(sep).join("/"), inputs]))
+  const copyOf = (file: string) => join(cwd, relative(root, file))
   return {
     name,
     cwd,
-    entry: join(cwd, relative(root, entry)),
+    entry: copyOf(entry),
+    copyOf,
     adapter,
     dependencies: [...dependencies],
     caps: pkg.caps,

@@ -54,7 +54,7 @@ test("build packages offline without changing the original workspace or binding 
     )
   const before = snapshot()
   const built = build({ entry, outDir: join(dir, "native"), release: true, async: ["fahrenheit"] })
-  assert.deepEqual(built.exports, ["fahrenheit", "warmest"])
+  assert.deepEqual(built.exports, ["fahrenheit", "warmest", "Station"])
   assert.ok(built.sources.includes(dependency))
   assert.ok(built.sources.includes(lock))
   assert.ok(built.sources.includes(join(root, "app/src/convert.blood")))
@@ -67,6 +67,9 @@ test("build packages offline without changing the original workspace or binding 
     { station: "Dire Dawa", celsius: 31, sky: "Cloudy" },
   ]
   assert.deepEqual(addon.warmest(readings), readings[1])
+  const station = new addon.Station("Adama")
+  assert.deepEqual([station.warmest, station.add(24), station.add(31, "Cloudy")], [null, 1, 2])
+  assert.deepEqual(station.warmest, { station: "Adama", celsius: 31, sky: "Cloudy" })
   const web = buildWasm({ entry, outDir: join(dir, "web"), release: true })
   assert.deepEqual(web.sources, built.sources)
   const m = await (await import(pathToFileURL(web.esm))).instantiate(readFileSync(web.binary))
@@ -234,4 +237,33 @@ test("Vite invalidates a source import after a transitive workspace edit", async
   } finally {
     await server.close()
   }
+})
+
+test("Vite exports the functions of a new file", { timeout: 60_000 }, async (t) => {
+  const { root, entry } = fixture(t)
+  const source = readFileSync(entry, "utf8")
+  writeFileSync(entry, source.replace("namespace", "/// @js export weather.extra\nnamespace"))
+  const extra = (name) => {
+    const file = join(root, `app/src/${name}.blood`)
+    writeFileSync(file, `namespace weather.extra\npub fn ${name}() -> u32 { 1 }\n`)
+    return file
+  }
+  extra("first")
+  writeFileSync(join(root, "entry.mjs"), 'export * from "./app/src/lib.blood"')
+  const server = await createServer({
+    root,
+    configFile: false,
+    logLevel: "silent",
+    plugins: [blood()],
+    server: { middlewareMode: true, watch: null, ws: false },
+    optimizeDeps: { noDiscovery: true },
+  })
+  t.after(() => server.close())
+  const before = Object.keys(await server.ssrLoadModule("/entry.mjs"))
+  assert.ok(before.includes("first"))
+  const reload = once(server.environments.ssr.hot.api.outsideEmitter, "send")
+  server.watcher.emit("add", extra("second"))
+  await reload
+  const after = Object.keys(await server.ssrLoadModule("/entry.mjs"))
+  assert.deepEqual(after.sort(), [...before, "second"].sort())
 })

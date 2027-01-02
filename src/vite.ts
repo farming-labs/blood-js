@@ -2,10 +2,11 @@ import { hash } from "node:crypto"
 import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs"
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
-import { basename, isAbsolute, join, posix } from "node:path"
+import { basename, isAbsolute, join, posix, relative } from "node:path"
 import type { Environment, Plugin } from "vite"
 import { build, BuildError, type BuildOptions, type BuildResult } from "./index.js"
 import { renderEsm } from "./loaders.js"
+import { findProject, isIgnored } from "./project.js"
 
 export type BloodPluginOptions = Pick<BuildOptions, "async" | "release">
 
@@ -96,6 +97,16 @@ export function blood(options: BloodPluginOptions = {}): Plugin {
       } finally {
         if (!retained) rmSync(outDir, { recursive: true, force: true })
       }
+    },
+
+    // Vite follows the files of a build. A new one can export more, or declare a missing type.
+    hotUpdate({ type, file, modules }) {
+      if (type !== "create" || !file.endsWith(".blood")) return
+      const entries = [...this.environment.moduleGraph.idToModuleMap.values()].filter(({ id }) => {
+        const project = id?.endsWith(".blood") && findProject(id)
+        return project && !isIgnored(relative(project.root, file))
+      })
+      return [...modules, ...entries]
     },
 
     // Vite strips ordinary assets from SSR builds. Emit only the native files next to each owning chunk.

@@ -282,7 +282,7 @@ An already aborted signal prevents queueing. Aborting a pending call rejects its
 
 ## Functions and values
 
-Use one namespace per standalone file. The binding generator exposes explicit top-level `pub fn` declarations and [marked constants](#export-a-constant). Keep helpers private. Select concrete [generic specializations](generics.md) with `/// @js types=i32 name=identityInt`. Name [files, the clock and other services](#use-files-the-clock-and-other-services) in `needs`. Builds run offline. An enclosing `package.blood` enables [dependency resolution](projects.md) and source tracking. Only the entry's public declarations form the JS API. Their types can also come from [other files of the project](projects.md#use-types-from-other-files).
+Use one namespace per standalone file. The binding generator exposes explicit top-level `pub fn` declarations and [marked constants](#export-a-constant). Keep helpers private. Select concrete [generic specializations](generics.md) with `/// @js types=i32 name=identityInt`. Name [files, the clock and other services](#use-files-the-clock-and-other-services) in `needs`. Builds run offline. An enclosing `package.blood` enables [dependency resolution](projects.md) and source tracking. The entry's public declarations form the JS API. In a project, the entry can [export other files](projects.md#export-from-several-files) and [use their types](projects.md#use-types-from-other-files).
 
 | Blood                                  | JavaScript           | Boundary                                                                 |
 | -------------------------------------- | -------------------- | ------------------------------------------------------------------------ |
@@ -1163,7 +1163,7 @@ console.log(await Total.transform(sum, async (n) => n * 2)) // 84
 
 Constructors and property accessors stay synchronous. A constructor can return the class directly, return `Result<Score, str>` as in [Score](../examples/constructors.blood), or declare one `fails` type. The same choices apply to external constructors. Declared failures throw `ERR_BLOOD_RESULT` without creating a handle. Existing instances remain usable and you can retry with different arguments.
 
-Any function or method can return an instance of a class in the same file. `Option<Version>` returns an instance or `null`, and a `Result` can report a failure. The [example](../examples/instances.blood) reads a release number and finds the releases that stay compatible with it.
+Any function or method can return an instance of an exported class. `Option<Version>` returns an instance or `null`, and a `Result` can report a failure. The [example](../examples/instances.blood) reads a release number and finds the releases that stay compatible with it.
 
 ```js
 import { parseVersion } from "./examples/instances.blood"

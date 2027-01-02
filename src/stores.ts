@@ -3,7 +3,7 @@
 // It is open only while a state moves in or out, because a trap would strand all of them.
 // If workers use a class, another thread can have its store open for a moment.
 // A constant key spares every call the hash that identifies the type of a box.
-export const keyOf = (name: string) => `BLOOD_JS_KEY_${name}`
+export const keyOf = (name: string) => `BLOOD_JS_KEY_${name.replaceAll(".", "__")}`
 
 export function addState(type: string, name: string, store: string, state: string) {
   return `blood_js_add<${type}>(${store}, ${keyOf(name)}, move ${state})`

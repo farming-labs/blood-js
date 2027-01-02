@@ -817,3 +817,21 @@ End the queue at the first exception. Reject the Promise with it, even if Blood 
 Refuse the word on a synchronous function, which calls JavaScript directly, and where no callback returns nothing.
 
 **Verification.** Make tens of thousands of calls and compare their order and sum. Queue every kind of argument and change the values afterwards. Prove with a file that Blood goes on during a call, and that it stops at a full queue until JavaScript has caught up. Mix in callbacks with answers and with a `Result`. Throw any value from the first, a later and the last call, and abort at the start, later and with a full queue. Return Promises that settle late, reject, never settle or wait for their own call. Read a stream ahead of its consumer. Use instances before, during and after the calls. Use a pool of one thread. End a thread and the process in the middle of the calls. Run all of this with the address and the thread sanitizer, and make sure that both report a planted bug. Check the declarations with a strict TypeScript consumer and the source line of each refusal. Compare the generated code of all existing examples with the code from before the change, and time a call in both. Run the example in Bun. Link both Windows targets.
+
+## D093. Export from several files.
+
+**Problem.** Only the entry exported functions (D076). A binding of some size either kept everything in one file or repeated the functions of its other files as wrappers. A class could not have a wrapper, because its methods belong to its type. So every class had to stand in the entry with all of its methods.
+
+**Decision.** Let `/// @js export image.filters` above the namespace of the entry export that namespace: its public functions, its classes and its marked constants, as if they stood in the entry. Without a name, the line means the other files that share the namespace of the entry. Ask for the line, because a public function is often meant for other Blood modules, and because existing projects must keep their exports. Read it only in the entry. That remains the one place where an author decides what JavaScript can call.
+
+Look for the namespace in the package of the entry and then in the rest of the workspace, in the order that D076 uses for types. The package of the entry has to declare the capabilities of everything that it exports.
+
+Keep one flat list of names, and stop at two equal ones. Follow the order of the lines and then of the file paths, because each system lists a folder in its own order and a package must not depend on that.
+
+A default or a condition can use private names of its file (D081, D082). Append the functions that evaluate them to the staged copy of that file, in its own namespace.
+
+Skip the files that Blood treats as tests. A build does not compile them, so the bridge could not call their functions.
+
+Rebuild in Vite's dev server when a new Blood file appears, because it can add exports without an edit of the entry. Leave `vite build --watch` alone. It can only watch a whole folder, and its own output can lie inside one.
+
+**Verification.** Export functions, constants, grouped functions and every kind of class from the namespace of the entry, two other namespaces, a file with several namespaces and another package, in Node and WebAssembly. Use private names in defaults and conditions, type arguments, callbacks, failures, a class that one file declares and another uses, a service, worker threads and the `async` option. Check the order of the exports, the file and line of each refusal, equal names, test files and capabilities. Add a file while `types --watch` and a Vite dev server run. Then run the whole test suite with a patched builder that moves every standalone file into a project whose entry only exports it. Compare the generated code and the declarations of all existing examples with those from before the change. Run the example in Bun, and link both Windows targets.
