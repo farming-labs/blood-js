@@ -12,5 +12,17 @@ pub fn Ledger.add(mut ledger: Ledger, things: Vec<str>, find: str -> u64 fails E
     ledger.total += sum
 }
 
+/// Add the prices that `find` knows, and return what it says about the other things.
+pub fn Ledger.add_known(mut ledger: Ledger, things: Vec<str>, find: str -> Result<u64, str>) -> Vec<str> {
+    let problems: Vec<str> = []
+    for thing in things {
+        match find(thing) {
+            .Ok(price) => ledger.total += price,
+            .Err(message) => problems.push(message),
+        }
+    }
+    problems
+}
+
 /// @js get name=total
 pub fn Ledger.read_total(ledger: Ledger) -> u64 { ledger.total }

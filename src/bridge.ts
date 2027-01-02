@@ -26,7 +26,14 @@ import {
 } from "./types.js"
 import { listHelper, listType, open, variant, wrap, type ListContext, type Names } from "./lists.js"
 import { addState, keyOf, storeHelpers } from "./stores.js"
-import { messageOf, problemType, systemHelper, systemHelpers, thrown } from "./errors.js"
+import {
+  caughtText,
+  messageOf,
+  problemType,
+  systemHelper,
+  systemHelpers,
+  thrown,
+} from "./errors.js"
 
 type Imports = Map<string, string>
 
@@ -108,7 +115,7 @@ function wrapper(
       return record
     }
     if (value.callback) {
-      const { symbol, params: domain, moves, fails, result } = value.callback
+      const { symbol, params: domain, moves, fails, caught, result } = value.callback
       const ctx = context()
       const vars = domain.map(() => local("param"))
       const args = ["context: u64", ...domain.map((p, i) => `arg${i}: ${wireType(p)}`)]
@@ -121,20 +128,26 @@ function wrapper(
       const invoke = `BloodJsInput.${symbol}(${[ctx, ...wire].join(", ")})`
       const ok = `BloodJsInput.ok(${ctx})`
       const verify = fails ? `if !${ok} { ${thrown.raise} }` : "assert " + ok
-      if (unit) return `{ ${block} => ${invoke}; ${verify} }`
+      if (bytes || caught) callbacks.set("copy_reply", "(context: u64, mut data: [u8]) -> bool")
+      if (caught) callbacks.set("problem", "(context: u64) -> u64")
+      const closure = (head: string, steps: string, answer: string) =>
+        caught
+          ? `{ ${block} => ${head}; if ${ok} { ${steps}.Ok(${answer || "()"}) } else { .Err(${caughtText.call(ctx)}) } }`
+          : `{ ${block} => ${head}; ${verify}${answer && `; ${steps}${answer}`} }`
+      if (unit) return closure(invoke, "", "")
       const raw = local("raw")
       const inLayers = (value: string) =>
         (result.layers ?? []).reduceRight((inner, layer) => wrap(layer, inner, path), value)
-      if (!bytes)
-        return `{ ${block} => let ${raw} = ${invoke}; ${verify}; ${inLayers(typed(result, raw))} }`
-      callbacks.set("copy_reply", "(context: u64, mut data: [u8]) -> bool")
+      const head = `let ${raw} = ${invoke}`
+      if (!bytes) return closure(head, "", inLayers(typed(result, raw)))
       const reply = local("reply")
       const decoded = result.encoded
         ? `${codec(result.encoded, true)}(${reply})`
         : result.type === "str"
           ? `std.bytes.to_str(${reply}) catch { _ => { assert false; "" } }`
           : reply
-      return `{ ${block} => let ${raw} = ${invoke}; ${verify}; let ${reply} = std.Vec.zeroed_u8(${raw}); assert BloodJsInput.copy_reply(${ctx}, mut ${reply}); ${inLayers(decoded)} }`
+      const copy = `let ${reply} = std.Vec.zeroed_u8(${raw}); assert BloodJsInput.copy_reply(${ctx}, mut ${reply}); `
+      return closure(head, copy, inLayers(decoded))
     }
     if (value.instance) return borrow(value.instance)
     if (value.optional) {
@@ -633,6 +646,7 @@ pub fn blood_js_drop_${element}(owner: u64) -> bool {
     })
     sections.push(`priv extern service BloodJsOutput {\n${methods.join("\n")}\n}`)
   }
+  if (callbacks.has("problem")) sections.push(caughtText.source)
   if (callbacks.size) {
     callbacks.set("ok", "(context: u64) -> bool")
     const methods = Array.from(callbacks, ([name, sig]) => {

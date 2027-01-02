@@ -883,9 +883,33 @@ try {
 console.log(ledger.total) // 5n
 ```
 
-Blood leaves the function as after any other failure. It runs each `defer` and frees the local values, and every instance stays usable. A reply of the wrong type and a rejected Promise count as an exception too. Blood cannot look into the exception or catch it. If a `defer` calls JavaScript and that throws as well, the caller gets the first exception.
+Blood leaves the function as after any other failure. It runs each `defer` and frees the local values, and every instance stays usable. A reply of the wrong type and a rejected Promise count as an exception too. Blood cannot look into the exception or catch it. Use a [`Result`](#handle-an-exception-in-blood) for that. If a `defer` calls JavaScript and that throws as well, the caller gets the first exception.
 
 The function can also have errors of its own, as in `fails { OutOfStock, E }` or with a `Result`.
+
+### Handle an exception in Blood
+
+Let the callback return a `Result` with a `str` as its error, and Blood gets the message of the exception instead. JavaScript still returns the plain value or throws.
+
+```blood
+pub fn Ledger.add_known(mut ledger: Ledger, things: Vec<str>, find: str -> Result<u64, str>) -> Vec<str> {
+    let problems: Vec<str> = []
+    for thing in things {
+        match find(thing) {
+            .Ok(price) => ledger.total += price,
+            .Err(message) => problems.push(message),
+        }
+    }
+    problems
+}
+```
+
+```js
+console.log(ledger.add_known(["tea", "milk"], find)) // ["No price for milk."]
+console.log(ledger.total) // 8n
+```
+
+Blood gets the `message` of an error and the text of any other value. A reply of the wrong type and a rejected Promise have a message too. An aborted call no longer runs its callbacks. Blood then gets a message for each of them and ends on its own, so its instances stay usable. Limit how often you try again, because such a call never succeeds. Use `fails E` if the caller needs the exception itself.
 
 ### Await JavaScript from Blood
 

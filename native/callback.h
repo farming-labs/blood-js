@@ -18,6 +18,9 @@ struct bj_callback {
     bool failed;
     // Blood can call JavaScript again after a failure, so the exception waits here.
     napi_value *exception;
+    // Blood only gets the message of an exception, and goes on.
+    bool caught;
+    bj_bytes problem;
     bj_bytes reply;
     bj_values *values;
     bool (*send)(bj_request *);
@@ -48,18 +51,63 @@ bool bj_copy_reply(uint64_t ctx, uint8_t *data, size_t len) {
     return true;
 }
 
+static void bj_say(bj_callback *cb, const char *text) {
+    size_t len = strlen(text);
+    uint8_t *data = malloc(len);
+    if (!data) return;
+    memcpy(data, text, len);
+    cb->problem = (bj_bytes){ .data = data, .len = len };
+}
+
+// Blood copies the message like any other reply.
+uint64_t bj_problem(uint64_t ctx) {
+    bj_callback *cb = (bj_callback *)(uintptr_t)ctx;
+    // The callback has not thrown if an aborted call no longer runs it.
+    if (!cb->problem.data) bj_say(cb, "The call was aborted.");
+    free(cb->reply.data);
+    cb->reply = cb->problem;
+    cb->problem = (bj_bytes){0};
+    return cb->reply.len;
+}
+
 static napi_value bj_rethrow(napi_env env, napi_value error) {
     bj_ok(env, napi_throw(env, error));
     return NULL;
 }
 
+// Reading the message can run more JavaScript, which can throw as well.
+static void bj_explain(bj_callback *cb, napi_value error) {
+    napi_env env = cb->env;
+    napi_value text, ignored;
+    napi_valuetype type = napi_undefined;
+    napi_status status = napi_get_named_property(env, error, "message", &text);
+    if (status == napi_ok) status = napi_typeof(env, text, &type);
+    // Node also throws an error of its own for `undefined` and `null`, which have no properties.
+    if (status == napi_object_expected || (status == napi_ok && type != napi_string)) {
+        napi_get_and_clear_last_exception(env, &ignored);
+        status = napi_coerce_to_string(env, error, &text);
+    }
+    if (status != napi_ok || !bj_read_str(env, text, "message", &cb->problem))
+        bj_say(cb, "The callback threw a value without a message.");
+    napi_get_and_clear_last_exception(env, &ignored);
+}
+
 // A worker sends the request to the JS thread, which also keeps the exception.
 static void bj_call_back(bj_callback *cb, bj_request *request) {
     cb->failed = !(cb->send ? cb->send(request) : request->invoke(request));
+    if (!cb->failed || cb->send) return;
+    napi_env env = cb->env;
     napi_value error;
-    if (cb->failed && cb->exception &&
-        bj_ok(cb->env, napi_get_and_clear_last_exception(cb->env, &error)) && !*cb->exception)
+    if (cb->caught) {
+        // Blood can go through many failures in one call, so release each of them.
+        napi_handle_scope scope;
+        if (!bj_ok(env, napi_open_handle_scope(env, &scope))) return;
+        if (bj_ok(env, napi_get_and_clear_last_exception(env, &error))) bj_explain(cb, error);
+        bj_ok(env, napi_close_handle_scope(env, scope));
+    } else if (cb->exception && bj_ok(env, napi_get_and_clear_last_exception(env, &error)) &&
+               !*cb->exception) {
         *cb->exception = error;
+    }
 }
 
 static bool bj_invoke(bj_callback *cb, size_t argc, napi_value *argv, napi_value *out) {

@@ -95,7 +95,12 @@ static void bj_channel_finalizer(napi_env env, void *data, void *hint) {
     bj_release_channel(channel);
 }
 
-static void bj_capture(bj_channel *channel, napi_env env, napi_value error) {
+static void bj_capture(bj_request *request, napi_env env, napi_value error) {
+    if (request->callback->caught) {
+        bj_explain(request->callback, error);
+        return;
+    }
+    bj_channel *channel = request->callback->channel;
     // Blood fails with the first exception, even if it calls JavaScript again on the way out.
     if (channel->exception) return;
     // Box the exception so undefined, symbols and other primitives keep their identity.
@@ -122,10 +127,10 @@ static void bj_interrupt(void *data) {
     bj_resume(channel, channel->pending, false);
 }
 
-static void bj_capture_pending(bj_channel *channel, napi_env env) {
+static void bj_capture_pending(bj_request *request, napi_env env) {
     napi_value error;
     if (napi_get_and_clear_last_exception(env, &error) == napi_ok)
-        bj_capture(channel, env, error);
+        bj_capture(request, env, error);
 }
 
 static napi_value bj_settle(napi_env env, napi_callback_info info, bool fulfilled) {
@@ -138,8 +143,8 @@ static napi_value bj_settle(napi_env env, napi_callback_info info, bool fulfille
     bj_request *request = channel->pending;
     bj_detach_waiter(channel);
     bool ok = false;
-    if (!fulfilled) bj_capture(channel, env, value);
-    else if (!(ok = request->consume(request, value))) bj_capture_pending(channel, env);
+    if (!fulfilled) bj_capture(request, env, value);
+    else if (!(ok = request->consume(request, value))) bj_capture_pending(request, env);
     bj_resume(channel, request, ok);
     return bj_make_void(env);
 }
@@ -214,7 +219,7 @@ static void bj_dispatch(napi_env env, napi_value fn, void *context, void *data) 
     bool ok = false;
     if (!channel->cancel || !channel->cancel->aborted) {
         ok = request->invoke(request);
-        if (!ok) bj_capture_pending(channel, env);
+        if (!ok) bj_capture_pending(request, env);
         if (ok && channel->waiting && !(channel->cancel && channel->cancel->aborted)) return;
         bj_detach_waiter(channel);
     }

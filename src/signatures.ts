@@ -1255,6 +1255,14 @@ export function parseModule(
     while (id && /^\w/.test(id) && take(".")) id += "." + (tokens[cursor++]?.text ?? "")
     return id
   }
+  // The file can also declare a type with this name.
+  function takeResult() {
+    const save = cursor
+    const word = typeName()
+    if ((word === "Result" || word === "std.Result") && take("<")) return true
+    cursor = save
+    return false
+  }
   // JavaScript only sees the text of an unmarked error, so Blood can check the type on its own. It can
   // come from a package outside the project, such as `std.json.Bad`, or from the prelude.
   function errorType() {
@@ -1685,10 +1693,19 @@ export function parseModule(
           listed && typeof input === "object" && input.kind === "tuple" ? input.fields : undefined
         const args = input === "()" ? [] : (list?.map((f) => f.type) ?? [input])
         const moves = list?.flatMap((f, i) => (f.move ? [i] : [])) ?? []
+        const caught = takeResult()
         const result = type("return")
+        if (caught) {
+          expect(",")
+          if (type("return") !== "str")
+            error("Use `str` as the error of this Result. It gets the message of the exception.")
+          expect(">")
+        }
         const fails = take("fails")
         if (fails && !take("E"))
           error("Write `fails E` behind this callback. Blood has no other name for its failures.")
+        if (fails && caught)
+          fail(paramStart, "Remove `fails E`. This Result already gets what the callback throws.")
         for (const t of [...args, result]) {
           if (typeof t === "object" && t.kind === "class")
             fail(
@@ -1702,6 +1719,7 @@ export function parseModule(
           params: args,
           ...(moves.length && { moves }),
           ...(fails && { fails }),
+          ...(caught && { caught }),
           result,
           ...(awaited && { awaited }),
         }
@@ -1770,11 +1788,7 @@ export function parseModule(
     if (awaited && !params.some((p) => typeof p.type === "object" && p.type.kind === "callback"))
       fail(start, "Use `@js await` only on a function with callback parameters.")
     const returns = take("->")
-    const save = cursor
-    const outer = returns && typeName()
-    // The file can also declare a type with this name.
-    const resultType = (outer === "Result" || outer === "std.Result") && take("<")
-    if (!resultType) cursor = save
+    const resultType = returns && takeResult()
     let result: BloodType
     if (member?.kind === "new") {
       const at = cursor

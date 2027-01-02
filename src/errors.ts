@@ -87,6 +87,16 @@ export const thrown = {
   raise: `fail ${exception}.Exception`,
 } satisfies { error: ErrorType; source: string; raise: string }
 
+// The message of what a callback has thrown, if it returns a `Result` in Blood.
+export const caughtText = {
+  call: (context: string) => `blood_js_caught(${context})`,
+  source: `priv fn blood_js_caught(context: u64) -> str needs { BloodJsInput } {
+    let text = std.Vec.zeroed_u8(BloodJsInput.problem(context))
+    assert BloodJsInput.copy_reply(context, mut text)
+    std.bytes.to_str(text) catch { _ => { assert false; "" } }
+}`,
+}
+
 /**
  * Put one of several errors into an enum of the bridge, which states its type. Blood only binds a
  * caught error to a name if no other type is left, so take the others apart and build them again.

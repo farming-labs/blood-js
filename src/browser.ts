@@ -693,8 +693,19 @@ function step(method: (this: object) => unknown) {
   }
 }
 
+// Reading the message can run more JavaScript, which can throw as well.
+function explain(cause: unknown) {
+  try {
+    const message = (cause as Partial<Error> | undefined)?.message as unknown
+    return typeof message === "string" ? message : `${cause}`
+  } catch {
+    return "The callback threw a value without a message."
+  }
+}
+
 type Receiver = { instance: object; handle: bigint } | undefined
 type Hold = { instance: object; exclusive: boolean }
+type Callback = { call: Function; caught?: true }
 
 // This module ships in the browser package. Keep runtime dependencies out of it.
 export async function instantiateModule(
@@ -710,7 +721,7 @@ export async function instantiateModule(
   let outputs: unknown[] = []
   let handles: Handles | undefined
   let failure: string | undefined
-  let callbacks: Function[] | undefined
+  let callbacks: Callback[] | undefined
   // Blood can call JavaScript again after a failure. It fails with the first exception.
   let thrown: { cause: unknown } | undefined
   let failed = false
@@ -758,6 +769,9 @@ export async function instantiateModule(
     bj_callback_ok() {
       return Number(!failed)
     },
+    bj_problem() {
+      return BigInt(reply!.byteLength)
+    },
     bj_none(ctx: bigint) {
       outputs[Number(ctx)] = null
     },
@@ -784,6 +798,7 @@ export async function instantiateModule(
       // WebAssembly expects a bigint for 64-bit numbers and for the size of a reply.
       const wide = /^(?:[iu]64|str|array)$/.test(cb.result.type)
       env["bj_" + cb.symbol] = (ctx: bigint, ...args: Scalar[]) => {
+        const { call, caught } = callbacks![Number(ctx)]!
         failed = false
         try {
           let index = 0
@@ -795,7 +810,7 @@ export async function instantiateModule(
             const data = new ctor(runtime!.memory.buffer, (n as number) >>> 0, len >>> 0)
             return output(spec.element ? data.slice() : data, spec, handles!)
           })
-          const value = callbacks![Number(ctx)]!(...values)
+          const value = call(...values)
           if (unit) return
           const replies: Input[] = []
           input(value, cb.result, "callback result", replies, handles!)
@@ -805,7 +820,8 @@ export async function instantiateModule(
           return BigInt(reply.byteLength)
         } catch (cause) {
           failed = true
-          thrown ??= { cause }
+          if (caught) reply = new TextEncoder().encode(explain(cause))
+          else thrown ??= { cause }
           return wide ? 0n : 0
         }
       }
@@ -933,7 +949,7 @@ export async function instantiateModule(
       }
       const checked: Input[] = []
       if (callbacks) throw new Error("Call a separate WebAssembly instance from a Blood callback.")
-      const borrowed: Function[] = []
+      const borrowed: Callback[] = []
       const refs: Handles = { layouts, allows, ...(references && { references }) }
       params.forEach((p, i) => {
         const value = values[i]
@@ -962,8 +978,9 @@ export async function instantiateModule(
           checked.push({ ...view, ...(p.mutable && { mutable: true }) })
         } else if (p.value.kind === "leaf" && p.value.callback) {
           if (typeof value !== "function") invalid(p.name, "a function")
+          const { caught } = p.value.callback
           checked.push(BigInt(borrowed.length))
-          borrowed.push(value)
+          borrowed.push({ call: value, ...(caught && { caught }) })
         } else if (p.value.kind === "leaf" && p.value.instance) {
           const { name, external, optional, mutable = false } = p.value.instance
           if (optional && value === null) return checked.push(0n)

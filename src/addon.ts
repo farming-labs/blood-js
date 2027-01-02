@@ -348,17 +348,19 @@ function renderFunction(
     }
     const { type, element } = value
     if (value.callback) {
-      const { symbol, params, result } = value.callback
+      const { symbol, params, caught, result } = value.callback
       const ref = field("bj_callback")
-      if (!exception) borrowed.push(ref + ".failed")
-      if (result.type === "str" || result.type === "array") cleanup.push(`free(${ref}.reply.data);`)
+      if (!exception && !caught) borrowed.push(ref + ".failed")
+      if (caught || result.type === "str" || result.type === "array")
+        cleanup.push(`free(${ref}.reply.data);`)
       bridges.set(symbol, callbackBridge(value.callback, list))
       checks.push(
         async
           ? `bj_worker_callback(env, ${source}, "${path}", &${ref}, &call->task.channel, ${!!value.callback.awaited})`
           : `bj_read_callback(env, ${source}, "${path}", &${ref})`,
       )
-      if (exception && !async) checks.push(`((${ref}.exception = &${exception}), true)`)
+      if (caught) checks.push(`(${ref}.caught = true)`)
+      else if (exception && !async) checks.push(`((${ref}.exception = &${exception}), true)`)
       if ([...params, result].some((v) => v.encoded || v.opaque || v.reference))
         checks.push(`((${ref}.values = ${table()}), true)`)
       args.push(`(uint64_t)(uintptr_t)&${ref}`)

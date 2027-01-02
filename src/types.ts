@@ -81,6 +81,8 @@ export interface CallbackType {
   moves?: number[]
   // What JavaScript throws is a failure in Blood, which passes it on.
   fails?: true
+  // What JavaScript throws is the `Err` of a `Result` in Blood, which gets the message.
+  caught?: true
   result: BloodType
 }
 
@@ -370,6 +372,7 @@ export type Leaf = Layered & {
     params: Leaf[]
     moves?: number[]
     fails?: true
+    caught?: true
     result: Leaf
   }
   // A value in the encoding of a list element, which fits in one argument.
@@ -548,6 +551,7 @@ export function shape(type: BloodType, argument = false, blood = false): Shape {
           ...(type.awaited && { awaited: true }),
           ...(blood && type.moves && { moves: type.moves }),
           ...(blood && type.fails && { fails: type.fails }),
+          ...(type.caught && { caught: type.caught }),
           symbol: symbolOf(type),
           params: type.params.map((p) => callbackValue(p, false, blood)),
           result: callbackValue(type.result, true, blood),

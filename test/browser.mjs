@@ -170,7 +170,11 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
             throw new RangeError("No price.")
           })
         } catch (error) {
-          return [error.name, error.message, ledger.total]
+          const problems = ledger.addKnown(["tea", "milk"], (thing) => {
+            if (thing === "milk") throw error
+            return 2n
+          })
+          return [error.name, error.message, problems, ledger.total]
         }
       })(),
       nullable: [api.display(api.lookup(false)), api.lookup(true)],
@@ -225,7 +229,7 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
     signing: [64, true, ["139e", "3940", "e64b", "5491"]],
     orders: [5n],
     playlist: ["a", "b", "a"],
-    ledger: ["RangeError", "No price.", 8n],
+    ledger: ["RangeError", "No price.", ["No price."], 10n],
     nullable: ["Guest", { name: "Ada", level: "Writer" }],
     union: [false, 0, "ሰላም"],
     choices: ["Ready", true, true, 202],
