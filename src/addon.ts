@@ -166,8 +166,33 @@ function readValue(
   return `bj_read_${type}(${params})`
 }
 
+// The worker goes on while the request waits for its turn, so the request needs its own arguments.
+function copyRequest(symbol: string, params: Leaf[]) {
+  const sizes = params.flatMap((p, i) =>
+    direct(p) ? [] : [`from->len${i} * sizeof(*from->a${i})`],
+  )
+  const spans = sizes.map((size) => `BJ_ALIGNED(${size})`)
+  const copies = params.flatMap((p, i) =>
+    direct(p) ? [] : [`frame->a${i} = bj_copy_bytes(&end, from->a${i}, ${sizes.shift()});`],
+  )
+  return `
+static bj_request *copy_${symbol}(const bj_request *request) {
+    ${
+      copies.length
+        ? `const frame_${symbol} *from = (const frame_${symbol} *)request;
+    frame_${symbol} *frame = bj_copy_frame(request, sizeof(*frame), ${spans.join(" + ")});
+    if (!frame) return NULL;
+    uint8_t *end = (uint8_t *)(frame + 1);
+    ${copies.join("\n    ")}
+    return &frame->request;`
+        : `return bj_copy_frame(request, sizeof(frame_${symbol}), 0);`
+    }
+}
+`
+}
+
 function callbackBridge(
-  { symbol, params, result }: NonNullable<Leaf["callback"]>,
+  { symbol, params, result, queued }: NonNullable<Leaf["callback"]>,
   list: (value: Shape) => string,
 ) {
   const args = params.flatMap((p, i) =>
@@ -214,11 +239,11 @@ static bool deliver_${symbol}(bj_request *request) {
     bool ok = ${invoke} && (cb->receive ? cb->receive(request, out) : request->consume(request, out));
     return bj_ok(env, napi_close_handle_scope(env, scope)) && ok;
 }
-
+${queued ? copyRequest(symbol, params) : ""}
 ${ret} bj_${symbol}(${["uint64_t ctx", ...args].join(", ")}) {
     bj_callback *cb = (bj_callback *)(uintptr_t)ctx;
     frame_${symbol} frame = {
-        .request = { .callback = cb, .invoke = deliver_${symbol}, .consume = consume_${symbol} },
+        .request = { .callback = cb, .invoke = deliver_${symbol}, .consume = consume_${symbol}${queued ? `, .copy = copy_${symbol}` : ""} },
         ${params.map((p, i) => `.a${i} = a${i},` + (direct(p) ? "" : ` .len${i} = len${i},`)).join("\n        ")}
     };
     bj_call_back(cb, &frame.request);
@@ -354,15 +379,16 @@ function renderFunction(
     }
     const { type, element } = value
     if (value.callback) {
-      const { symbol, params, caught, result } = value.callback
+      const { symbol, params, awaited, queued, caught, result } = value.callback
       const ref = field("bj_callback")
       if (!exception && !caught) borrowed.push(ref + ".failed")
       if (caught || result.type === "str" || result.type === "array")
         cleanup.push(`free(${ref}.reply.data);`)
-      bridges.set(symbol, callbackBridge(value.callback, list))
+      // Functions share the code for a callback, and only some of them have a queue.
+      if (queued || !bridges.has(symbol)) bridges.set(symbol, callbackBridge(value.callback, list))
       checks.push(
         async
-          ? `bj_worker_callback(env, ${source}, "${path}", &${ref}, &call->task.channel, ${!!value.callback.awaited})`
+          ? `bj_worker_callback(env, ${source}, "${path}", &${ref}, &call->task.channel, ${!!awaited}, ${queued ? "bj_post" : "bj_send"})`
           : `bj_read_callback(env, ${source}, "${path}", &${ref})`,
       )
       if (caught) checks.push(`(${ref}.caught = true)`)

@@ -105,6 +105,7 @@ See the [value](test/values.test.mjs), [record](test/records.test.mjs), [class](
 - [x] Let a callback [throw](examples/ledger.blood) with `fails E`, and pass the exception through Blood as a failure. [Check](test/thrown.test.mjs) 22 types, any thrown value, errors of the function, `defer`, memory, instances, workers, Promises and refusals.
 - [x] Let a callback return a `Result`, and [handle](examples/ledger.blood) the message of an exception in Blood. [Check](test/caught.test.mjs) 23 types, any thrown value, other callbacks beside it, memory, workers, Promises, aborted calls and refusals.
 - [x] Route a pool worker's callbacks onto the caller's JS thread. Preserve order and wake waiting workers on shutdown.
+- [x] Queue the calls of a callback that [returns nothing](examples/grep.blood), so that Blood goes on without waiting. [Check](test/queue.test.mjs) every kind of argument, order, a full queue, answers, exceptions, aborted calls, Promises, streams, instances, threads that end and refusals.
 
 The [native tests](test/native.test.mjs) cover cancellation and listener cleanup. The [callback](test/callbacks.test.mjs) and [worker callback](test/worker-callbacks.test.mjs) tests exercise replies, failures, concurrency and termination.
 

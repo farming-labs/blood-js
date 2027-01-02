@@ -267,7 +267,7 @@ console.log(result.binary, result.exports)
 
 By default the caller waits for Blood to finish. Select CPU-intensive exports with `--async name` once per function. These functions and exports marked `@js async` return Promises. The addon validates arguments and copies input buffers before queueing work on [Node's worker pool](https://nodejs.org/api/n-api.html#simple-asynchronous-operations). For a numeric `Vec<T>`, the adapter builds the private vector before queueing. The worker takes ownership of it. If all shared handles are busy, the worker builds its vector from a native snapshot. The worker calls Blood and records the result or trap. Node resolves or rejects the Promise on the JavaScript thread.
 
-Node shares its pool with other work, including file I/O. For a CPU job that can split work across Blood threads, mark an eligible function or method with `/// @js async tasks` and declare `needs { std.tasks.Tasks }`. The [scheduler example](concurrency.md) computes a row with `std.tasks.par_map`. A package must grant `.Scheduler`. Set `BLOOD_THREADS` before launching Node. For callbacks that need to wait for JS I/O, use [`@js await`](#await-javascript-from-blood).
+Node shares its pool with other work, including file I/O. For a CPU job that can split work across Blood threads, mark an eligible function or method with `/// @js async tasks` and declare `needs { std.tasks.Tasks }`. The [scheduler example](concurrency.md) computes a row with `std.tasks.par_map`. A package must grant `.Scheduler`. Set `BLOOD_THREADS` before launching Node. For callbacks that need to wait for JS I/O, use [`@js await`](#await-javascript-from-blood). For callbacks that only report something, add [`queue`](#report-progress-without-waiting).
 
 Pass an optional final `AbortSignal` to any async export. This works when requiring the raw binary too.
 
@@ -882,7 +882,7 @@ Each value is copied. The addon checks the reply and names the wrong part, such 
 
 If the callback throws, the caller gets the original exception. Write [`fails E`](#let-a-callback-throw) behind its type if that can happen. Without it, Blood stops inside the function and never frees its local values. The instances of the call are closed, and so is a WebAssembly instance. Use a separate WebAssembly instance for nested calls. Return the answer synchronously unless the function uses `@js await`.
 
-You can select a callback-taking function with `--async`. The Blood call runs in Node's pool. Each callback runs on the JS thread that started the call, in order. The worker waits for each reply. Choose coarse-grained callbacks to avoid a round trip for every element.
+You can select a callback-taking function with `--async`. The Blood call runs in Node's pool. Each callback runs on the JS thread that started the call, in order. The worker waits for each reply. Choose coarse-grained callbacks to avoid a round trip for every element, or let Blood [go on without waiting](#report-progress-without-waiting).
 
 ```sh
 node dist/cli.js build examples/callbacks.blood --async twice -o .blood-js/callbacks
@@ -970,6 +970,42 @@ console.log(answer) // 42
 ```
 
 This Node-only export accepts an immediate value or a Promise. It runs Blood on a dedicated native thread so a callback can use Node's worker pool for I/O. Each outstanding call uses a thread. Limit concurrent calls and pass an `AbortSignal` as the last argument for work that might never settle. Aborting detaches a pending reply and suppresses later callbacks. Cancel any underlying JavaScript I/O separately. A rejected callback rejects the outer Promise with the same reason, and [`fails E`](#let-a-callback-throw) lets Blood clean up before that. A callback that returns the enclosing call directly rejects with `ERR_BLOOD_CALLBACK_CYCLE`. An indirect cycle can still hang, so make sure the callback can finish independently.
+
+### Report progress without waiting
+
+A worker waits for each callback, even for one that returns nothing. Write `queue` behind `@js async` or `@js await`, and Blood goes on at once. The [example](../examples/grep.blood) reports each line of a file that contains a text.
+
+```blood
+/// Report each line of a file that contains the text, and return the number of lines.
+/// @js async queue
+pub fn grep(path: str, text: str, found: Match -> () fails E) -> u32
+    needs { std.sys.Fs } fails { std.sys.IoError, std.io.TooLong, Malformed, E } {
+    let reader = std.io.FdLineReader.new(std.sys.Fs.open(path, .Read)?, path, .{})
+    defer std.io.FdLineReader.close_quiet(move reader)
+    let line = 0u32
+    while reader.next_line()? is .Some(content) {
+        line += 1
+        if content.contains(text) { found(Match { line, text: content })? }
+    }
+    line
+}
+```
+
+```js
+import { grep } from "./examples/grep.blood"
+
+const lines = await grep("LICENSE", "Labs", ({ line, text }) => {
+  console.log(line, text) // 3 Copyright (c) 2026 Farming Labs
+})
+console.log(lines) // 21
+```
+
+JavaScript gets a copy of the arguments and runs the calls in order. Timers and other events can run between two of them. The Promise settles after the last one. With `@js await`, each call also waits for the Promise of the one before, while Blood works ahead.
+
+- A callback that returns a value still makes Blood wait, behind the calls in the queue. So does a [`Result`](#handle-an-exception-in-blood).
+- The queue holds about 1 MB. If JavaScript falls behind, Blood waits until half of it is free.
+- The first exception rejects the Promise and drops the rest of the queue. Blood can be far ahead by then. It stops at its next call, and [`fails E`](#let-a-callback-throw) lets it clean up first.
+- Aborting the call drops the rest as well.
 
 ### Pass strings and file paths
 

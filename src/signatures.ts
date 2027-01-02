@@ -263,6 +263,7 @@ type Settings = {
   dispose?: boolean
   async?: boolean
   awaited?: boolean
+  queue?: boolean
   tasks?: boolean
   externalBuffer?: boolean
   eager?: boolean
@@ -340,6 +341,7 @@ function annotation(comments: Token[], start: number, fail: Fail) {
       else if (word === "await" && !settings.awaited) settings.awaited = true
       else if (word === "external" && !settings.externalBuffer) settings.externalBuffer = true
       else if (word === "eager" && !settings.eager) settings.eager = true
+      else if (word === "queue" && !settings.queue) settings.queue = true
       else if (word === "tasks" && !settings.tasks) settings.tasks = true
       else if (word === "const" && !settings.constant) settings.constant = true
       else if (word === "iterator" && !settings.iterator) settings.iterator = true
@@ -357,7 +359,7 @@ function annotation(comments: Token[], start: number, fail: Fail) {
       } else
         fail(
           comment.start,
-          "Use `/// @js async name=publicName` with a valid JS name. Use `await` for Promise callbacks, `async tasks` for parallel work, `types=` on generics, `get` and `set` on properties, `iterator`, `this` or `dispose` on a class method or `const` on a constant. Specify each setting once.",
+          "Use `/// @js async name=publicName` with a valid JS name. Use `await` for Promise callbacks, `async queue` for callbacks without an answer, `async tasks` for parallel work, `types=` on generics, `get` and `set` on properties, `iterator`, `this` or `dispose` on a class method or `const` on a constant. Specify each setting once.",
         )
     }
     if (settings.types) bindings.push(settings)
@@ -1634,7 +1636,8 @@ export function parseModule(
   }
 
   function parseBinding(docs: string[], settings: Settings, before: number) {
-    const { constant, access, iterator, chain, dispose, async, awaited, tasks, types } = settings
+    const { constant, access, iterator, chain, dispose, types } = settings
+    const { async, awaited, queue, tasks } = settings
     const { externalBuffer, eager, template, returns: resultText, inputs } = settings
     const start = tokens[cursor]?.start ?? source.length
     const owner = name("function")
@@ -1810,6 +1813,7 @@ export function parseModule(
           ...(caught && { caught }),
           result,
           ...(awaited && { awaited }),
+          ...(queue && result === "()" && !caught && { queued: true }),
         }
       }
       const kept: ClassType | undefined =
@@ -1866,8 +1870,16 @@ export function parseModule(
       )
         fail(start, "Use only scalar and slice arguments alongside a mutable slice.")
     }
-    if (awaited && !params.some((p) => typeof p.type === "object" && p.type.kind === "callback"))
+    const calls = params.flatMap(({ type }) =>
+      typeof type === "object" && type.kind === "callback" ? [type] : [],
+    )
+    if (awaited && !calls.length)
       fail(start, "Use `@js await` only on a function with callback parameters.")
+    if (queue && !((async || awaited) && calls.some((call) => call.queued)))
+      fail(
+        start,
+        "Use `@js async queue` or `@js await queue` on a function with a callback that returns nothing, such as `progress: u32 -> ()`. Blood waits for any other answer.",
+      )
     const returns = take("->")
     const resultType = returns && takeResult()
     let result: BloodType

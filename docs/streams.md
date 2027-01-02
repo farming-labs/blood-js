@@ -58,7 +58,7 @@ const values = createReadableStream({ produce: visit.bind(null, items) })
 for await (const value of values) console.log(value)
 ```
 
-A producer gets `(emit, signal)`. The first read starts the producer. Await every `emit(value)` before sending another item. The next read lets the producer continue, even after the final value. Read until `done` or use `for await` to finish the stream. Cancel the stream or pass an external `signal` to release a waiting producer. With [`fails E`](usage.md#let-a-callback-throw), Blood then also frees the values of the producer. A synchronous callback cannot pause generation for its consumer.
+A producer gets `(emit, signal)`. The first read starts the producer. Await every `emit(value)` before sending another item. The next read lets the producer continue, even after the final value. Read until `done` or use `for await` to finish the stream. Cancel the stream or pass an external `signal` to release a waiting producer. With [`fails E`](usage.md#let-a-callback-throw), Blood then also frees the values of the producer. Write `@js await queue` to let it [work ahead](usage.md#report-progress-without-waiting) of the reader by about 1 MB. A synchronous callback cannot pause generation for its consumer.
 
 ## Verify the adapter
 

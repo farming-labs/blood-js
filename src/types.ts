@@ -80,6 +80,8 @@ export type BloodType =
 
 export interface CallbackType {
   awaited?: boolean
+  // Blood goes on without an answer.
+  queued?: boolean
   kind: "callback"
   params: BloodType[]
   // The positions of the values that Blood gives away.
@@ -382,6 +384,7 @@ export type Leaf = Layered & {
   refined?: { name: string; expected?: string }
   callback?: {
     awaited?: boolean
+    queued?: boolean
     symbol: string
     params: Leaf[]
     moves?: number[]
@@ -569,6 +572,7 @@ export function shape(type: BloodType, argument = false, blood = false): Shape {
         optional: false,
         callback: {
           ...(type.awaited && { awaited: true }),
+          ...(type.queued && { queued: true }),
           ...(blood && type.moves && { moves: type.moves }),
           ...(blood && type.fails && { fails: type.fails }),
           ...(type.caught && { caught: type.caught }),

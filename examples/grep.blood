@@ -1,0 +1,18 @@
+namespace grep
+
+/// A line that contains the text.
+pub struct Match { pub line: u32, pub text: str }
+
+/// Report each line of a file that contains the text, and return the number of lines.
+/// @js async queue
+pub fn grep(path: str, text: str, found: Match -> () fails E) -> u32
+    needs { std.sys.Fs } fails { std.sys.IoError, std.io.TooLong, Malformed, E } {
+    let reader = std.io.FdLineReader.new(std.sys.Fs.open(path, .Read)?, path, .{})
+    defer std.io.FdLineReader.close_quiet(move reader)
+    let line = 0u32
+    while reader.next_line()? is .Some(content) {
+        line += 1
+        if content.contains(text) { found(Match { line, text: content })? }
+    }
+    line
+}

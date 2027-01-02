@@ -10,6 +10,10 @@ typedef struct bj_request {
     bool (*invoke)(struct bj_request *);
     bool (*consume)(struct bj_request *, napi_value);
     bool ok;
+    // Copies a call that Blood does not wait for, with everything that its arguments point to.
+    struct bj_request *(*copy)(const struct bj_request *);
+    struct bj_request *next;
+    size_t size;
 } bj_request;
 
 struct bj_callback {
@@ -29,6 +33,25 @@ struct bj_callback {
     napi_ref reference;
     bj_callback *next;
 };
+
+// A frame and the bytes of its arguments share one allocation.
+static inline void *bj_copy_frame(const bj_request *request, size_t frame, size_t bytes) {
+    bj_request *copy = malloc(frame + bytes);
+    if (!copy) return NULL;
+    memcpy(copy, request, frame);
+    copy->next = NULL;
+    copy->size = frame + bytes;
+    return copy;
+}
+
+#define BJ_ALIGNED(size) (((size) + 7) & ~(size_t)7)
+
+static inline const void *bj_copy_bytes(uint8_t **end, const void *data, size_t size) {
+    uint8_t *copy = *end;
+    if (size) memcpy(copy, data, size);
+    *end += BJ_ALIGNED(size);
+    return copy;
+}
 
 static inline bool bj_read_callback(napi_env env, napi_value value, const char *name, bj_callback *out) {
     napi_valuetype type;

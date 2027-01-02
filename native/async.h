@@ -75,7 +75,7 @@ static void bj_complete(napi_env env, napi_status status, void *data) {
             napi_throw_error(env, "ERR_BLOOD_CANCELLED", "Node cancelled the Blood call.");
         } else if (status != napi_ok) {
             bj_ok(env, status);
-        } else if (task->trapped && task->channel && task->channel->exception) {
+        } else if (task->channel && task->channel->exception && (task->trapped || task->channel->stopped)) {
             bj_rethrow_from(env, task->channel);
         } else if (task->trapped) {
             napi_throw_error(env, "ERR_BLOOD_TRAP", task->trap ? task->trap : "Blood trapped.");
@@ -86,6 +86,28 @@ static void bj_complete(napi_env env, napi_status status, void *data) {
         else bj_reject(env, task->deferred);
     }
     bj_dispose(env, task);
+}
+
+static void bj_finish_work(napi_env env, void *data) {
+    bj_task *task = data;
+    task->channel->finish = NULL;
+    bj_complete(env, napi_ok, task);
+}
+
+// Blood did not wait for the calls in the queue, but the Promise does.
+static void bj_worked(napi_env env, napi_status status, void *data) {
+    bj_task *task = data;
+    bj_channel *channel = task->channel;
+    if (!channel || !channel->first) {
+        bj_complete(env, status, task);
+        return;
+    }
+    bj_ok(env, napi_delete_async_work(env, task->work));
+    task->work = NULL;
+    if (task->cancel) task->cancel->work = NULL;
+    channel->task = task;
+    channel->finish = bj_finish_work;
+    channel->ended = true;
 }
 
 // A JS Promise may depend on every available libuv worker. Keep the waiting
@@ -126,7 +148,7 @@ static bool bj_start(napi_env env, bj_task *task, napi_value label, napi_value p
         }
         return true;
     }
-    return bj_ok(env, napi_create_async_work(env, NULL, label, bj_execute, bj_complete, task, &task->work)) &&
+    return bj_ok(env, napi_create_async_work(env, NULL, label, bj_execute, bj_worked, task, &task->work)) &&
            bj_ok(env, napi_queue_async_work(env, task->work));
 }
 
