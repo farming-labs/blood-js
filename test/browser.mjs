@@ -107,6 +107,11 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
     } catch (e) {
       errors.push(e.code, e.value, e.message)
     }
+    try {
+      api.quantity("ten")
+    } catch (e) {
+      errors.push(e instanceof SyntaxError, e.code)
+    }
     const values = Float64Array.of(0, 1.25, -7.5, 0)
     const record = api.echo({
       station: "ሰላም",
@@ -249,6 +254,8 @@ test("Chrome calls a class, typed callbacks, a record and a recoverable error", 
       "OutOfStock",
       { left: 3 },
       "Only 3 items are left.",
+      true,
+      "Malformed",
     ],
     events: [-1, 3],
     twice: 42,

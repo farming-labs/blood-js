@@ -823,6 +823,28 @@ try {
 
 The `code` is the name of the variant. Use `/// @js error case=SCREAMING_SNAKE_CASE` for codes such as `OUT_OF_STOCK`, or [rename one variant](#rename-a-type-a-field-or-a-variant). The `value` holds its data, in the same form as the `value` of a tagged union. Blood's `Show` writes the message, so implement it for your own words or derive it. `Result<T, OrderError>` throws the same error as `fails { OrderError }`. Functions, methods, constructors and iterators can fail this way, and an async call rejects.
 
+JavaScript gets a plain `Error`. Write `/// @js error=RangeError` above the enum to throw another class, or above a variant to choose one for that failure alone. The classes are `Error`, `TypeError`, `RangeError` and `SyntaxError`. The `code` and the `value` stay the same.
+
+```blood
+/// Why a quantity is refused.
+/// @js error=RangeError
+pub enum QuantityError {
+    /// The text is not a number.
+    /// @js error=SyntaxError
+    Malformed,
+    /// An order has at most 99 of one item.
+    TooMany,
+}
+```
+
+```js
+import { quantity } from "./examples/errors.blood"
+
+quantity("7") // 7
+quantity("100") // RangeError: Order at most 99 of one item.
+quantity("ten") // SyntaxError: Write the quantity in digits.
+```
+
 TypeScript does not know what a function throws. The declarations export `OrderError` and name it in a `@throws` tag. Write `const { code, value } = error as OrderError` in the `catch` block, and a check of `code` narrows `value`.
 
 Without the marker, a public struct or enum with `Show` is still a valid error type and keeps the code `ERR_BLOOD_RESULT`. So are the errors of Blood's library and of other packages, such as `std.json.Bad`. An enum with the marker cannot be a parameter or part of a result. Either failure leaves a WebAssembly instance usable. A trap closes that instance.

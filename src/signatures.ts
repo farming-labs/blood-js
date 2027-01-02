@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util"
 import {
+  errorClasses,
   isDate,
   isNumeric,
   instancesOf,
@@ -27,6 +28,7 @@ import {
   type ClassType,
   type RecursiveType,
   type Service,
+  type ErrorClass,
   type ErrorPart,
   type ErrorType,
   type Collection,
@@ -475,7 +477,7 @@ export function parseModule(
   const unions = new Map<string, number>()
   const tags = new Map<string, { name: string; start: number }>()
   const cases = new Map<string, { spell: (words: string[]) => string; start: number }>()
-  const errors = new Map<string, number>()
+  const errors = new Map<string, { start: number; error: ErrorClass | undefined }>()
   const enumExports = new Map<string, { start: number; numeric: boolean }>()
   type Definition = { place: Place; body: Token; settings?: number[] } & (
     | { kind: "record" | "enum" }
@@ -577,7 +579,11 @@ export function parseModule(
     const [alias, ...renames] = given("name=")
     const [tag, ...retags] = given("tag=")
     const [style, ...restyles] = given("case=")
-    const marker = words.filter((word) => !/^(?:name|tag|case)=/.test(word)).join(" ")
+    const chosen = errorClass(words, lines[0]?.start ?? body.start)
+    const marker = words
+      .filter((word) => !/^(?:name|tag|case)=/.test(word))
+      .map((word) => word.replace(/^error=.*/, "error"))
+      .join(" ")
     if (alias !== undefined) {
       if (renames.length || !isExportName(alias) || builtinTypes.has(alias))
         fail(lines[0]!.start, "Use `/// @js name=PublicName` once, with a valid TypeScript name.")
@@ -610,8 +616,11 @@ export function parseModule(
       unions.set(id, body.start)
     } else if (marker === "error" || marker.startsWith("error ")) {
       if (kind !== "enum" || marker !== "error")
-        fail(body.start, "Use `@js error` on a public enum that implements Show.")
-      errors.set(id, body.start)
+        fail(
+          body.start,
+          "Use `@js error` or `@js error=TypeError` on a public enum that implements Show.",
+        )
+      errors.set(id, { start: body.start, error: chosen })
     } else if (marker === "enum" || marker.startsWith("enum ")) {
       if (kind !== "enum" || (marker !== "enum" && marker !== "enum number"))
         fail(body.start, "Use `@js enum` or `@js enum number` on a public fieldless enum.")
@@ -847,8 +856,29 @@ export function parseModule(
     return text
   }
 
-  // The names of a field or a variant, from the `@js` line above it.
-  function memberLabel(id: string, above: Token[] = [], initial = publicMember(id), unseen = "") {
+  const unmarked = "Put `/// @js error` above the enum to choose the JavaScript class of a variant."
+
+  // The JavaScript class that `error=TypeError` chooses, above an enum of errors or a variant.
+  function errorClass(words: string[], start: number) {
+    const [given, ...others] = words.filter((word) => word.startsWith("error="))
+    const found = errorClasses.find((name) => given === `error=${name}`)
+    if (given && (!found || others.length))
+      fail(
+        start,
+        "Use `error=` once, with `Error`, `TypeError`, `RangeError` or `SyntaxError` as the class.",
+      )
+    return found
+  }
+
+  // The names of a field or a variant, from the `@js` line above it. A variant of an error can also
+  // choose its JavaScript class there.
+  function memberLabel(
+    id: string,
+    above: Token[] = [],
+    initial = publicMember(id),
+    unseen = "",
+    thrown = false,
+  ) {
     const lines = above.filter(directive)
     if (!lines.length) return label(id, initial)
     const { start } = lines[0]!
@@ -857,13 +887,17 @@ export function parseModule(
     const words = lines.flatMap((line) => directive(line)!)
     if (words[0]?.startsWith("value="))
       fail(start, "Put `/// @js enum number` above the enum to choose the number of a variant.")
-    const alias = words[0]?.startsWith("name=") ? words[0].slice(5) : ""
-    if (words.length !== 1 || !isMemberName(alias))
+    const chosen = errorClass(words, start)
+    if (chosen && !thrown) fail(start, unmarked)
+    const names = words.filter((word) => !word.startsWith("error="))
+    if (chosen && !names.length) return { ...label(id, initial), error: chosen }
+    const alias = names[0]?.startsWith("name=") ? names[0].slice(5) : ""
+    if (names.length !== 1 || !isMemberName(alias))
       fail(
         start,
         `Use \`/// @js name=publicName\` above '${id}', with letters, digits or any of \`_ $ @ # : . / + -\`.`,
       )
-    return label(id, alias)
+    return { ...label(id, alias), ...(chosen && { error: chosen }) }
   }
 
   // The names and the TypeScript type of a field, from the `@js` lines above it.
@@ -983,6 +1017,7 @@ export function parseModule(
       const names = new Set<string>()
       const numbers: number[] | undefined = enumExports.get(id)?.numeric ? [] : undefined
       const tag = tags.get(id)?.name
+      const preset = errors.get(id)?.error
       const lone = transparent.has(id)
       const unseen = lone
         ? "the field of a transparent struct"
@@ -1003,7 +1038,7 @@ export function parseModule(
         const member = numbers
           ? label(field, plainName(field))
           : def.kind === "enum"
-            ? memberLabel(field, above, publicVariant(plainName(field)), unseen)
+            ? memberLabel(field, above, publicVariant(plainName(field)), unseen, thrown)
             : fieldLabel(field, above, unseen)
         numbers?.push(variantNumber(first, numbers))
         if (member.name === "__proto__" || names.has(member.name))
@@ -1047,7 +1082,7 @@ export function parseModule(
             } while (take(",") && peek() !== ")")
             expect(")")
           }
-          variants.push({ ...member, named, fields: payload })
+          variants.push({ ...(preset && { error: preset }), ...member, named, fields: payload })
         } else {
           expect(":")
           const value = type("field")
@@ -1990,7 +2025,7 @@ export function parseModule(
   for (const [id, start] of [...unions, ...transparent]) named(id, start)
   for (const [id, { start }] of tags) named(id, start)
   inResult = false
-  for (const [id, start] of errors) named(id, start, true)
+  for (const [id, { start }] of errors) named(id, start, true)
   const enums: EnumType[] = []
   for (const [id, { start }] of enumExports) {
     const name = publicType(id)
@@ -2023,7 +2058,9 @@ export function parseModule(
       for (const start of unused)
         fail(
           start,
-          "Nothing uses this `@js` line. It can only rename a type, field or variant that an exported function or constant uses.",
+          /^.* error=/.test(source.slice(start))
+            ? unmarked
+            : "Nothing uses this `@js` line. It can only rename a type, field or variant that an exported function or constant uses.",
         )
     })
   if (!functions.length) fail(0, "Add at least one 'pub fn' to the entry file.")

@@ -30,3 +30,32 @@ pub fn total(price: u32, count: u32) -> Result<u32, OrderError> {
     if count == 0 { return .Err(.Empty) }
     .Ok(price * count)
 }
+
+/// Why a quantity is refused.
+/// @js error=RangeError
+pub enum QuantityError {
+    /// The text is not a number.
+    /// @js error=SyntaxError
+    Malformed,
+    /// An order has at most 99 of one item.
+    TooMany,
+}
+
+impl Show for QuantityError {
+    fn show(error: QuantityError, mut out: str) {
+        match error {
+            .Malformed => out.push("Write the quantity in digits."),
+            .TooMany => out.push("Order at most 99 of one item."),
+        }
+    }
+}
+
+/// Read how many of one item to order.
+pub fn quantity(text: str) -> u32 fails { QuantityError } {
+    let count = std.num.parse_u32(text) catch {
+        std.Overflow { .. } => fail .TooMany,
+        _ => fail .Malformed,
+    }
+    if count > 99 { fail .TooMany }
+    count
+}

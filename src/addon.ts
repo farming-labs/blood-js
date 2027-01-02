@@ -563,7 +563,12 @@ function renderFunction(
     const which = faults.length > 1 ? slot(false) + ".u32" : ""
     const thrown = faults.map((fault) => {
       if (fault === "thrown") return `bj_rethrow${async ? "_from" : ""}(env, ${exception})`
-      if (fault?.kind === "tagged") return `bj_throw_fault(env, ${error}.bytes, ${tagged(fault)})`
+      if (fault?.kind === "tagged") {
+        const classes = fault.variants.some((v) => v.error)
+          ? strings(fault.variants.map((v) => v.error ?? "Error"))
+          : "NULL"
+        return `bj_throw_fault(env, ${error}.bytes, ${tagged(fault)}, ${classes})`
+      }
       if (fault?.kind !== "record") return `bj_throw_result(env, ${error}.bytes)`
       const keys = strings(fault.fields.map((f) => f.name))
       const values = fault.fields.map((f) => output(f.value))

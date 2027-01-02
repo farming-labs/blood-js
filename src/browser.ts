@@ -1054,7 +1054,11 @@ export async function instantiateModule(
           if (exception && faults[kind] === "thrown") throw exception.cause
           // An enum gives its variant as the tag. A system error has its own code.
           const { tag: code, ...rest } = problems[kind]!() as { tag?: string }
-          throw Object.assign(new Error(failure), { code, ...rest })
+          const fault = faults[kind]
+          const variants =
+            fault && fault !== "thrown" && fault.kind === "tagged" ? fault.variants : []
+          const name = variants.find((v) => v.name === code)?.error ?? "Error"
+          throw Object.assign(new globalThis[name](failure), { code, ...rest })
         }
         const value = read()
         return member?.chain ? receiver!.instance : value

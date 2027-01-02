@@ -576,9 +576,9 @@ test("an error type is refused wherever JavaScript cannot catch it", () => {
   for (const [declaration, message] of [
     [
       "/// @js error\npub struct Fault { pub a: u32 }",
-      /3:18: Use `@js error` on a public enum that/,
+      /3:18: Use `@js error` or `@js error=TypeError` on a public enum that/,
     ],
-    ["/// @js error number\npub enum Fault { A }", /Use `@js error` on a public enum/],
+    ["/// @js error number\npub enum Fault { A }", /Use `@js error` or .* on a public enum/],
     ["/// @js error\npub enum Fault { A([u8]) }", /borrowed/],
     ["/// @js error\npub enum Fault { A(Fault) }", /'Fault' is an error/],
     ["/// @js error\npub enum Fault { }", /nonempty/],

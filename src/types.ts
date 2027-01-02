@@ -138,13 +138,16 @@ export type UnionKind =
   | "symbol"
   | "object"
 
+export const errorClasses = ["Error", "TypeError", "RangeError", "SyntaxError"] as const
+export type ErrorClass = (typeof errorClasses)[number]
 export interface TaggedType extends Named {
   kind: "tagged"
   union?: UnionKind[]
   // The property that names the variant, if the source chooses one. A flat variant has its fields
   // beside this property instead of in `value`.
   tag?: string
-  variants: (Named & { named: boolean; fields: Parameter[]; flat?: true })[]
+  // The JavaScript class of a failure is `Error` unless the source chooses another one.
+  variants: (Named & { named: boolean; fields: Parameter[]; flat?: true; error?: ErrorClass })[]
 }
 export interface TupleType {
   kind: "tuple"
@@ -392,7 +395,13 @@ export type Shape =
       union?: UnionKind[]
       option?: true
       tag?: string
-      variants: { name: string; payload: Shape | null; grouped: boolean; flat?: true }[]
+      variants: {
+        name: string
+        payload: Shape | null
+        grouped: boolean
+        flat?: true
+        error?: ErrorClass
+      }[]
     })
   | (Layered & {
       kind: "record" | "tuple"
@@ -569,7 +578,7 @@ export function shape(type: BloodType, argument = false, blood = false): Shape {
         name: nameOf(type, blood),
         ...(type.union && { union: type.union }),
         ...(type.tag && { tag: type.tag }),
-        variants: type.variants.map(({ named, fields, flat, ...variant }) => {
+        variants: type.variants.map(({ named, fields, flat, error, ...variant }) => {
           const grouped = named || fields.length > 1
           const payload: Shape | null = grouped
             ? {
@@ -582,7 +591,8 @@ export function shape(type: BloodType, argument = false, blood = false): Shape {
             : fields.length
               ? shape(fields[0]!.type, argument, blood)
               : null
-          return { name: nameOf(variant, blood), payload, grouped, ...(flat && { flat }) }
+          const name = nameOf(variant, blood)
+          return { name, payload, grouped, ...(flat && { flat }), ...(error && { error }) }
         }),
       }
     }

@@ -512,11 +512,15 @@ function declarations(mod: BloodModule, wasm = false, asyncNames?: ReadonlySet<s
           ? { name, label: data, text: data }
           : { name, label, text: `{ ${tag}; value: ${data} }` }
       })
-      const union = cases.map((c) => c.text).join(" | ")
-      types.set(
-        type.name,
-        `${typeComment(mod, type, cases)}export type ${type.name} = ${key === "code" ? `globalThis.Error & (${union})` : union}\n`,
-      )
+      let text = cases.map((c) => c.text).join(" | ")
+      if (key === "code") {
+        const classes = type.variants.map((v) => "globalThis." + (v.error ?? "Error"))
+        text =
+          new Set(classes).size > 1
+            ? cases.map((c, i) => `(${classes[i]} & ${c.text})`).join(" | ")
+            : `${classes[0]} & (${text})`
+      }
+      types.set(type.name, `${typeComment(mod, type, cases)}export type ${type.name} = ${text}\n`)
       return
     }
     if (type.kind === "enum") {

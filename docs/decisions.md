@@ -763,3 +763,15 @@ Read the message on the JavaScript thread, before a worker goes on. Blood can go
 Send milliseconds across the boundary for both types, and let the generated Blood code convert them. Round down on the way out, also before 1970, so that the order of two times never changes. JavaScript cannot show what gets lost.
 
 **Verification.** Echo timestamps in 15 kinds of values, alone and through callbacks, in Node and WebAssembly. Compare the nanoseconds in Blood for both limits, the epoch and times before it, and round times on both sides of a millisecond. Refuse the first Date beyond each limit, the limits of a Date, invalid dates and other values, and check that `JSDate` still takes them. Use them in generics, defaults, conditions, errors, properties, workers and awaited callbacks, and compare the clock with `Date.now()`. Compile a TypeScript consumer. Compare the generated code of all existing examples with the code from before the change. Run the example in Bun and Chrome. Link both Windows targets.
+
+## D089. Choose the JavaScript class of a failure.
+
+**Problem.** A failure always arrived as a plain `Error` (D061). JavaScript has classes of its own for a value of the wrong kind, a value outside its range and text that it cannot parse. Its functions throw them, and so do the checks of the bridge. A parser in Blood could not throw a `SyntaxError` as `JSON.parse` does.
+
+**Decision.** Let `/// @js error=TypeError` above an enum choose the class of its failures, and the same words above a variant the class of that one. Accept `TypeError`, `RangeError` and `SyntaxError`, which are the classes that Node-API has functions for. Accept `Error` too, so that a variant can go back to it. Generate no classes. Two copies of a package share those of JavaScript, so `instanceof` works across them. The `code` and the `value` stay as they were, and so does every enum without the setting.
+
+Create the error with the class from the global object of its environment. The function of Node-API for a `SyntaxError` needs version 9, and the addons ask for version 8. One way for all classes also matches the browser runtime.
+
+Name the class of each variant in the declarations. TypeScript sees the same shape in all of them, so a check of `code` still narrows the value. A setting above a variant has no effect unless the enum is an error, so the build stops and names the missing marker.
+
+**Verification.** Throw each class from functions, both kinds of results, constructors, methods and iterators, in Node and WebAssembly, and compare the prototype, name, message, stack and own properties. Use several error types in one clause. Reject from workers and awaited callbacks, and load the addon in a second thread. Compile a strict TypeScript consumer, and check the source line of each refusal. Compare the generated code of all existing examples with the code from before the change. Repeat failing calls and compare the memory. Run the example in Bun and Chrome. Link both Windows targets.
